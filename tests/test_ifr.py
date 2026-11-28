@@ -595,3 +595,11 @@ def test_a_descent_step_differs_between_clearances_and_is_the_same_on_replay(wor
     assert set(sizes) <= set(DESCENT_STEPS_FT) and len(set(sizes)) > 1  # not one size every time
     assert sizes == [_descent_step_ft(engine, feet) for feet in range(20000, 41000, 1000)]  # the same again
     assert engine._rng.getstate() == drawn_before  # nothing drawn after it (a stand, a squawk) moves
+
+
+def test_descents_begin_earlier_into_the_contiguous_united_states_only():
+    from proatc.ifr import US_DESCENT_EARLY_NM, _descent_lead_nm
+
+    assert _descent_lead_nm("KORD") == _descent_lead_nm("KTPA") == US_DESCENT_EARLY_NM > 0
+    assert _descent_lead_nm("CYYZ") == _descent_lead_nm("PANC") == _descent_lead_nm("EGLL") == _descent_lead_nm("") == 0
+    assert _descent_lead_nm("K34") == 0  # a local code, not an ICAO one

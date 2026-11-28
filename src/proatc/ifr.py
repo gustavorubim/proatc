@@ -72,9 +72,11 @@ STEP_LEAD_NM = 5  # the next step down comes this far before a three degree path
 # arrivals at Tampa and Atlanta from ADS-B tracks (2026). A descent step from the cruise had a median of 8,000 to
 # 10,000 ft, and half were between 5,000 and 14,000.
 DESCENT_STEPS_FT = (6000, 8000, 10000, 10000, 14000)
-# Swedish arrivals were cleared down about where a three degree path with the margin below begins. Arrivals at the
-# two American airports left the cruise 35 to 50 miles before that, and flew level stretches lower down.
-FAA_DESCENT_EARLY_NM = 35
+# Swedish arrivals were cleared down about where a three degree path with the margin below begins, and so were
+# arrivals at the busiest airports elsewhere, Canada included (37,000 arrivals at 100 airports, ADS-B tracks, 2026).
+# At the 45 airports in the contiguous United States the cruise was left a median of 20 miles before that: 40 to 70
+# around Chicago and the north-east, none on the west coast and in Texas.
+US_DESCENT_EARLY_NM = 20
 BOUNDARY_AHEAD_S = 90  # a centre hands the flight on this long before it leaves the sector
 BOUNDARY_AHEAD_NM = 8  # and never closer to the boundary than this
 TOWER_HANDOFF_NM = 25  # an airport with a tower and no approach controller: within the tower's range
@@ -112,9 +114,9 @@ TURN_OUT_WITHIN_NM = 2  # too high to join the glide path this close to the join
 HIGH_ON_FINAL_FT = 1000  # cleared, on the localiser, and this far above the glide path: the controller says so
 CIRCLE_MARGIN_NM = 1  # final joined this far inside the sector altitude's circle is joined inside it
 HIGH_TOLD_BEYOND_NM = 6  # but not inside this distance, where it is the tower's and the pilot's to sort out
-# How far out final is joined; it differs from one arrival to the next. On the same real flights the straight final
-# had a median of 9 to 10 miles at all three airports, a quarter were 12 or more, and one in ten 16 or more.
-JOIN_NM = (9, 9, 9, 10, 10, 11, 12, 14, 16)
+# How far out final is joined; it differs from one arrival to the next. At the same 100 airports the straight final
+# had a median of 11 miles in North America and 13 elsewhere, and half were between 9 and 16.
+JOIN_NM = (9, 10, 10, 11, 12, 13, 14, 16, 18)
 FINAL_MAX_NM = 30  # but never so close in that the joining altitude is above a three degree path, up to this
 EXTEND_UP_TO_NM = 8  # a downwind leg is extended at most this far beyond the usual base turn
 VISUAL_WITHIN_NM = 25
@@ -1496,13 +1498,18 @@ def _centre_handoff(engine, raw, callsign, exclude=None, where=None):
     return _reply(engine, text, {"frequency": f"{station.khz / 1000:.3f}"})
 
 
+def _descent_lead_nm(ident: str) -> int:
+    """How much sooner than elsewhere a descent to this airport begins: in the contiguous United States only."""
+    return US_DESCENT_EARLY_NM if len(ident) == 4 and ident.startswith("K") else 0
+
+
 def _descent_due(engine, station, raw, callsign, destination, remaining: float, gate: float, faa: bool):
     """The first descent, or the next step down, when a three degree path to the hand-off needs it; else None."""
     flight = engine.flight
     cleared = flight.cleared_ft or 0
     goal = _descent_target(engine, destination, raw)
     # Three degrees is about 300 ft per mile; ten miles in hand for slowing down, and more where descents begin early.
-    margin = gate + 10 + (FAA_DESCENT_EARLY_NM if faa else 0)
+    margin = gate + 10 + _descent_lead_nm(destination.ident if destination else "")
     if not flight.descent_given:
         if remaining <= (_feet(raw) - goal) / 300 + margin:
             return _descent(engine, station, raw, callsign, "", faa)
