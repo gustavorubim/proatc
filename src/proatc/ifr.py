@@ -24,6 +24,7 @@ approach control for another try, or for a diversion to the alternate.
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass, replace
 
 from . import atis as atis_text
@@ -67,6 +68,13 @@ DEPARTURE_LOOK_NM = 40  # a tower with no centre over its airport hands a depart
 APPROACH_HANDOFF_NM = 45
 STEP_FT = 10000  # the size of one climb or descent clearance
 STEP_LEAD_NM = 5  # the next step down comes this far before a three degree path leaves the cleared level
+# Measured on real flights: 13,000 in Swedish airspace with their clearances (the SCAT dataset, 2016) and 1,250
+# arrivals at Tampa and Atlanta from ADS-B tracks (2026). A descent step from the cruise had a median of 8,000 to
+# 10,000 ft, and half were between 5,000 and 14,000.
+DESCENT_STEPS_FT = (6000, 8000, 10000, 10000, 14000)
+# Swedish arrivals were cleared down about where a three degree path with the margin below begins. Arrivals at the
+# two American airports left the cruise 35 to 50 miles before that, and flew level stretches lower down.
+FAA_DESCENT_EARLY_NM = 35
 BOUNDARY_AHEAD_S = 90  # a centre hands the flight on this long before it leaves the sector
 BOUNDARY_AHEAD_NM = 8  # and never closer to the boundary than this
 TOWER_HANDOFF_NM = 25  # an airport with a tower and no approach controller: within the tower's range
@@ -104,7 +112,9 @@ TURN_OUT_WITHIN_NM = 2  # too high to join the glide path this close to the join
 HIGH_ON_FINAL_FT = 1000  # cleared, on the localiser, and this far above the glide path: the controller says so
 CIRCLE_MARGIN_NM = 1  # final joined this far inside the sector altitude's circle is joined inside it
 HIGH_TOLD_BEYOND_NM = 6  # but not inside this distance, where it is the tower's and the pilot's to sort out
-JOIN_NM = (9, 10, 12)  # how far out final is joined; it differs from one arrival to the next
+# How far out final is joined; it differs from one arrival to the next. On the same real flights the straight final
+# had a median of 9 to 10 miles at all three airports, a quarter were 12 or more, and one in ten 16 or more.
+JOIN_NM = (9, 9, 9, 10, 10, 11, 12, 14, 16)
 FINAL_MAX_NM = 30  # but never so close in that the joining altitude is above a three degree path, up to this
 EXTEND_UP_TO_NM = 8  # a downwind leg is extended at most this far beyond the usual base turn
 VISUAL_WITHIN_NM = 25
@@ -376,13 +386,20 @@ def _with_squawk_check(engine, reply, raw, hello):
 # ---- levels -----------------------------------------------------------------
 
 
-def _next_level(current_cleared: float, feet: float, goal: int) -> int:
+def _next_level(current_cleared: float, feet: float, goal: int, size: int = STEP_FT) -> int:
     """One step from where the aircraft is (or is cleared to) toward the goal."""
     if goal > feet:
-        step = math.ceil((max(current_cleared, feet) + STEP_FT) / 1000) * 1000
+        step = math.ceil((max(current_cleared, feet) + size) / 1000) * 1000
         return int(step) if goal - step >= 3000 else goal  # no separate clearance for the last sliver
-    step = math.floor((min(current_cleared, feet) - STEP_FT) / 1000) * 1000
+    step = math.floor((min(current_cleared, feet) - size) / 1000) * 1000
     return int(step) if step - goal >= 3000 else goal
+
+
+def _descent_step_ft(engine, from_ft: float) -> int:
+    """The size of the descent step given from this level: it differs from one clearance to the next, as it does
+    with real controllers. Drawn from the flight's seed and the level, not from the engine's sequence, so that a
+    replayed flight gets the same step and nothing drawn after it (a stand, a squawk) changes."""
+    return random.Random(f"{engine.seed}:{round(from_ft / 1000)}").choice(DESCENT_STEPS_FT)
 
 
 def _level_request(engine, intent, station, raw, callsign, lead: str, faa: bool, floor: int = 0, ceiling: int = 45000):
@@ -547,7 +564,7 @@ def _descent(engine, station, raw, callsign, lead: str, faa: bool):
     goal = _descent_target(engine, destination, raw)
     if goal >= _feet(raw) - 500:
         return None
-    target = _next_level(_feet(raw), _feet(raw), goal)
+    target = _next_level(_feet(raw), _feet(raw), goal, _descent_step_ft(engine, _feet(raw)))
     tail = _announce_star(engine, destination) if destination and plan else ""
     del flight
     return _descend(engine, target, destination.ident if destination else None, faa, callsign, lead, tail)
@@ -1484,15 +1501,17 @@ def _descent_due(engine, station, raw, callsign, destination, remaining: float, 
     flight = engine.flight
     cleared = flight.cleared_ft or 0
     goal = _descent_target(engine, destination, raw)
+    # Three degrees is about 300 ft per mile; ten miles in hand for slowing down, and more where descents begin early.
+    margin = gate + 10 + (FAA_DESCENT_EARLY_NM if faa else 0)
     if not flight.descent_given:
-        # Three degrees is about 300 ft per mile; ten miles in hand for slowing down.
-        if remaining <= (_feet(raw) - goal) / 300 + gate + 10:
+        if remaining <= (_feet(raw) - goal) / 300 + margin:
             return _descent(engine, station, raw, callsign, "", faa)
     elif cleared > goal and _near_cleared(engine, raw):
         # The next step waits for the distance too: an aircraft that came down quickly is held at its
         # level until a three degree path needs the next one, not sent lower a hundred miles out.
-        if remaining <= (cleared - goal) / 300 + gate + 10 + STEP_LEAD_NM:
-            return _descend(engine, _next_level(cleared, _feet(raw), goal), destination.ident, faa, callsign, "")
+        if remaining <= (cleared - goal) / 300 + margin + STEP_LEAD_NM:
+            target = _next_level(cleared, _feet(raw), goal, _descent_step_ft(engine, cleared))
+            return _descend(engine, target, destination.ident, faa, callsign, "")
     return None
 
 

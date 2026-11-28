@@ -50,7 +50,7 @@ def test_the_next_centre_is_given_before_the_boundary_is_crossed(world):  # noqa
     assert engine.handle(Intent("check_in"), east, None, nearly).text == f"{CALLSIGN}, Eastland Control, identified"
     engine.flight.pending = None
     worked = engine.tick(east, None, at(51.0, 1.95, feet=36000, heading=90, speed=230.0))
-    assert worked.text.startswith(f"{CALLSIGN}, descend flight level two six zero")  # its to descend, not to send back
+    assert worked.text.startswith(f"{CALLSIGN}, descend flight level two eight zero")  # its to descend, not to send back
     engine.flight.pending = None
     assert engine.flight.sector_ahead == "EASTLAND"
     inside = at(51.0, 2.4, feet=36000, heading=90, speed=230.0)

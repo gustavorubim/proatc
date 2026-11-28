@@ -418,7 +418,7 @@ def test_an_oceanic_sector_gives_the_descent_to_a_destination_inside_it(fields):
     assert ifr.tick(engine, radio, None, southbound, 0.0, CALLSIGN) is None
     nearer = at(57.9, 0.0, feet=36000, heading=180, speed=230.0)  # 114 miles: a three degree path starts here
     reply = ifr.tick(engine, radio, None, nearer, 0.0, CALLSIGN)
-    assert reply.text == f"{CALLSIGN}, descend flight level two six zero"  # was: the cruise level, all the way in
+    assert reply.text == f"{CALLSIGN}, descend flight level two eight zero"  # was: the cruise level, all the way in
 
 
 def test_runways_crossed_where_two_runways_meet_are_both_cleared():
