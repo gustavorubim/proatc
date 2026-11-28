@@ -306,14 +306,14 @@ def test_departure_centres_descent_and_handoff_to_approach(world):
 
     # (36000 - 13000) / 300 + 55 = about 132 NM from the destination: already inside it here.
     descent = engine.tick(east, None, at(51.0, 2.2, feet=36000, heading=90))
-    assert descent.text == f"{CALLSIGN}, descend flight level two six zero, Delta one Echo arrival"
-    assert descent.expect == {"altitude": 26000} and engine.flight.star == "DELT1E"
+    assert descent.text == f"{CALLSIGN}, descend flight level two eight zero, Delta one Echo arrival"
+    assert descent.expect == {"altitude": 28000} and engine.flight.star == "DELT1E"
     engine.flight.pending = None  # read back: the next instruction waits for it
-    assert engine.tick(east, None, at(51.0, 3.0, feet=30000, heading=90)) is None
-    assert engine.tick(east, None, at(51.0, 3.2, feet=27500, heading=90)).text == f"{CALLSIGN}, descend flight level one six zero"
+    assert engine.tick(east, None, at(51.0, 3.0, feet=32000, heading=90)) is None
+    assert engine.tick(east, None, at(51.0, 3.2, feet=29500, heading=90)).text == f"{CALLSIGN}, descend flight level two two zero"
     engine.flight.pending = None  # read back: the next instruction waits for it
     assert (
-        engine.tick(east, None, at(51.0, 3.6, feet=17000, heading=90)).text == f"{CALLSIGN}, descend flight level one three zero"
+        engine.tick(east, None, at(51.0, 3.6, feet=23000, heading=90)).text == f"{CALLSIGN}, descend flight level one three zero"
     )
     engine.flight.pending = None  # read back: the next instruction waits for it
     assert engine.tick(east, None, at(51.0, 3.9, feet=13200, heading=90)) is None  # at the hand-off level
@@ -584,3 +584,22 @@ def test_below_the_transition_altitude_radar_gives_the_altitude_on_the_local_qnh
     assert ifr.radar_feet({**pressure, "wx_qnh_pas": 100325.0}, 6000) < 3000  # low pressure: lower on the altimeter
     assert ifr.radar_feet({**pressure, "pressure_alt_ft": 25000.0}, 18000) == 25000  # a flight level: standard
     assert ifr.radar_feet({"elevation_m": 900.0}, 6000) is None  # no pressure altitude given
+
+
+def test_a_descent_step_differs_between_clearances_and_is_the_same_on_replay(world):
+    from proatc.ifr import DESCENT_STEPS_FT, _descent_step_ft
+
+    _, engine, _ = world
+    drawn_before = engine._rng.getstate()
+    sizes = [_descent_step_ft(engine, feet) for feet in range(20000, 41000, 1000)]
+    assert set(sizes) <= set(DESCENT_STEPS_FT) and len(set(sizes)) > 1  # not one size every time
+    assert sizes == [_descent_step_ft(engine, feet) for feet in range(20000, 41000, 1000)]  # the same again
+    assert engine._rng.getstate() == drawn_before  # nothing drawn after it (a stand, a squawk) moves
+
+
+def test_descents_begin_earlier_into_the_contiguous_united_states_only():
+    from proatc.ifr import US_DESCENT_EARLY_NM, _descent_lead_nm
+
+    assert _descent_lead_nm("KORD") == _descent_lead_nm("KTPA") == US_DESCENT_EARLY_NM > 0
+    assert _descent_lead_nm("CYYZ") == _descent_lead_nm("PANC") == _descent_lead_nm("EGLL") == _descent_lead_nm("") == 0
+    assert _descent_lead_nm("K34") == 0  # a local code, not an ICAO one
