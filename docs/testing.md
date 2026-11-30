@@ -278,7 +278,13 @@ Engine faults found, all fixed as general rules:
 - the tower cleared a flight to land on the runway in use when approach had brought it straight in to the other end;
 - at Miami, landing 27 and 30 by its real ATIS, the centre told a flight planned for 30 to expect 27, the first the ATIS named, while approach would have cleared 30;
 - the aircraft's altitude was its true height, not its pressure altitude: level at flight level 250 on standard pressure in air ten degrees warmer than standard, a flight was told "check your altitude" and "expedite descent";
-- the box asking for the destination of a clearance request, opened before the flight plan had loaded, stayed open once the plan gave the destination and the clearance was given, hiding the calls offered from then on.
+- the box asking for the destination of a clearance request, opened before the flight plan had loaded, stayed open once the plan gave the destination and the clearance was given, hiding the calls offered from then on;
+- on an arrival into Miami, a waypoint with only a speed limit held back the descent to the level restriction after it until it was passed, forty miles late;
+- on the same flight, approach took the aircraft off an arrival that ends at the fix the I L S starts from, and cleared the I L S with headings 26 miles out;
+- "check your altitude" was said seconds after a new level was read back: on a twitch of the vertical speed away from a level far off, and to an aircraft still climbing when told to descend;
+- a higher level was given fourteen miles before a waypoint to be crossed below it, and taken back a minute and a half later;
+- "unable" to be level by a waypoint was taken for "unable" to the hand-off given just before it;
+- after X-Plane was closed, the copilot's readback went to the language model with no flight state, and its reasoning was spoken as the controller.
 
 Two attempts to fix faults were wrong and were taken back after review: taxi routes along a runway (a backtrack needs its own clearance from the tower, read back and checked against traffic, which is not modelled), and an initial fix cleared at its own published altitude below the sector altitude, up to 45 miles out. An airport whose taxiways reach a runway only along it has no taxi route, as before.
 

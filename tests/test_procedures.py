@@ -218,6 +218,67 @@ def test_the_star_is_descended_by_its_own_restrictions_and_speeds(tmp_path):
     assert slow.text == f"{CALLSIGN}, cross Eslow at two five zero knots or less"
 
 
+def on_the_arrival(tmp_path, cleared_ft):
+    _, engine, _, _ = make(tmp_path, navfix=FIXES, plan=PLAN)
+    engine._procedures["LFXX"] = parse_cifp(STAR)
+    centre = engine.centers.on_frequency(132100, 51.0, 7.9)
+    engine.flight.contacted.add(centre.key)
+    engine.flight.cleared_ft = cleared_ft
+    return engine, centre
+
+
+def test_a_speed_limit_with_no_level_does_not_hold_back_the_descent_to_the_waypoint_after_it(tmp_path):
+    # Found on a real flight into Miami: the arrival's next restriction was a speed limit only (Jamas, 280 knots), and
+    # the descent to the level restriction after it (Arrtt, 11,000 ft) was not given until Jamas was passed, forty
+    # miles late. Here Eslow is the speed limit and Echo two seven, fifteen miles after it, is to be crossed at 6,000 ft.
+    engine, centre = on_the_arrival(tmp_path, 12000)
+    engine.flight.descent_given = True  # on the way down the arrival, not in the climb to the cruise
+    past_ejoin = {**at(51.0, 6.75, feet=12000, heading=270), "ias_kt": 250.0}  # 13 miles before Eslow, 28 before E27
+    down = engine.tick(centre, None, past_ejoin)
+    assert down.text.startswith(f"{CALLSIGN}, descend altitude six thousand feet")
+    assert "level by Echo two seven" in down.text and down.expect == {"altitude": 6000}
+    engine.flight.pending = None
+    speed = engine.tick(centre, None, past_ejoin)  # the speed limit is said on its own, and holds nothing back
+    assert speed.text == f"{CALLSIGN}, cross Eslow at two five zero knots or less"
+    assert engine.tick(centre, None, past_ejoin) is None
+    eslow = next(limit for limit in engine.flight.constraints if limit.fix == "ESLOW")
+    assert eslow.speed_said and not eslow.issued  # said, and watched when crossed; not a level given
+
+    ahead = restrictions.next_ahead(engine.flight.constraints, 9000)
+    assert ahead.fix == "E27" and restrictions.speed_ahead(engine.flight.constraints, 9000) is None
+
+
+def test_higher_is_refused_when_the_arrival_wants_the_flight_lower_just_ahead(tmp_path):
+    # The same flight asked for higher fourteen miles before a waypoint to be crossed at or below its level, was given
+    # it, and was told to come back down a minute and a half later.
+    engine, centre = on_the_arrival(tmp_path, 18000)
+    near = at(51.0, 7.95, feet=18000, heading=270)  # 13 miles before Delta, to be crossed between FL160 and FL200
+    refused = engine.handle(Intent("request_climb", altitude=22000), centre, None, near)
+    assert refused.text == (
+        f"{CALLSIGN}, unable higher, you need to be at flight level two zero zero by Delta, maintain flight level one eight zero"
+    )
+    assert engine.flight.cleared_ft == 18000
+    # With the arrival's restrictions behind it, the same request is given.
+    for limit in engine.flight.constraints:
+        limit.passed = True
+    assert "climb flight level two zero zero" in engine.handle(Intent("request_climb", altitude=20000), centre, None, near).text
+
+
+def test_unable_to_a_crossing_restriction_cancels_it_and_leaves_the_hand_off(tmp_path):
+    # "Unable to be level by Arrtt" was taken for "unable" to the hand-off given just before: "remain this frequency".
+    engine, centre = on_the_arrival(tmp_path, 36000)
+    cruising = at(51.0, 7.9, feet=36000, heading=270)
+    assert "level by Delta" in engine.tick(centre, None, cruising).text
+    engine.handle(Intent("readback", altitude=20000), centre, None, cruising)
+    engine.flight.next_frequency = "124.300"  # handed on already, not yet tuned
+    answer = engine.handle(Intent("unable", fix="DELTA", altitude=20000), centre, None, cruising)
+    assert answer.text == f"{CALLSIGN}, roger, restriction at Delta cancelled, descend flight level two zero zero"
+    assert answer.expect == {"altitude": 20000} and engine.flight.next_frequency == "124.300"
+    engine.flight.pending = None
+    high = engine.tick(centre, None, at(51.0, 7.6, feet=27000, heading=270))  # over Delta, well above the level
+    assert high is None or "you were to be level" not in high.text
+
+
 def test_an_rnav_approach_is_flown_from_its_initial_fix_not_vectored(tmp_path):
     _, engine, approach, tower = make(tmp_path, east=[line for line in STAR if line.startswith("APPCH")], navfix=FIXES)
     inbound = at(51.3, 6.2, feet=7000, heading=230)  # north east of the field, beyond the initial fix

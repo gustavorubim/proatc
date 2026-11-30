@@ -162,6 +162,9 @@ class Flight:
     awaiting_landing: bool = False  # told to continue approach; landing clearance still to come
     squawk_asked: bool = False
     bust_called_for: int | None = None  # the cleared level a bust was already called for
+    level_seen: int | None = None  # the cleared level the bust watch has taken note of
+    level_from_ft: float | None = None  # where the aircraft was when that level was given; None once it is reached
+    seen_ft: float | None = None  # the aircraft's altitude at the last look
     pending_at: float = 0.0  # when the pending instruction was given (engine clock)
     unsaid: object | None = None  # the pending instruction while its voice is still being made: not yet on the air
     pending_key: str | None = None  # the station that gave it
@@ -782,7 +785,7 @@ class Engine:
         if name == "request_information":
             return answers.information(self, intent, station, issue, raw, variation, callsign, hello)
         if name == "unable":
-            return answers.unable(self, station, raw, callsign, hello, faa)
+            return answers.unable(self, station, raw, callsign, hello, faa, intent)
         if name == "request_runway":
             return answers.runway_request(self, intent, station, issue, raw, callsign, hello, faa)
         if name == "request_delay":
@@ -1502,6 +1505,7 @@ class Engine:
         flight = self.flight
         self._radar(raw)
         self.last_raw = raw
+        ifr.watch_level(flight, raw)
         if "on_ground" not in raw:
             return
         on_ground = bool(raw["on_ground"])
