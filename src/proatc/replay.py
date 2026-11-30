@@ -45,8 +45,9 @@ RAW_KEYS = (
     "squawk", "tail_number", "aircraft_type", "zulu_seconds", "com1_khz", "com2_khz", "com_selection", "paused",
     "wx_qnh_pas", "wx_visibility_sm", "wx_wind_alt_m", "wx_wind_kt", "wx_wind_dir", "wx_cloud_cover", "wx_cloud_base_m",
     "wx_cloud_type", "wx_dewpoint_c", "wx_oat_c", "wx_sealevel_temp_c", "wx_rain", "wx_source",
-    "tcas_lat", "tcas_lon", "tcas_ele_m", "tcas_heading", "tcas_vs_fpm", "tcas_on_ground",
+    "tcas_lat", "tcas_lon", "tcas_ele_m", "tcas_heading", "tcas_vs_fpm", "tcas_on_ground", "real_traffic",
 )  # fmt: skip
+REAL_TRAFFIC_NM = 20  # of the real aircraft around, the log keeps those this near: the ones a controller acts on
 
 # Records of a pilot's exchange: while it runs the app's radio thread is held back (busy), so the
 # controller makes no unprompted call at these moments.
@@ -59,7 +60,14 @@ BUILT_READBACK = ("copilot", "clicked")  # sources whose readback the app writes
 
 def snapshot(raw: dict) -> dict:
     """The part of a sim snapshot that goes into the log."""
-    return {key: raw[key] for key in RAW_KEYS if key in raw}
+    kept = {key: raw[key] for key in RAW_KEYS if key in raw}
+    if isinstance(kept.get("real_traffic"), list):
+        kept["real_traffic"] = [
+            entry
+            for entry in kept["real_traffic"]
+            if isinstance(entry, dict) and not entry.get("ignored") and (entry.get("distance_nm") or 0) <= REAL_TRAFFIC_NM
+        ]
+    return kept
 
 
 @dataclass

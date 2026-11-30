@@ -80,6 +80,7 @@ Most settings are changed in the app's settings screen and remembered in `settin
 - `src/proatc/llm.py`: OpenRouter or local-model client and the free-form controller prompt
 - `src/proatc/vfr.py`, `airspace.py`: visual flying, and control zones and restricted areas from the sim's airspace file
 - `src/proatc/voices.py`, `chatter.py`, `debrief.py`: a voice per controller, other aircraft on the frequency, the post-flight review
+- `src/proatc/traffic.py`, `realtraffic.py`, `fitting.py`: the sim's other aircraft, the real ones around from adsb.lol (off by default), and how a controller fits the flight in among aircraft that never give way
 - `src/proatc/server.py`: the app's WebSocket, and the page and pairing for a phone or tablet
 
 The app reads from the sim and changes one thing only, when you ask it to: clicking a frequency in the app, or the "Tune" button that appears after a hand-off, sets that frequency on the COM radio you transmit on. Set `allow_tuning = false` under `[sim]` in `config.toml` to switch that off. Some add-on aircraft manage their own radios; if the aircraft does not take the frequency the app says so.

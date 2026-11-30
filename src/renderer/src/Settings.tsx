@@ -281,6 +281,12 @@ export function SettingsDialog({
             <Toggle on={values.atc.traffic} onChange={(on) => change('atc', 'traffic', on)} />
           </Row>
           <Row
+            label="Real-world traffic"
+            hint="Real aircraft around you on a live map, seen by the controllers, who fit you in among them. Off by default: your sim position, rounded to about six miles, is sent to adsb.lol every 15 to 60 seconds, and nothing else. Without a key adsb.lol answers 500 times a day."
+          >
+            <Toggle on={values.atc.real_traffic} onChange={(on) => change('atc', 'real_traffic', on)} />
+          </Row>
+          <Row
             label="Chatter from other aircraft"
             hint="Other flights heard on the frequency. Sound only: they are not in the sim"
           >

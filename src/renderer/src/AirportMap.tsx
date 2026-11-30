@@ -19,7 +19,16 @@ type Mode = 'fit' | 'follow' | 'free'
 const FOLLOW_SPAN_M = 700
 
 /** The airport from above, north up, with the taxi route the controller gave drawn on it. */
-export function AirportMap({ chart, view }: { chart: Chart; view: TaxiView }) {
+export function AirportMap({
+  chart,
+  view,
+  onTraffic
+}: {
+  chart: Chart
+  view: TaxiView
+  /** When the traffic map can be shown instead: switches to it. */
+  onTraffic?: () => void
+}) {
   const frame = useRef<HTMLDivElement | null>(null)
   const [size, setSize] = useState({ w: 800, h: 320 })
   const [mode, setMode] = useState<Mode>('fit')
@@ -230,6 +239,11 @@ export function AirportMap({ chart, view }: { chart: Chart; view: TaxiView }) {
         <span className="mono">{chart.ident}</span> {chart.name}
       </div>
       <div className="map-tools">
+        {onTraffic && (
+          <button title="The aircraft around you" onClick={onTraffic}>
+            Traffic
+          </button>
+        )}
         <button className={mode === 'fit' ? 'on' : ''} title="Show the whole taxi route" onClick={() => setMode('fit')}>
           {route ? 'Route' : 'Airport'}
         </button>

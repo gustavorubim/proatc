@@ -193,6 +193,9 @@ class XPBridge:
         self.missing: list[str] = []
         self.last_update = 0.0
         self.connected = False
+        # What is added to every snapshot that does not come from the sim: the real aircraft around it, when
+        # the user has switched them on (realtraffic.RealTraffic.observe). The bridge still only reads the sim.
+        self.overlay = None
 
     # ---- REST -------------------------------------------------------------
 
@@ -265,7 +268,9 @@ class XPBridge:
 
     def snapshot(self) -> dict:
         with self._lock:
-            return dict(self._state)
+            state = dict(self._state)
+        overlay = self.overlay
+        return overlay(state) if overlay is not None and state else state
 
     def wait_for_data(self, timeout: float = 5.0) -> bool:
         deadline = time.monotonic() + timeout

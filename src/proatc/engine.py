@@ -17,7 +17,7 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 
-from . import answers, chart, ifr, questions, traffic, vfr
+from . import answers, chart, fitting, ifr, questions, traffic, vfr
 from . import phraseology as say
 from .atis import (
     Issue,
@@ -245,6 +245,8 @@ class Engine:
         self._patterns: dict = {}  # airport -> {runway: "left" | "right"}
         self.traffic_enabled = traffic  # traffic calls and runway sequencing against the sim's other aircraft
         self._traffic_seen: dict[int, float] = {}  # target -> when it was last called
+        # How real aircraft, when the feed is on, are fitted around: they never give way (fitting.py).
+        self.fit = fitting.Fit(lambda: self.now())
         self.navfix = navfix  # navfix.NavFix: waypoint positions, holds, minimum safe altitudes
         self.metars = metars  # metar.MetarStore: reported weather at any airport
         self.holding = holding  # "never", "sometimes" or "always": holds before the approach
@@ -336,6 +338,7 @@ class Engine:
             plan = self.flight.plan
             self.flight = Flight(plan=plan)
             self._traffic_seen.clear()
+            self.fit.reset()
             forget_stations()  # who the last flight was sent to on a shared frequency does not carry over
             if self.centers:
                 self.centers.forget()
@@ -1111,9 +1114,10 @@ class Engine:
         spoken = say.runway(name.split("/")[0])
         if self.traffic_enabled and runway:
             landing = any(
-                traffic.on_final(raw, airport, end, CROSSING_FINAL_NM) is not None for end in (runway.end1, runway.end2)
+                self.fit.final(raw, airport, end, CROSSING_FINAL_NM, fitting.CROSSING) is not None
+                for end in (runway.end1, runway.end2)
             )
-            if landing or traffic.on_runway(raw, airport, runway.end1):
+            if landing or self.fit.occupied(raw, airport, runway.end1, fitting.CROSSING):
                 why = "landing traffic" if landing else "traffic on the runway"
                 return Reply(f"{callsign}, {hello}hold short runway {spoken}, {why}") if asked else None
         flight.crossings.pop(0)
@@ -1291,19 +1295,19 @@ class Engine:
         miles = distance_nm(raw["lat"], raw["lon"], *self._threshold(airport, runway)) if "lat" in raw else 0.0
         reach = max(BACKTRACK_BLOCKS_NM, traffic.FINAL_BLOCKS_NM + 10 * miles)
         for end in (runway, self._other_end(airport, runway)):
-            final = traffic.on_final(raw, airport, end, reach) if end else None
+            final = self.fit.final(raw, airport, end, reach, fitting.DEPARTURE) if end else None
             if final is not None:
                 return f"traffic on a {traffic.miles_word(final)} mile final"
-        return "traffic on the runway" if traffic.on_runway(raw, airport, runway) else ""
+        return "traffic on the runway" if self.fit.occupied(raw, airport, runway, fitting.DEPARTURE) else ""
 
     def _departure_blocked(self, airport: Airport, runway: str, raw: dict) -> str:
         """Why an aircraft lined up cannot be cleared for takeoff now ('' when it can)."""
         if not self.traffic_enabled:
             return ""
-        final = traffic.on_final(raw, airport, runway, traffic.FINAL_BLOCKS_NM)
+        final = self.fit.final(raw, airport, runway, traffic.FINAL_BLOCKS_NM, fitting.DEPARTURE)
         if final is not None:
             return f"traffic on a {traffic.miles_word(final)} mile final"
-        return "traffic on the runway" if traffic.on_runway(raw, airport, runway) else ""
+        return "traffic on the runway" if self.fit.occupied(raw, airport, runway, fitting.DEPARTURE) else ""
 
     @staticmethod
     def _other_end(airport: Airport, runway: str) -> str | None:
@@ -1377,8 +1381,8 @@ class Engine:
                         return self._backtrack(airport, runway, raw, callsign, hello, faa)
                     flight.backtrack = False  # at the threshold already, whatever the taxi network shows
                 if self.traffic_enabled:
-                    final = traffic.on_final(raw, airport, runway, traffic.FINAL_BLOCKS_NM)
-                    if final is not None or traffic.on_runway(raw, airport, runway):
+                    final = self.fit.final(raw, airport, runway, traffic.FINAL_BLOCKS_NM, fitting.DEPARTURE)
+                    if final is not None or self.fit.occupied(raw, airport, runway, fitting.DEPARTURE):
                         flight.runway, flight.waiting_takeoff = runway, True
                         why = (
                             f"traffic on a {traffic.miles_word(final)} mile final"
@@ -1431,7 +1435,7 @@ class Engine:
             return Reply(f"{callsign}, {hello}continue approach runway {spoken}{pressure_tail}", {"runway": runway})
         if intent.intent == "position_report" and intent.position in ("downwind", "base"):
             flight.runway = runway
-            ahead = traffic.on_final(raw, airport, runway) if self.traffic_enabled else None
+            ahead = self.fit.final(raw, airport, runway, traffic.FINAL_NM, fitting.INFO) if self.traffic_enabled else None
             if ahead is not None:
                 follow = f"number two, follow the traffic on a {traffic.miles_word(ahead)} mile final"
                 return Reply(f"{callsign}, {hello}{follow}, report final runway {spoken}", {"runway": runway})
@@ -1440,8 +1444,12 @@ class Engine:
         if intent.intent in landing_calls:
             # An instrument arrival still well out is told to continue; the landing clearance follows.
             miles = distance_nm(raw["lat"], raw["lon"], *self._threshold(airport, runway)) if "lat" in raw else 0.0
-            occupied = self.traffic_enabled and traffic.on_runway(raw, airport, runway)
-            ahead = traffic.on_final(raw, airport, runway, max(miles - 0.5, 0.0)) if self.traffic_enabled else None
+            occupied = self.traffic_enabled and self.fit.occupied(raw, airport, runway, fitting.LANDING, miles)
+            ahead = (
+                self.fit.final(raw, airport, runway, max(miles - 0.5, 0.0), fitting.LANDING, miles)
+                if self.traffic_enabled
+                else None
+            )
             far = miles > CONTINUE_BEYOND_NM and (flight.rules == "IFR" or flight.arrival) and not flight.touch_and_go
             if (far and not flight.emergency) or occupied or ahead is not None:
                 flight.runway, flight.awaiting_landing = runway, True
@@ -1638,7 +1646,12 @@ class Engine:
                 if gone:
                     flight.last_said[key] = gone.text
                     return gone
-            occupied = self.traffic_enabled and flight.runway is not None and traffic.on_runway(raw, airport, flight.runway)
+            # A clearance already given is watched against the sim's own aircraft: a real one would have been kept off.
+            occupied = (
+                self.traffic_enabled
+                and flight.runway is not None
+                and self.fit.occupied(raw, airport, flight.runway, fitting.WATCH)
+            )
             if (
                 flight.phase == Phase.LANDING_CLEARED
                 and airborne
@@ -1659,8 +1672,8 @@ class Engine:
                 )
             elif flight.awaiting_landing and airborne and miles is not None and miles <= CLEAR_TO_LAND_NM:
                 blocked = self.traffic_enabled and (
-                    traffic.on_runway(raw, airport, flight.runway)
-                    or traffic.on_final(raw, airport, flight.runway, max(miles - 0.5, 0.0)) is not None
+                    self.fit.occupied(raw, airport, flight.runway, fitting.LANDING, miles)
+                    or self.fit.final(raw, airport, flight.runway, max(miles - 0.5, 0.0), fitting.LANDING, miles) is not None
                 )
                 if not blocked:
                     flight.awaiting_landing, flight.phase = False, Phase.LANDING_CLEARED
@@ -1683,9 +1696,9 @@ class Engine:
                 if not self._backtrack_blocked(airport, flight.runway, raw):
                     reply = self._backtrack(airport, flight.runway, raw, callsign, "", uses_faa_style(airport.ident))
             elif flight.waiting_takeoff and not airborne and flight.runway:
-                clear = traffic.on_final(raw, airport, flight.runway, traffic.FINAL_BLOCKS_NM) is None and not traffic.on_runway(
-                    raw, airport, flight.runway
-                )
+                clear = self.fit.final(
+                    raw, airport, flight.runway, traffic.FINAL_BLOCKS_NM, fitting.DEPARTURE
+                ) is None and not self.fit.occupied(raw, airport, flight.runway, fitting.DEPARTURE)
                 if clear:
                     flight.waiting_takeoff, flight.phase = False, Phase.TAKEOFF_CLEARED
                     reply = Reply(
@@ -1720,7 +1733,11 @@ class Engine:
                     where = f"via {say.taxiway(behind)}" if behind else "at the first taxiway"
                     vacate = f"back-taxi runway {spoken}, exit {where}" if faa else f"backtrack runway {spoken}, vacate {where}"
                     expect["runway"] = flight.runway
-                    final = traffic.on_final(raw, airport, flight.runway, BACKTRACK_BLOCKS_NM) if self.traffic_enabled else None
+                    final = (
+                        self.fit.final(raw, airport, flight.runway, BACKTRACK_BLOCKS_NM, fitting.INFO)
+                        if self.traffic_enabled
+                        else None
+                    )
                     if final is not None:
                         vacate += f", expedite, traffic on a {traffic.miles_word(final)} mile final"
                 reply = Reply(f"{callsign}, {vacate}{tail}", expect)

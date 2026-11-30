@@ -1156,6 +1156,195 @@ input[type='range'] {
   }
 }
 
+/* ---- the traffic map ---- */
+
+.tmap-ring {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.tmap-ring-name {
+  fill: #6f7a8c;
+  font-size: 9.5px;
+  stroke-width: 2.5px;
+}
+
+.tmap-runway {
+  stroke: #8690a3;
+  stroke-width: 2.5px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.tmap-here .tmap-runway {
+  stroke: var(--text);
+  stroke-width: 3px;
+}
+
+.tmap-ident {
+  fill: var(--muted);
+  font-size: 10px;
+  stroke-width: 3px;
+}
+
+.tmap-here .tmap-ident {
+  fill: var(--text);
+  font-weight: 700;
+}
+
+/* The way in to a runway in use: dashed, from the threshold out. */
+.tmap-final {
+  stroke: var(--tan);
+  opacity: 0.6;
+}
+
+.tmap-final-name {
+  fill: var(--tan);
+  font-size: 10px;
+  font-weight: 700;
+  stroke-width: 3px;
+}
+
+/* An aircraft: a real one filled, one of the sim's own hollow; the colour says what it is to the controller. */
+.tmap-real {
+  --hue: var(--green);
+}
+
+.tmap-sim {
+  --hue: var(--tan);
+}
+
+.tmap-ignored {
+  --hue: var(--muted);
+  opacity: 0.45;
+}
+
+.tmap-acting {
+  --hue: var(--accent);
+}
+
+.tmap-mark {
+  fill: var(--hue);
+  stroke: #171a21;
+  stroke-width: 1px;
+  stroke-linejoin: round;
+}
+
+.tmap-sim .tmap-mark {
+  fill: #171a21;
+  stroke: var(--hue);
+  stroke-width: 1.5px;
+}
+
+.tmap-hit {
+  fill: transparent;
+}
+
+.tmap-halo {
+  fill: rgba(255, 145, 89, 0.12);
+  stroke: var(--accent);
+  stroke-width: 1.5px;
+}
+
+.tmap-vector {
+  stroke: var(--hue);
+  stroke-width: 1px;
+  opacity: 0.45;
+}
+
+.tmap-text {
+  font-family: var(--mono);
+  font-size: 10px;
+  paint-order: stroke;
+  stroke: #171a21;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.tmap-name {
+  fill: var(--hue);
+}
+
+.tmap-acting .tmap-name {
+  font-weight: 700;
+}
+
+.tmap-level {
+  fill: var(--muted);
+}
+
+/* Aircraft pass under the caption and the legend: a little of the panel behind the words keeps them readable. */
+.tmap-caption,
+.tmap-legend,
+.tmap-credit {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(23, 26, 33, 0.78);
+}
+
+.tmap-caption {
+  top: 6px;
+  left: 6px;
+  max-width: calc(100% - 210px);
+}
+
+.tmap-bad {
+  color: var(--red);
+}
+
+.tmap-hold {
+  color: var(--accent);
+}
+
+.tmap-foot {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 2px 14px;
+  font-size: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.tmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+.tmap-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+}
+
+/* The legend's marks are small drawings of their own, not the map. */
+.map .tmap-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  cursor: default;
+  opacity: 1;
+}
+
+.tmap-swatch.tmap-ignored .tmap-mark {
+  opacity: 0.45;
+}
+
+.tmap-credit {
+  margin-left: auto;
+  font-size: 10px;
+}
+
 /* ---- the second radio ---- */
 
 .second {

@@ -1,7 +1,8 @@
-// Geometry for the airport map, kept apart from the drawing so it can be tested.
+// Geometry for the airport map and the traffic map, kept apart from the drawing so it can be tested.
 // The engine sends metres east and north; on screen, y runs down, so north is negated here and nowhere else.
+// The traffic map gets latitudes and longitudes: project() turns them into the same metres east and north.
 
-import type { Chart, TaxiView } from '../../shared/protocol'
+import type { Chart, TaxiView, TrafficTarget, TrafficView } from '../../shared/protocol'
 
 export interface Box {
   x: number
@@ -47,9 +48,14 @@ export function centred(at: XY, span: number, aspect: number): Box {
   return { x: at[0] - span / 2, y: at[1] - span / aspect / 2, w: span, h: span / aspect }
 }
 
+/** A view's width in metres, kept between the closest and the furthest a map may be zoomed. */
+export function clampSpan(span: number, least = MIN_SPAN_M, most = MAX_SPAN_M): number {
+  return Math.min(Math.max(span, least), most)
+}
+
 /** Zoom by `factor` (below 1 is closer), keeping the point `about` where it is on screen. */
-export function zoomBox(box: Box, factor: number, about: XY): Box {
-  const w = Math.min(Math.max(box.w * factor, MIN_SPAN_M), MAX_SPAN_M)
+export function zoomBox(box: Box, factor: number, about: XY, least = MIN_SPAN_M, most = MAX_SPAN_M): Box {
+  const w = clampSpan(box.w * factor, least, most)
   const applied = w / box.w
   return {
     x: about[0] - (about[0] - box.x) * applied,
@@ -87,4 +93,228 @@ export function beyondEnd(end: XY, other: XY, distance: number): XY {
   const dy = end[1] - other[1]
   const length = Math.hypot(dx, dy) || 1
   return [end[0] + (dx / length) * distance, end[1] + (dy / length) * distance]
+}
+
+// ---- the traffic map ----
+
+export const M_PER_NM = 1852
+export const MIN_TRAFFIC_SPAN_M = 2 * M_PER_NM
+export const MAX_TRAFFIC_SPAN_M = 300 * M_PER_NM
+/** How far out the extended centreline of a runway in use is drawn. */
+export const FINAL_M = 10 * M_PER_NM
+/** Closer than this, aircraft on the ground get their labels too. */
+export const GROUND_LABEL_SPAN_M = 6 * M_PER_NM
+
+export interface LatLon {
+  lat: number
+  lon: number
+}
+
+const M_PER_DEGREE = 60 * M_PER_NM
+
+/** Metres in a degree of longitude at this latitude; never nothing, so the way back divides safely. */
+function degreeEast(lat: number): number {
+  return M_PER_DEGREE * Math.max(Math.cos((lat * Math.PI) / 180), 0.01)
+}
+
+/** A latitude and longitude as metres east and north of `centre`: flat, which is right enough for a few hundred miles. */
+export function project(point: LatLon, centre: LatLon): XY {
+  const turn = ((((point.lon - centre.lon + 180) % 360) + 360) % 360) - 180 // the short way round, over the date line too
+  return [turn * degreeEast(centre.lat), (point.lat - centre.lat) * M_PER_DEGREE]
+}
+
+/** The way back: metres east and north of `centre` as a latitude and longitude. */
+export function unproject(point: XY, centre: LatLon): LatLon {
+  const lat = Math.min(Math.max(centre.lat + point[1] / M_PER_DEGREE, -89), 89)
+  const lon = centre.lon + point[0] / degreeEast(centre.lat)
+  return { lat, lon: ((((lon + 180) % 360) + 360) % 360) - 180 }
+}
+
+export function inBox(box: Box, at: XY): boolean {
+  return at[0] >= box.x && at[0] <= box.x + box.w && at[1] >= box.y && at[1] <= box.y + box.h
+}
+
+/** How far from `at` the nearest and the furthest points of the box are: nothing and up when `at` is inside it. */
+export function reach(box: Box, at: XY): [number, number] {
+  const right = box.x + box.w
+  const bottom = box.y + box.h
+  const near = Math.hypot(Math.max(box.x - at[0], 0, at[0] - right), Math.max(box.y - at[1], 0, at[1] - bottom))
+  const far = Math.hypot(
+    Math.max(Math.abs(at[0] - box.x), Math.abs(at[0] - right)),
+    Math.max(Math.abs(at[1] - box.y), Math.abs(at[1] - bottom))
+  )
+  return [near, far]
+}
+
+const RING_STEPS_NM = [0.5, 1, 2, 5, 10, 20, 50, 100]
+
+/** Nautical miles between range rings for a view this wide: a round number, two or three rings to each side. */
+export function ringStep(spanNm: number): number {
+  return RING_STEPS_NM.find((step) => step * 6 >= spanNm) ?? RING_STEPS_NM[RING_STEPS_NM.length - 1]
+}
+
+/** The rings' radii in nautical miles: every `stepNm` beyond `fromNm` up to `toNm`, the part of them the view shows. */
+export function rangeRings(stepNm: number, fromNm: number, toNm: number, most = 12): number[] {
+  const rings: number[] = []
+  let count = Math.max(Math.floor(fromNm / stepNm) + 1, 1)
+  for (; count * stepNm <= toNm && rings.length < most; count++) rings.push(count * stepNm)
+  return rings
+}
+
+function runwayEnd(name: string): string {
+  return name
+    .trim()
+    .toUpperCase()
+    .replace(/^(RUNWAY|RWY)\s*/, '')
+    .replace(/^0+(?=\d)/, '')
+}
+
+/** "07L" and "7L" are one runway end. */
+export function sameRunwayEnd(a: string, b: string): boolean {
+  return runwayEnd(a) !== '' && runwayEnd(a) === runwayEnd(b)
+}
+
+type RunwayEnds = TrafficView['airports'][number]['runways'][number]
+
+/**
+ * The extended centrelines of the runway ends in use, in metres east and north of `centre`: each from its
+ * threshold out along the approach, away from the runway's other end. Landing 27 comes in from the east.
+ */
+export function finalLines(
+  runways: RunwayEnds[],
+  inUse: string[],
+  centre: LatLon,
+  length = FINAL_M
+): { end: string; from: XY; to: XY }[] {
+  const lines: { end: string; from: XY; to: XY }[] = []
+  for (const runway of runways) {
+    runway.forEach((end, index) => {
+      if (!inUse.some((name) => sameRunwayEnd(name, end[0]))) return
+      const other = runway[1 - index]
+      const from = project({ lat: end[1], lon: end[2] }, centre)
+      lines.push({ end: end[0], from, to: beyondEnd(from, project({ lat: other[1], lon: other[2] }, centre), length) })
+    })
+  }
+  return lines
+}
+
+/** The longest runway of an airport, in metres. */
+export function longestRunway(runways: RunwayEnds[]): number {
+  return Math.max(
+    0,
+    ...runways.map(([a, b]) => {
+      const [east, north] = project({ lat: b[1], lon: b[2] }, { lat: a[1], lon: a[2] })
+      return Math.hypot(east, north)
+    })
+  )
+}
+
+/** Whether an airport's code is written: always for the one the flight is at, for the small ones only close in. */
+export function showsIdent(longestRunwayM: number, spanM: number, current: boolean): boolean {
+  if (current || spanM <= 60 * M_PER_NM) return true
+  return longestRunwayM >= (spanM <= 150 * M_PER_NM ? 2400 : 3000)
+}
+
+/** What an aircraft is called on the map: its callsign, else its type, else its address. */
+export function targetName(target: Pick<TrafficTarget, 'callsign' | 'kind' | 'id'>): string {
+  return target.callsign.trim() || target.kind.trim() || target.id
+}
+
+/** Altitude in hundreds of feet, as on a radar label, with an arrow when climbing or descending. */
+export function levelText(target: Pick<TrafficTarget, 'alt' | 'vs' | 'ground'>): string {
+  if (target.ground) return 'GND'
+  if (target.alt === null) return '---'
+  const hundreds = String(Math.max(Math.round(target.alt / 100), 0)).padStart(3, '0')
+  return hundreds + (target.vs >= 300 ? '↑' : target.vs <= -300 ? '↓' : '')
+}
+
+/** The two lines beside an aircraft: who it is (and what it is to the user), then its level and type. */
+export function targetLabel(target: TrafficTarget): [string, string] {
+  const name = targetName(target)
+  const kind = target.kind.trim()
+  return [
+    target.role ? `${name} · ${target.role}` : name,
+    kind && kind !== name ? `${levelText(target)} ${kind}` : levelText(target)
+  ]
+}
+
+/** The tooltip: everything known about the aircraft, and why the controllers leave it out when they do. */
+export function targetTitle(target: TrafficTarget): string {
+  const name = targetName(target)
+  const kind = target.kind.trim()
+  const facts = [name]
+  if (kind && kind !== name) facts.push(kind)
+  if (target.ground) facts.push('on the ground')
+  else facts.push(target.alt === null ? 'altitude unknown' : `${target.alt.toLocaleString('en-US')} ft`)
+  if (target.gs > 0) facts.push(`${Math.round(target.gs)} kt`)
+  if (target.nm !== null) facts.push(`${target.nm} nm away`)
+  const sentences = [facts.join(' · ')]
+  if (target.sim) sentences.push("One of X-Plane's own aircraft")
+  if (target.role) sentences.push(`To the controller: ${target.role}`)
+  if (target.ignored) sentences.push(`Left out by the controllers: ${target.ignored}`)
+  return sentences.join('. ')
+}
+
+/**
+ * Which aircraft get a label: every one the controller is fitting the user in with; of the rest in view, the
+ * `most` nearest the middle of it, those the controllers leave out last; those on the ground only close in.
+ */
+export function labelled(
+  targets: { id: string; ground: boolean; role: string; ignored: string; at: XY }[],
+  box: Box,
+  most = 40
+): Set<string> {
+  const middle: XY = [box.x + box.w / 2, box.y + box.h / 2]
+  const shown = new Set<string>()
+  const rest: { id: string; rank: number }[] = []
+  for (const target of targets) {
+    if (!inBox(box, target.at)) continue
+    if (target.role) shown.add(target.id)
+    else if (!target.ground || box.w < GROUND_LABEL_SPAN_M) {
+      const away = Math.hypot(target.at[0] - middle[0], target.at[1] - middle[1])
+      rest.push({ id: target.id, rank: away + (target.ignored ? 1e12 : 0) })
+    }
+  }
+  rest.sort((a, b) => a.rank - b.rank)
+  for (const { id } of rest.slice(0, most)) shown.add(id)
+  return shown
+}
+
+export interface CaptionLine {
+  text: string
+  tone: 'plain' | 'bad' | 'hold'
+}
+
+const HELD: Record<string, string> = {
+  departure: 'your departure',
+  crossing: 'your runway crossing',
+  extend: 'your base turn'
+}
+
+/** One thing a controller is holding back for real aircraft ("departure KLAX 07L/25R"), and for how much longer. */
+export function waitingText(what: string, seconds: number): string {
+  const [purpose, ...where] = what.trim().split(/\s+/)
+  const held = HELD[purpose]
+  const place = (held ? where : [purpose, ...where]).join(' ')
+  const left = Math.max(Math.round(seconds), 0)
+  return `Holding ${held ? `${held} ` : ''}for real traffic${place ? `, ${place}` : ''}: given anyway in ${left} s`
+}
+
+/** The traffic map's caption: where the aircraft come from and how fresh they are, then anything worth a line. */
+export function trafficCaption(status: TrafficView['status']): CaptionLine[] {
+  const first = [status.recorded ? 'Saved feed' : 'Real traffic']
+  if (status.age_s === null) {
+    if (!status.error) first.push('waiting for the first answer')
+  } else {
+    first.push(`${status.count} aircraft`, `${Math.max(Math.round(status.age_s), 0)}s ago`)
+  }
+  const lines: CaptionLine[] = [{ text: first.join(' · '), tone: 'plain' }]
+  if (status.error) lines.push({ text: `${status.source}: ${status.error}`, tone: 'bad' })
+  if (status.requests_left !== null && status.requests_left < 100) {
+    lines.push({ text: `${Math.max(status.requests_left, 0)} requests left today`, tone: 'plain' })
+  }
+  for (const [what, seconds] of Object.entries(status.waiting)) {
+    lines.push({ text: waitingText(what, seconds), tone: 'hold' })
+  }
+  return lines
 }

@@ -47,6 +47,7 @@ from .flightplan import PlanError, fetch_simbrief, manual
 from .intents import Intent
 from .navdata import AirportDB, distance_nm
 from .radio import current_station, monitored, observe
+from .traffic import sim_targets
 from .voice_loop import Session
 from .xpbridge import SimUnavailable, describe, magnetic_variation, same_channel
 
@@ -207,6 +208,105 @@ def airport_to_list(session: Session, db: AirportDB, raw: dict):
     return None
 
 
+TRAFFIC_SHOWN = 150  # aircraft on the traffic map, the nearest first
+TRAFFIC_AIRPORTS = 25  # airports drawn on it
+TRAFFIC_RUNWAY_M = 1200  # an airport is drawn when it has a runway this long, or a tower
+TRAFFIC_MOVED_NM = 8  # the airports around are looked up again after this much flying
+
+
+def _airports_around(session: Session, db: AirportDB, lat: float, lon: float, radius_nm: float) -> list[dict]:
+    """The airports the traffic map draws, with their runways. Looked up again only after some flying."""
+    kept = getattr(session, "_traffic_airports", None)
+    if kept and kept[2] == radius_nm and distance_nm(lat, lon, kept[0], kept[1]) < TRAFFIC_MOVED_NM:
+        return kept[3]
+    found = []
+    for _, airport in db.nearest(lat, lon, radius_nm + TRAFFIC_MOVED_NM, 400):
+        towered = any(freq.kind == "tower" for freq in airport.freqs)
+        if not airport.runways or not (towered or max(runway.length_m for runway in airport.runways) >= TRAFFIC_RUNWAY_M):
+            continue
+        found.append(
+            {
+                "ident": airport.ident,
+                "name": airport.name,
+                "lat": round(airport.lat, 5),
+                "lon": round(airport.lon, 5),
+                "runways": [
+                    [
+                        [runway.end1, round(runway.lat1, 5), round(runway.lon1, 5)],
+                        [runway.end2, round(runway.lat2, 5), round(runway.lon2, 5)],
+                    ]
+                    for runway in airport.runways
+                ],
+            }
+        )
+        if len(found) >= TRAFFIC_AIRPORTS:
+            break
+    session._traffic_airports = (lat, lon, radius_nm, found)
+    return found
+
+
+def traffic_view(session: Session, db: AirportDB, raw: dict) -> dict | None:
+    """The live traffic map: the user's aircraft, the real aircraft around it, the sim's own, the airports nearby,
+    and which aircraft the controller is fitting the user in with. None while real traffic is switched off."""
+    feed = session.real_traffic
+    if feed is None or "lat" not in raw:
+        return None
+    with session.engine.lock:  # the radio's thread changes these as it decides
+        against, waiting = session.engine.fit.against(), session.engine.fit.waiting()
+    here = (raw["lat"], raw["lon"])
+    shown = []
+    for entry in raw.get("real_traffic") or []:
+        shown.append(
+            {
+                "id": entry["id"],
+                "lat": entry["lat"],
+                "lon": entry["lon"],
+                "alt": None if entry["altitude_ft"] is None else round(entry["altitude_ft"] / 25) * 25,
+                "hdg": None if entry["heading_true"] is None else round(entry["heading_true"]),
+                "gs": entry["speed_kt"],
+                "vs": round(entry["vertical_fpm"] / 100) * 100,
+                "ground": entry["on_ground"],
+                "callsign": entry["callsign"],
+                "kind": entry["kind"],
+                "nm": entry["distance_nm"],
+                "ignored": entry["ignored"],
+                "role": against.get(entry["id"], ""),
+            }
+        )
+    for target in sim_targets(raw):
+        shown.append(
+            {
+                "id": target.ident,
+                "lat": round(target.lat, 5),
+                "lon": round(target.lon, 5),
+                "alt": round(target.altitude_ft / 25) * 25,
+                "hdg": round(target.heading_true),
+                "gs": 0,
+                "vs": round(target.vertical_fpm / 100) * 100,
+                "ground": target.on_ground,
+                "callsign": "",
+                "kind": target.kind,
+                "nm": round(distance_nm(*here, target.lat, target.lon), 1),
+                "ignored": "",
+                "role": against.get(target.ident, ""),
+                "sim": True,
+            }
+        )
+    shown.sort(key=lambda one: one["nm"] if one["nm"] is not None else 1e9)
+    return {
+        "status": {**feed.status(), "waiting": waiting},
+        "own": {
+            "lat": round(raw["lat"], 5),
+            "lon": round(raw["lon"], 5),
+            "heading": round(raw.get("heading_true", raw.get("heading_mag", 0.0))) % 360,
+            "altitude_ft": round(raw.get("elevation_m", 0.0) / 0.3048 / 25) * 25,
+            "on_ground": bool(raw.get("on_ground", True)),
+        },
+        "targets": shown[:TRAFFIC_SHOWN],
+        "airports": _airports_around(session, db, raw["lat"], raw["lon"], feed.radius_nm),
+    }
+
+
 def build_state(session: Session, db: AirportDB) -> dict:
     """Everything the app shows that is not a one-off event."""
     config = session.config
@@ -231,6 +331,7 @@ def build_state(session: Session, db: AirportDB) -> dict:
         "airspace": [],
         "centre": None,
         "map": None,
+        "traffic": None,
         "settings": {"values": editable_values(config), "options": session.options, "capturing": session.capturing},
         "cost": {**session.usage, "cost": round(session.usage["cost"], 5)},
         "computer": session.computer,
@@ -302,6 +403,7 @@ def build_state(session: Session, db: AirportDB) -> dict:
         state["airport"] = info
     state["flight"] = session.engine.summary()
     state["map"] = session.engine.taxi_map(raw)
+    state["traffic"] = traffic_view(session, db, raw)
     index = session.engine.airspace
     if index and "lat" in raw:
         feet = raw.get("elevation_m", 0.0) / 0.3048

@@ -28,7 +28,7 @@ import random
 from dataclasses import dataclass, replace
 
 from . import atis as atis_text
-from . import holding, restrictions, traffic, vfr
+from . import fitting, holding, restrictions, vfr
 from . import phraseology as say
 from .atis import RunwaysInUse, split_runways, uses_faa_style
 from .intents import Intent
@@ -886,8 +886,12 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     extend = (
         engine.traffic_enabled
         and position.along_nm < arrival.final_nm + EXTEND_UP_TO_NM
-        and traffic.on_final(raw, airport, arrival.flown, arrival.final_nm + 4) is not None
-    )
+        and engine.fit.final(
+            raw, airport, arrival.flown, arrival.final_nm + 4, fitting.EXTEND,
+            real_from_nm=max(arrival.final_nm - fitting.EXTEND_INSIDE_NM, 0.0),
+        )
+        is not None
+    )  # fmt: skip
     inbound = arrival.stage in (None, "descend")
     on_base, vectored = arrival.stage == "base", arrival.stage in ("downwind", "base")
     vector = next_vector(
@@ -1655,7 +1659,7 @@ def _traffic(engine, raw, callsign):
     flight = engine.flight
     if not engine.traffic_enabled or (flight.following and flight.service == "basic"):
         return None
-    call = traffic.advisory(raw, engine._traffic_seen, engine.now())
+    call = engine.fit.advisory(raw, engine._traffic_seen, engine.now())
     return _reply(engine, f"{callsign}, {call}") if call else None
 
 

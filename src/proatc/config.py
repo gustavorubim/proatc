@@ -101,6 +101,14 @@ class Atc:
     # On real weather, use the runways the real airport is using now, where it publishes a digital ATIS (about
     # seventy-five airports in the United States). The airport's code is sent to atis.info, and nothing else.
     real_atis: bool = True
+    # Real aircraft around you, from adsb.lol: on a live map, and seen by the controllers, who fit you in among
+    # them. Off unless you switch it on: the sim's position, rounded to about six miles, is sent to adsb.lol every
+    # 15 to 60 seconds. Nothing else is sent.
+    real_traffic: bool = False
+    real_traffic_radius_nm: int = 40  # how far around the aircraft real traffic is asked for (5 to 250)
+    # A feed saved with `proatc traffic record`: played in a loop instead of asking the service. For trying real
+    # traffic without the network, at any time of day.
+    real_traffic_file: str = ""
 
 
 @dataclass
@@ -139,7 +147,15 @@ EDITABLE: dict[str, dict[str, object]] = {
     },  # fmt: skip
     "llm": {"model": str, "provider": PROVIDERS, "local_url": str, "local_model": str},
     "radio": {"enabled": bool},
-    "atc": {"holding": HOLDING, "copilot": COPILOT, "traffic": bool, "chatter": CHATTER, "second_radio": bool, "real_atis": bool},
+    "atc": {
+        "holding": HOLDING,
+        "copilot": COPILOT,
+        "traffic": bool,
+        "chatter": CHATTER,
+        "second_radio": bool,
+        "real_atis": bool,
+        "real_traffic": bool,
+    },  # fmt: skip
     "sim": {"allow_tuning": bool, "auto_tune": bool},
     "remote": {"enabled": bool},
 }
@@ -282,13 +298,22 @@ def save_settings(changes: dict) -> None:
         private(path)  # the SimBrief ID, the paired devices
 
 
+# Settings a released version of the app does not know yet. A version that finds one key it does not know among
+# the remembered changes ignores all of them, and this data folder may be shared with an installed, older app
+# while a newer one is tried from source: these are remembered apart, where the older one does not look.
+NEWER: dict[str, tuple[str, ...]] = {"atc": ("real_traffic",)}
+
+
 def save_overrides(changes: dict) -> None:
     """Remember setting changes made in the app, on top of earlier ones."""
     with SETTINGS_LOCK:
-        stored = load_settings().get("config", {})
+        settings = load_settings()
+        stored, newer = settings.get("config", {}), settings.get("config_newer", {})
         for section, values in changes.items():
-            stored.setdefault(section, {}).update(values)
-        save_settings({"config": stored})
+            for key, value in values.items():
+                kept = newer if key in NEWER.get(section, ()) else stored
+                kept.setdefault(section, {})[key] = value
+        save_settings({"config": stored, "config_newer": newer} if newer else {"config": stored})
 
 
 def load_config(path: Path | None = None) -> Config:
@@ -296,10 +321,18 @@ def load_config(path: Path | None = None) -> Config:
     path = path or PROJECT_DIR / "config.toml"
     if path.exists():
         _apply(config, tomllib.loads(path.read_text(encoding="utf-8")))
-    try:
-        _apply(config, validate(load_settings().get("config", {})))
-    except ValueError:
-        pass  # a settings file from another version: ignore what no longer fits
+    settings = load_settings()
+    for remembered in ("config", "config_newer"):
+        try:
+            _apply(config, validate(settings.get(remembered, {})))
+        except (ValueError, AttributeError):
+            pass  # a settings file from another version: ignore what no longer fits
+    # For trying real-world traffic from source on the data folder of an installed app, without writing a key
+    # into its config.toml that the installed app would not know: a saved feed to play, and the switch itself.
+    if os.environ.get("PROATC_REAL_TRAFFIC_FILE"):
+        config.atc.real_traffic_file = os.environ["PROATC_REAL_TRAFFIC_FILE"]
+    if os.environ.get("PROATC_REAL_TRAFFIC") in ("0", "1"):
+        config.atc.real_traffic = os.environ["PROATC_REAL_TRAFFIC"] == "1"
     return config
 
 
