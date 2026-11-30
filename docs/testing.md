@@ -436,8 +436,6 @@ Run the relevant one before and after changing `stt.py`, the recognition prompt,
 4. **Wait until every build job has finished** and all files are attached (three installers, their permanent-name copies, three `.yml` files, the `.zip` and the `.blockmap`). Publishing earlier releases a version with no installer: this has happened once.
 5. Publish, then check the three download links in the README.
 
-A beta is the same with a suffix: `npm run version:set -- X.Y.Z-beta.1`, the engine's version in `pyproject.toml` set by hand to Python's spelling of it (`X.Y.Zb1`, so that journals and problem reports name the beta), `uv lock`, and a tag `vX.Y.Z-beta.1`. The draft is marked as a pre-release: it never becomes "latest", the README's download links keep giving the last full version, and installed copies of a full version are not updated to it.
-
 ## Rules for this repository
 
 - It is public. No keys, no personal identifiers, no private notes, no planning documents. Use placeholders in tests.

@@ -20,7 +20,7 @@ These links always give the newest version. [All releases](https://github.com/gu
 - **Airport map.** Your taxi route is highlighted on a map of the airport, with the runway to hold short of.
 - **Speak, click or type.** Every call you can make is also a button, so you never get stuck.
 - **Help when you need it.** "What do I say?" gives you the next call, "Phraseology" turns what you type in your own words into the proper call, and a copilot can do the radio for you.
-- **Real-world traffic (beta).** The real aircraft around you on a live map, with controllers who see them and fit you in. [More below](#real-world-traffic-beta).
+- **Real-world traffic.** The real aircraft around you on a live map, with controllers who see them and fit you in. [More below](#real-world-traffic).
 - **Free.** Voices and speech recognition run on your computer. Understanding what you said uses your own [OpenRouter](https://openrouter.ai) key (about a cent per flight) or a free local model.
 
 ## Get started
@@ -34,7 +34,7 @@ Needs X-Plane 12.1.1 or newer. Works with SimBrief and Navigraph. No plugin to i
 
 Windows is the system Pro ATC is developed and flown on. The Mac and Linux versions are new: they are built and started by automated tests, and not yet flown. If you try one, [tell us how it went](https://github.com/gustavorubim/proatc/issues/new/choose). Intel Macs are not supported yet.
 
-## Real-world traffic (beta)
+## Real-world traffic
 
 ![The traffic map: a departure at Los Angeles held for a real aircraft on a two mile final](docs/traffic-map.png)
 
@@ -46,7 +46,7 @@ Switch on "Real-world traffic" in Settings and the aircraft flying right now aro
 - **Nothing is drawn in the sim.** The aircraft are on the map and in what the controllers say, not out of the window.
 - **Off unless you switch it on.** The data is open, from [adsb.lol](https://adsb.lol) (ODbL). To ask for it, your sim position rounded to about six miles is sent every 15 to 60 seconds, and nothing else. No account or key is needed.
 
-This is in the 0.23 beta, not yet in the version the download links above give: get it from [all releases](https://github.com/gustavorubim/proatc/releases), marked "Pre-release". It has been run against recorded traffic, and not yet flown for a whole flight: [tell us how it went](https://github.com/gustavorubim/proatc/issues/new/choose). [How the controllers fit you in](docs/how-it-works.md).
+This is new. It has been run against recorded traffic, and not yet flown for a whole flight: [tell us how it went](https://github.com/gustavorubim/proatc/issues/new/choose). [How the controllers fit you in](docs/how-it-works.md).
 
 ## Good to know
 

@@ -282,7 +282,7 @@ export function SettingsDialog({
           </Row>
           <Row
             label="Real-world traffic"
-            hint="Beta. Real aircraft around you on a live map, seen by the controllers, who fit you in among them. Off by default: your sim position, rounded to about six miles, is sent to adsb.lol every 15 to 60 seconds, and nothing else. Without a key adsb.lol answers 500 times a day. Fits best with Real-world runways on."
+            hint="Real aircraft around you on a live map, seen by the controllers, who fit you in among them. Off by default: your sim position, rounded to about six miles, is sent to adsb.lol every 15 to 60 seconds, and nothing else. Without a key adsb.lol answers 500 times a day. Fits best with Real-world runways on."
           >
             <Toggle on={values.atc.real_traffic} onChange={(on) => change('atc', 'real_traffic', on)} />
           </Row>
