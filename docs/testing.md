@@ -51,6 +51,7 @@ CI runs the first three on Windows, macOS and Linux, and the packaged-app self-t
 | Flights across a made-up world | `tests/test_world.py` | Whole flights are handed all the way to their destination, through zigzag boundaries, shared frequencies, cities with several airports, airports without approach, a coverage hole and an ocean | That the sim's real data has no surprise of another kind |
 | Real flights worldwide | `proatc verify-flights` | The same, between hundreds of real airport pairs on this machine's X-Plane data | Needs X-Plane; not in CI |
 | Gate to gate | `tests/test_world_full.py`, `proatc verify-flights --full` | Whole flights from stand to stand: clearance, taxi and crossings, takeoff, vectors to final, landing, the taxi in, every call from the suggested ones | That a person flies like the model pilot does |
+| Real-world traffic | `tests/test_real_traffic.py`, `tests/test_fitting.py`, `tests/test_traffic_view.py`, `proatc traffic show` | The feed is read, aged and rationed as written; each rule that fits the flight in among real aircraft; with it off, every answer is as before | A live feed over a whole flight; a plugin drawing the same aircraft in the sim |
 | Real-data sweep | `proatc verify-data` | The engine's main paths at hundreds of real airports raise nothing and read right | Needs X-Plane; not in CI |
 | Timing tests | `tests/test_session_timing.py`, `tests/sim.py` | The session's job loop, the ATIS broadcaster and the second radio, run together: hand-offs, readbacks and tuning end right when they overlap | Real audio devices, a real sim's tuning delays |
 | Log replay | `proatc replay flight-….json` | A saved flight gives the same answers again, or shows exactly which changed | Timing closer than the twenty-second trace |
@@ -434,6 +435,8 @@ Run the relevant one before and after changing `stt.py`, the recognition prompt,
 3. The release workflow builds and self-tests the installers for Windows, macOS and Linux into a **draft** release.
 4. **Wait until every build job has finished** and all files are attached (three installers, their permanent-name copies, three `.yml` files, the `.zip` and the `.blockmap`). Publishing earlier releases a version with no installer: this has happened once.
 5. Publish, then check the three download links in the README.
+
+A beta is the same with a suffix: `npm run version:set -- X.Y.Z-beta.1`, the engine's version in `pyproject.toml` set by hand to Python's spelling of it (`X.Y.Zb1`, so that journals and problem reports name the beta), `uv lock`, and a tag `vX.Y.Z-beta.1`. The draft is marked as a pre-release: it never becomes "latest", the README's download links keep giving the last full version, and installed copies of a full version are not updated to it.
 
 ## Rules for this repository
 

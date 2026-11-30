@@ -47,7 +47,7 @@ chatter = "some"
 # On real weather, use the runways the real airport is using now, where it publishes a digital ATIS (about 75
 # airports in the United States). Only the airport's code is sent, to atis.info.
 real_atis = true
-# Real aircraft around you, from adsb.lol (open data, ODbL): on a live map, and seen by the controllers, who fit
+# Beta. Real aircraft around you, from adsb.lol (open data, ODbL): on a live map, and seen by the controllers, who fit
 # you in among them. Off unless you switch it on, because the sim's position (rounded to about six miles) is sent
 # to adsb.lol every 15 to 60 seconds. Nothing else is sent. Without a key the service answers 500 times a day.
 real_traffic = false
