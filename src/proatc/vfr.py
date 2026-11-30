@@ -19,8 +19,8 @@ from __future__ import annotations
 
 import math
 
+from . import fitting, traffic
 from . import phraseology as say
-from . import traffic
 from .airspace import CONTROLLED, SPECIAL, Airspace, fallback_zone
 from .atis import uses_faa_style
 from .navdata import INFORMATION_LABEL, Airport, bearing, distance_nm
@@ -98,9 +98,9 @@ def _traffic_words(engine, airport: Airport, runway: str | None, raw: dict) -> s
     """What an information officer can say about other aircraft: 'no reported traffic', or what is there."""
     if not engine.traffic_enabled or not runway:
         return "no reported traffic"
-    if traffic.on_runway(raw, airport, runway):
+    if engine.fit.occupied(raw, airport, runway, fitting.INFO):
         return "runway occupied"
-    final = traffic.on_final(raw, airport, runway)
+    final = engine.fit.final(raw, airport, runway, traffic.FINAL_NM, fitting.INFO)
     return f"traffic on a {traffic.miles_word(final)} mile final" if final is not None else "no reported traffic"
 
 

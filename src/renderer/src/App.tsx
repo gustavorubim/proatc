@@ -4,6 +4,7 @@ import { AirportMap } from './AirportMap'
 import logo from './assets/logo.svg'
 import { SettingsDialog } from './Settings'
 import { fillDestination, initialStore, type Line, reduce, stillOffered } from './store'
+import { TrafficMap } from './TrafficMap'
 import { updateView } from './updates'
 
 const KIND_LABEL: Record<string, string> = {
@@ -690,12 +691,24 @@ function KeyDialog({
 }
 
 const MAP_KEY = 'proatc-map'
+const MAP_KIND_KEY = 'proatc-map-kind'
+
+type MapKind = 'airport' | 'traffic'
 
 function savedMapChoice(): boolean {
   try {
     return localStorage.getItem(MAP_KEY) !== 'off'
   } catch {
     return true
+  }
+}
+
+/** Which map is shown on the ground, where there are two: the airport's, until the traffic map is chosen. */
+function savedMapKind(): MapKind {
+  try {
+    return localStorage.getItem(MAP_KIND_KEY) === 'traffic' ? 'traffic' : 'airport'
+  } catch {
+    return 'airport'
   }
 }
 
@@ -709,6 +722,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
   const [mapOpen, setMapOpen] = useState(savedMapChoice)
+  const [mapKind, setMapKind] = useState<MapKind>(savedMapKind)
   const [wording, setWording] = useState(false)
   // The proper call the engine worded: sent with its intent while the box still holds it unchanged.
   const [worded, setWorded] = useState<{ text: string; intent: Record<string, unknown> | null } | null>(null)
@@ -746,6 +760,20 @@ export function App() {
     }
   }, [mapIdent, chartIdent, link, send])
   const map = engine?.map && store.chart?.ident === engine.map.ident ? engine.map : null
+  // With real-world traffic on there is a map of the aircraft around too: the only one in the air, a choice on the ground.
+  const traffic = engine?.traffic ?? null
+  const shownMap: MapKind | null = map && traffic ? mapKind : map ? 'airport' : traffic ? 'traffic' : null
+  const chooseMap = (kind: MapKind): void => {
+    setMapKind(kind)
+    try {
+      localStorage.setItem(MAP_KIND_KEY, kind)
+    } catch {
+      // Without storage the choice lasts until the window closes.
+    }
+  }
+  const runwaysInUse = [...(engine?.airport?.runways_in_use ?? []), engine?.flight?.assigned_runway ?? ''].filter(
+    Boolean
+  )
   const toggleMap = (): void => {
     setMapOpen((open) => {
       try {
@@ -823,8 +851,12 @@ export function App() {
               ${engine.cost.cost.toFixed(engine.cost.cost < 1 ? 4 : 2)}
             </span>
           )}
-          {map && (
-            <button className="quiet" title="The airport map, with your taxi route" onClick={toggleMap}>
+          {shownMap && (
+            <button
+              className="quiet"
+              title={shownMap === 'traffic' ? 'The aircraft around you' : 'The airport map, with your taxi route'}
+              onClick={toggleMap}
+            >
               {mapOpen ? 'Hide map' : 'Map'}
             </button>
           )}
@@ -901,7 +933,17 @@ export function App() {
             </div>
           )}
 
-          {map && mapOpen && store.chart && <AirportMap chart={store.chart} view={map} />}
+          {mapOpen && shownMap === 'airport' && map && store.chart && (
+            <AirportMap chart={store.chart} view={map} onTraffic={traffic ? () => chooseMap('traffic') : undefined} />
+          )}
+          {mapOpen && shownMap === 'traffic' && traffic && (
+            <TrafficMap
+              view={traffic}
+              airport={engine?.airport?.ident}
+              runways={runwaysInUse}
+              onAirport={map ? () => chooseMap('airport') : undefined}
+            />
+          )}
 
           <div className="log">
             {store.fatal && <div className="line line-error">{store.fatal}</div>}

@@ -51,6 +51,7 @@ CI runs the first three on Windows, macOS and Linux, and the packaged-app self-t
 | Flights across a made-up world | `tests/test_world.py` | Whole flights are handed all the way to their destination, through zigzag boundaries, shared frequencies, cities with several airports, airports without approach, a coverage hole and an ocean | That the sim's real data has no surprise of another kind |
 | Real flights worldwide | `proatc verify-flights` | The same, between hundreds of real airport pairs on this machine's X-Plane data | Needs X-Plane; not in CI |
 | Gate to gate | `tests/test_world_full.py`, `proatc verify-flights --full` | Whole flights from stand to stand: clearance, taxi and crossings, takeoff, vectors to final, landing, the taxi in, every call from the suggested ones | That a person flies like the model pilot does |
+| Real-world traffic | `tests/test_real_traffic.py`, `tests/test_fitting.py`, `tests/test_traffic_view.py`, `proatc traffic show` | The feed is read, aged and rationed as written; each rule that fits the flight in among real aircraft; with it off, every answer is as before | A live feed over a whole flight; a plugin drawing the same aircraft in the sim |
 | Real-data sweep | `proatc verify-data` | The engine's main paths at hundreds of real airports raise nothing and read right | Needs X-Plane; not in CI |
 | Timing tests | `tests/test_session_timing.py`, `tests/sim.py` | The session's job loop, the ATIS broadcaster and the second radio, run together: hand-offs, readbacks and tuning end right when they overlap | Real audio devices, a real sim's tuning delays |
 | Log replay | `proatc replay flight-….json` | A saved flight gives the same answers again, or shows exactly which changed | Timing closer than the twenty-second trace |
@@ -327,6 +328,24 @@ An independent review of the first version of these fixes found that some were u
 The first model pilot hid faults: it took the approach and the runway from the engine, tuned with the engine's own hand-off lookup, teleported to the threshold and from the runway, flew in one wind, and found its own way after a hand-off fault. The 5 of 300 it reported were not the truth.
 
 What was left before backtracks (on 300 flights, before the review fixes): 40 flights from or to an airport whose taxiways reach the runway in use only along a runway (cleared as a backtrack since 0.18); 14 arrivals over high ground (the Andes, the Himalaya, the Alps) where, with only the sector altitude to vector by, final is joined too high to land; 3 stands that no taxiway comes within 300 metres of. Not modelled by the pilot: holds, circling (it is put on the circling runway's threshold), missed approaches, STAR speed restrictions, wind drift and other traffic.
+
+## Real-world traffic
+
+Off by default, and nothing in the test suite asks the service: `tests/test_real_traffic.py` reads sample answers in `tests/fixtures/real_traffic/` (made-up aircraft) for the feed's parsing, ageing, request budget and the merge with the sim's own aircraft, and `tests/test_fitting.py` holds a test for each rule by which a controller fits the flight in among real aircraft, one that the engine's answers are the same as before when there is no real traffic, and one that runs a departure against a saved feed.
+
+To try it without the network or the time of day mattering, save a few minutes of a busy airport and play it back:
+
+```bash
+uv run proatc traffic record KLAX ../klax.jsonl --minutes 6
+```
+
+```bash
+uv run proatc traffic show ../klax.jsonl
+```
+
+`record` asks adsb.lol every 15 seconds (each question is one of the 500 a day it answers without a key) and sends only the airport's position. `show` plays the file through the code the app uses and prints, answer by answer, who is on final for which runway, who is on a runway, how many were left out, and when a departure holding short would be cleared. With `real_traffic_file = "…/klax.jsonl"` under `[atc]` in `config.toml` and "Real-world traffic" switched on, the app plays the file in a loop instead of asking the service: put the sim's aircraft at that airport and the map and the controllers work from it. Keep saved feeds outside the repository. For one run, without writing to any file, the environment does the same: `PROATC_REAL_TRAFFIC=1` switches real traffic on and `PROATC_REAL_TRAFFIC_FILE` names the saved feed. That is the way to try it from source on the data folder of an installed app (`PROATC_HOME`): an installed version that does not know `real_traffic` refuses a `config.toml` that names it. For the same reason the app's own switch is remembered under `config_newer` in `settings.json`, apart from the other settings, which an older version reads as before.
+
+Not verified by any test: the map in the window against a live feed for a whole flight, a plugin that draws real traffic in the sim (the duplicate rule is tested with invented targets only), and how the limits feel in a real flight. They are constants in `fitting.py`, `traffic.py` and `realtraffic.py` so they can be changed after flying it.
 
 ## Timing tests: two things at once
 

@@ -44,6 +44,66 @@ export interface TaxiView {
   }
 }
 
+/** One aircraft on the traffic map: a real one from the feed, or one of the sim's own. */
+export interface TrafficTarget {
+  /** A real aircraft: its 24-bit address in hex. One of the sim's own: "sim3". */
+  id: string
+  lat: number
+  lon: number
+  /** Feet above sea level; null on the ground. */
+  alt: number | null
+  /** Degrees true; null when unknown (a parked aircraft). */
+  hdg: number | null
+  /** Knots. */
+  gs: number
+  /** Feet per minute, rounded to 100. */
+  vs: number
+  ground: boolean
+  /** Callsign or registration; may be empty. */
+  callsign: string
+  /** ICAO type, "B738"; may be empty. */
+  kind: string
+  /** Distance from the user's aircraft. */
+  nm: number | null
+  /** Empty, or why the controllers leave it out: "position jumps", "already in the sim"… */
+  ignored: string
+  /** Empty, or what it is to the user right now: "holding you", "ahead of you", "traffic called"… */
+  role: string
+  /** One of X-Plane's own aircraft, not from the feed. */
+  sim?: boolean
+}
+
+/** The live traffic map (server.py, traffic_view): sent while real-world traffic is on and the sim is connected. */
+export interface TrafficView {
+  status: {
+    /** "adsb.lol", or "recording" for a saved feed. */
+    source: string
+    /** Who the data is from and its licence: shown on the map. */
+    attribution: string
+    recorded: boolean
+    count: number
+    /** Seconds since the last good answer; null before the first. */
+    age_s: number | null
+    /** Empty, or what went wrong with the last request. */
+    error: string
+    radius_nm: number
+    requests_left: number | null
+    /** What is held for real aircraft ("departure KLAX 07L/25R"), and the seconds left before it is given anyway. */
+    waiting: Record<string, number>
+  }
+  own: { lat: number; lon: number; heading: number; altitude_ft: number; on_ground: boolean }
+  /** Nearest first. */
+  targets: TrafficTarget[]
+  /** Each runway: the name, latitude and longitude of both its ends. */
+  airports: {
+    ident: string
+    name: string
+    lat: number
+    lon: number
+    runways: [[string, number, number], [string, number, number]][]
+  }[]
+}
+
 /** One thing checked about this computer without the person (system_check.py). ok null: could not be told. */
 export interface ComputerCheck {
   id: string
@@ -145,6 +205,8 @@ export interface EngineState {
   centre?: { mhz: string; callsign: string; tuned: boolean } | null
   /** On the ground at an airport: the aircraft on its map. */
   map?: TaxiView | null
+  /** With real-world traffic on: the aircraft around, for the traffic map. */
+  traffic?: TrafficView | null
   simbrief_user: string
   settings: {
     values: {
@@ -168,6 +230,7 @@ export interface EngineState {
         chatter: string
         second_radio: boolean
         real_atis: boolean
+        real_traffic: boolean
       }
       sim: { allow_tuning: boolean; auto_tune: boolean }
       remote: { enabled: boolean }

@@ -375,6 +375,98 @@ def _verify_full(db, count: int, show: str | None) -> int:
     return 1 if any(problems for _, problems, _ in results) else 0
 
 
+def cmd_traffic(config, args) -> int:
+    """Real-world traffic without the app: save a few minutes of it, or see what the controllers make of a saved feed."""
+    from . import fitting, realtraffic, traffic
+    from .config import env_value
+    from .navdata import AirportDB
+
+    db = AirportDB.open(config.sim.xplane_path)
+    if args.action == "record":
+        airport = db.airport(args.airport.upper())
+        if not airport:
+            print(f"No airport '{args.airport}' in X-Plane's data.")
+            return 1
+        print(
+            f"Asking {realtraffic.SERVICE} for the aircraft within {args.radius} miles of {airport.ident} every {args.every:.0f} s"
+        )
+        print(f"for {args.minutes:g} minutes. Only that position, rounded, is sent. Data: {realtraffic.ATTRIBUTION}.")
+        saved = realtraffic.record(args.out, airport.lat, airport.lon, args.radius, args.minutes, args.every,
+                                   env_value(realtraffic.KEY_NAME))  # fmt: skip
+        print(f"Saved {saved} answers to {args.out}" if saved else "Nothing was saved.")
+        return 0 if saved else 1
+
+    # show: play the file through the same code the app uses, on a clock of its own.
+    now = [0.0]
+    recording = realtraffic.Recording(args.file, clock=lambda: now[0])
+    centre = recording.centre
+    airport = db.airport(args.airport.upper()) if args.airport else None
+    if airport is None and centre:
+        near = [found for _, found in db.nearest(*centre, 15, 40) if found.runways]
+        airport = max(near, key=lambda found: (len(found.runways), max(r.length_m for r in found.runways)), default=None)
+    if airport is None:
+        print("Name the airport to look at: proatc traffic show <file> --airport KLAX")
+        return 1
+    feed = realtraffic.RealTraffic(radius_nm=recording.header.get("radius_nm", realtraffic.RADIUS_NM), clock=lambda: now[0],
+                                   recording=recording)  # fmt: skip
+    fit = fitting.Fit(lambda: now[0])
+    own = {"lat": airport.lat, "lon": airport.lon, "on_ground": True, "elevation_m": airport.elev_ft * 0.3048}
+    ends = [end for runway in airport.runways for end, _ in runway.ends()]
+    busiest: dict[str, int] = dict.fromkeys(ends, 0)
+    steps = int(recording.length_s / recording.interval_s)
+    print(
+        f"{recording.path.name}: {len(recording.frames)} answers over {recording.length_s / 60:.1f} minutes, at {airport.ident}"
+    )
+    for _ in range(steps):
+        feed.observe(own)
+        feed.poll()
+        raw = feed.observe(own)
+        real = traffic.real_targets(raw)
+        left_out = sum(1 for entry in raw["real_traffic"] if entry["ignored"])
+        parts = []
+        for end in ends:
+            found = traffic.final_target(raw, airport, end, 12, real=True)
+            on_it = traffic.runway_target(raw, airport, end, real=True)
+            if found:
+                busiest[end] += 1
+                parts.append(f"{end}: {found[1].callsign or found[1].ident} on a {found[0]:.1f} mile final")
+            if on_it:
+                parts.append(f"{end}: {on_it.callsign or on_it.ident} on the runway")
+        airborne = sum(1 for target in real if not target.on_ground)
+        print(
+            f"{now[0]:5.0f} s  {airborne:3d} in the air, {len(real) - airborne:3d} on the ground, {left_out} left out   "
+            + "; ".join(parts)
+        )
+        now[0] += recording.interval_s
+    runway = max(busiest, key=busiest.get) if any(busiest.values()) else None
+    if runway:
+        # A departure of the user's holding short of the busiest runway from the start: when would it go?
+        now[0] = 0.0
+        feed = realtraffic.RealTraffic(clock=lambda: now[0], recording=realtraffic.Recording(args.file, clock=lambda: now[0]))
+        held = False
+        for _ in range(steps):
+            feed.observe(own)
+            feed.poll()
+            raw = feed.observe(own)
+            blocked = fit.final(raw, airport, runway, traffic.FINAL_BLOCKS_NM, fitting.DEPARTURE) is not None or fit.occupied(
+                raw, airport, runway, fitting.DEPARTURE
+            )
+            if not blocked:
+                why = (
+                    "after the wait ran out"
+                    if fit.waiting() == {} and held and now[0] >= fitting.WAIT_S["departure"]
+                    else "in a gap"
+                )
+                print(f"A departure holding short of runway {runway} from the start is cleared for takeoff at {now[0]:.0f} s"
+                      + (f", {why}." if held else ": nothing was in the way."))  # fmt: skip
+                break
+            held = True
+            now[0] += recording.interval_s
+        else:
+            print(f"A departure holding short of runway {runway} is still held when the recording ends.")
+    return 0
+
+
 def main() -> int:
     from .config import load_config
     from .tts import ModelsMissing
@@ -432,6 +524,17 @@ def main() -> int:
     flights.add_argument(
         "--full", action="store_true", help="fly gate to gate: from a stand at the origin to a stand at the destination"
     )
+    real = sub.add_parser("traffic", help="real-world traffic: save a few minutes of it, or look at a saved feed")
+    real_sub = real.add_subparsers(dest="action", required=True)
+    record = real_sub.add_parser("record", help="save the real aircraft around an airport to a file (asks adsb.lol)")
+    record.add_argument("airport", help="the airport's code, e.g. KLAX")
+    record.add_argument("out", help="the file to write, outside the repository")
+    record.add_argument("--minutes", type=float, default=5.0)
+    record.add_argument("--radius", type=int, default=40)
+    record.add_argument("--every", type=float, default=15.0, help="seconds between two questions (each is one of 500 a day)")
+    show = real_sub.add_parser("show", help="what the controllers make of a saved feed at its airport, answer by answer")
+    show.add_argument("file")
+    show.add_argument("--airport", help="the airport to look at (default: the largest near the middle of the feed)")
     server = sub.add_parser("serve", help="run the engine for the desktop app (started by the app itself)")
     server.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
@@ -453,6 +556,8 @@ def main() -> int:
             return cmd_journals(config, args)
         if args.command == "health":
             return cmd_health(config, args.journal)
+        if args.command == "traffic":
+            return cmd_traffic(config, args)
         if args.command == "bench-speech":
             from .bench import bench_speech
             from .stt import SpeechToText

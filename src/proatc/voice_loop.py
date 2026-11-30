@@ -19,7 +19,7 @@ import time
 from contextlib import nullcontext
 from dataclasses import asdict
 
-from . import phrasing, questions, resolver, soundcheck, system_check
+from . import phrasing, questions, realtraffic, resolver, soundcheck, system_check
 from . import report as problem_report
 from .airspace import open_airspace
 from .airways import open_airways
@@ -27,7 +27,7 @@ from .atis import AtisBook
 from .audio_io import MIC_RATE, Player, Recorder
 from .centers import CenterIndex
 from .clock import REAL, Clock
-from .config import PROJECT_DIR, Config, _apply, openrouter_key, save_overrides, validate
+from .config import PROJECT_DIR, Config, _apply, env_value, openrouter_key, save_overrides, validate
 from .datis import RealAtis
 from .debrief import as_text, review
 from .engine import Engine
@@ -129,6 +129,7 @@ class Session:
         self._keying = threading.Lock()  # between the key going down and a finished job letting others talk
         self._tx_timer: threading.Timer | None = None  # ends a transmission MAX_TRANSMISSION_S after key-down
         self._missed: tuple | None = None  # a readback of the copilot's that nobody heard, tried once more
+        self.real_traffic: realtraffic.RealTraffic | None = None  # the real aircraft around, while switched on
 
     # ---- events -------------------------------------------------------------
 
@@ -182,7 +183,9 @@ class Session:
         context = self._context()
         if context is None:
             return
-        context["raw"] = {key: value for key, value in context["raw"].items() if not key.startswith("tcas_")}
+        context["raw"] = {
+            key: value for key, value in context["raw"].items() if not key.startswith("tcas_") and key != "real_traffic"
+        }
         mark = (context["tuned"], context["station"], context["raw"].get("lat"), context["raw"].get("lon"),
                 context["raw"].get("elevation_m"), json.dumps(context["flight"], sort_keys=True, default=str))  # fmt: skip
         if mark != self._traced:  # a parked aircraft is not written every twenty seconds
@@ -252,6 +255,7 @@ class Session:
             airways=open_airways(root), real_atis=RealAtis() if config.atc.real_atis else None,
         )  # fmt: skip
         self.engine.clock = self.engine.now
+        self.use_real_traffic(config.atc.real_traffic)
         radio_db = AirportDB()  # the background thread's own connection
         radio_db.centers, radio_db.metars = self.centers, self.metars
         self.broadcaster = AtisBroadcaster(
@@ -381,6 +385,43 @@ class Session:
             self.engine.traffic_enabled = atc["traffic"]
         if "real_atis" in atc and bool(atc["real_atis"]) != (self.engine.real_atis is not None):
             self.engine.real_atis = RealAtis() if atc["real_atis"] else None
+        if "real_traffic" in atc:
+            self.use_real_traffic(atc["real_traffic"])
+
+    def use_real_traffic(self, on: bool) -> None:
+        """Start or stop asking for the real aircraft around the sim's position. Nothing is asked, and nothing
+        is sent, unless this is switched on."""
+        if bool(on) == (self.real_traffic is not None):
+            return
+        if not on:
+            self.bridge.overlay = None
+            self.real_traffic.stop()
+            self.real_traffic = None
+            return
+        atc, recording = self.config.atc, None
+        if atc.real_traffic_file:
+            try:
+                recording = realtraffic.Recording(atc.real_traffic_file)
+            except (OSError, ValueError) as error:
+                # Whoever named a saved feed did not ask for the sim's position to be sent anywhere: nothing is.
+                self.emit(
+                    {"type": "error", "text": f"The saved traffic could not be read ({error}). Real-world traffic stays off."}
+                )
+                return
+        key = None if recording else env_value(realtraffic.KEY_NAME)
+        budget = None if recording or key else realtraffic.Budget(PROJECT_DIR / "logs" / realtraffic.BUDGET_FILE)
+        self.real_traffic = realtraffic.RealTraffic(
+            radius_nm=atc.real_traffic_radius_nm, key=key, recording=recording, budget=budget, own_callsigns=self._own_callsigns
+        )
+        self.bridge.overlay = self.real_traffic.observe
+        self.real_traffic.start()
+        source = "a saved feed" if recording else f"{realtraffic.SERVICE} ({realtraffic.ATTRIBUTION})"
+        self.emit({"type": "info", "text": f"Real-world traffic is on, from {source}."})
+
+    def _own_callsigns(self) -> tuple[str, ...]:
+        """The flight number the user flies under: the real flight of that number is not other traffic."""
+        plan = self.engine.flight.plan if getattr(self, "engine", None) else None
+        return (plan.callsign,) if plan is not None and getattr(plan, "callsign", None) else ()
 
     def _use_voice_engine(self, name: str) -> None:
         """Change the voice engine now. If the new one cannot be loaded, the one in use stays."""
