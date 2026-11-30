@@ -39,8 +39,10 @@ PILOT -> Eastland Control: check_in altitude=36000
            [phase=airborne  cleared_level=FL120]
   ATC*     Speedbird one two three, cross Eslow at two five zero knots or less
            [phase=airborne  cleared_level=FL120]
+  ATC*     Speedbird one two three, descend altitude six thousand feet, level by Echo two seven
+           [phase=airborne  cleared_level=6,000 ft]
   ATC*     Speedbird one two three, contact Eastfield Approach one two four decimal three
-           [phase=airborne  cleared_level=FL120]
+           [phase=airborne  cleared_level=6,000 ft]
 
 -- Eastfield: the R NAV approach by its initial fix, the tower, the stand
 PILOT -> Eastfield Approach: check_in altitude=7000

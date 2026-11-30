@@ -106,6 +106,9 @@ EN_ROUTE_OFF_TRACK_NM = 10.0  # in the cruise, between waypoints that may be far
 EN_ROUTE_OFF_TRACK_S = 120
 CROSSING_NM = 2.5
 SPEED_MARGIN_KT = 15
+HIGHER_ROOM_NM = 40  # a higher level is refused when the descent from it to the arrival's next restriction starts within this
+SPEED_NOTICE_NM = 10  # a speed limit said on its own nearer the waypoint than this is not called when crossed fast
+SPEED_SAID_WITHIN_NM = 25  # a speed limit at a waypoint that asks for no descent is said this far before it
 SPEEDS_KT = {"descend": 250, "downwind": 220, "base": 180, "intercept": 160}
 FAR_FINAL_NM = 18  # cleared for the approach farther out than this, the speed is one eight zero to five miles
 FAR_FINAL_KT = 180
@@ -162,6 +165,7 @@ class Arrival:
     closing: bool = False  # turned toward final beyond the sector altitude's circle, the approach clearance to come
     turned_out: bool = False  # turned out once already for being too high to join the glide path
     variant: str | None = None  # the approach's letter, when it has one: Z of the R NAV Z runway 21
+    vectored: bool = False  # the pilot asked for vectors: the approach is not cleared from an initial fix again
 
     @property
     def named(self) -> str:
@@ -595,6 +599,31 @@ def _oceanic(engine, intent, station, raw, callsign, hello):
     return None
 
 
+def _capped_by_arrival(engine, intent, destination, raw, callsign, lead: str, faa: bool):
+    """'Request higher' with the arrival's next restriction close ahead and below the level asked for: the climb
+    would be turned into a descent within minutes. Refused, with the restriction as the reason."""
+    flight, plan = engine.flight, engine.flight.plan
+    if not destination or not plan or "lat" not in raw:
+        return None
+    feet = _feet(raw)
+    cleared = flight.cleared_ft if flight.cleared_ft is not None else int(round(feet / 1000) * 1000)
+    cruise = plan.cruise_ft or 0
+    wanted = int(intent.altitude) if intent.altitude else (cruise if cruise > max(cleared, feet) else cleared + 2000)
+    if wanted <= cleared:
+        return None  # not a climb
+    _star(engine, destination)
+    for limit in flight.constraints or []:
+        if limit.passed or not limit.upper or limit.altitude_ft >= wanted:
+            continue
+        if limit.miles(raw) > (wanted - limit.altitude_ft) / 300 + restrictions.RUN_IN_NM + HIGHER_ROOM_NM:
+            return None  # far enough off for the higher level to be worth having; the ones after it are further
+        word = _fix_word(engine, limit.fix, limit.lat, limit.lon)
+        by = f"you need to be at {_level(engine, limit.altitude_ft, destination.ident, faa)} by {word}"
+        keep = f"maintain {_level(engine, cleared, destination.ident, faa)}"
+        return _reply(engine, f"{callsign}, {lead}unable higher, {by}, {keep}")
+    return None
+
+
 def _center(engine, intent, station, raw, callsign, hello):
     flight, plan = engine.flight, engine.flight.plan
     if station.center.oceanic:
@@ -625,10 +654,18 @@ def _center(engine, intent, station, raw, callsign, hello):
             if floor >= _feet(raw) - 500:
                 return _reply(engine, f"{callsign}, {lead}unable lower, the minimum safe altitude in your area is {low}")
             return _descend(engine, floor, None, faa, callsign, f"{lead}unable {_level(engine, wanted, None, faa)} due terrain, ")
+        if flight.descent_given and flight.cleared_ft is not None and flight.cleared_ft < _feet(raw) - 500:
+            # Already cleared down and not there yet: the same level again, not a new one worked out from here.
+            level = _level(engine, flight.cleared_ft, destination.ident if destination else None, faa)
+            verb = "descend and maintain" if faa else "descend"
+            return _reply(engine, f"{callsign}, {lead}{verb} {level}", {"altitude": flight.cleared_ft})
         return _descent(engine, station, raw, callsign, lead, faa) or _level_request(
             engine, intent, station, raw, callsign, lead, faa
         )
     if intent.intent == "request_climb":
+        capped = _capped_by_arrival(engine, intent, destination, raw, callsign, lead, faa)
+        if capped:
+            return capped
         target = int(intent.altitude) if intent.altitude else cruise
         if target and target <= 45000 and target > _feet(raw) and target > (flight.cleared_ft or 0):
             flight.descent_given = False
@@ -967,6 +1004,16 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     return _reply(engine, f"{callsign}, {lead}{', '.join(parts)}", expect)
 
 
+def _on_arrival(engine, raw) -> bool:
+    """Whether the aircraft is on the track of the arrival it was given: within the distance a controller lets it
+    stray before saying so."""
+    path = engine.flight.star_path
+    if not path or "lat" not in raw:
+        return False
+    gap = restrictions.off_track_nm(path, raw["lat"], raw["lon"])
+    return gap is not None and gap <= OFF_TRACK_NM
+
+
 def arrival_fixes(engine, airport) -> set[str]:
     """The fixes of the arrival (STAR) the flight was given into this airport; none when it has none."""
     plan = engine.flight.plan
@@ -1009,10 +1056,20 @@ def _initial_fix(engine, airport, arrival, raw, position, floor: float = 0):
     arrival leads to comes first, as a controller clears it: the arrival and the approach's transitions are
     published to meet there. That one may lie beyond the runway: its published legs curve round onto final."""
     approach = arrival.procedure
-    if not approach or approach.kind not in PROCEDURAL_KINDS or not engine.navfix:
+    if not approach or not engine.navfix:
         return None
     leads_to = arrival_fixes(engine, airport)
     on_arrival = {fix for fix, _ in approach.initial_fixes() if fix in leads_to}
+    # An I L S is vectored, except for a flight still on an arrival published to meet it at an initial fix: that one
+    # stays on the arrival and is cleared from the fix, as the two procedures are drawn. Not once it has asked for
+    # vectors, nor from so high that it could not be down at the fix.
+    procedural = approach.kind in PROCEDURAL_KINDS
+    if not procedural:
+        # Only a fix on the arrival as this flight flies it, for the runway it filed: the same arrival's legs to
+        # another runway end somewhere else, and the pilot's route does not go there.
+        on_arrival &= {name for name, _, _ in engine.flight.star_fixes or []}
+        if arrival.vectored or not on_arrival or not _on_arrival(engine, raw):
+            return None
     best = None
     for fix, altitude in approach.initial_fixes():
         where = engine.navfix.position(fix, airport.lat, airport.lon, 80)
@@ -1022,6 +1079,10 @@ def _initial_fix(engine, airport, arrival, raw, position, floor: float = 0):
         if out < 5 or position.distance_nm < out - 3:
             continue  # too close in to be a way in, or already behind the aircraft
         joined = fix in on_arrival
+        if not procedural:
+            down = _feet(raw) - max(altitude or arrival.platform_ft, floor)
+            if not joined or down > distance_nm(raw["lat"], raw["lon"], *where) * IAF_FT_PER_NM:
+                continue
         if not joined and locate(*where, arrival.threshold, arrival.course_true).along_nm < 3:
             continue  # beyond the runway, with no arrival leading there: the long way round, over the airport
         track = _track_nm(procedure_points(engine, approach, fix, airport), arrival.threshold) if joined else out
@@ -1048,10 +1109,15 @@ def _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe
         return None
     fix, crossing_ft, where = found
     word = _fix_word(engine, fix, *where)
-    arrival.stage, arrival.via, arrival.heading, flight.direct_to = "procedure", fix, None, fix
+    # An I L S joined from the arrival: the flight stays on the arrival, which ends at the fix. Any other is direct.
+    star = _star(engine, airport) if arrival.procedure.kind not in PROCEDURAL_KINDS else None
+    arrival.stage, arrival.via, arrival.heading, flight.direct_to = "procedure", fix, None, None if star else fix
     flight.heading_assigned = None
     altitude = max(crossing_ft or arrival.platform_ft, int(math.ceil(floor / 100) * 100))
-    parts = [f"{'proceed' if faa else 'route'} direct {word}"]
+    if star:
+        parts = [f"continue on the {spoken_name(star, engine.navaids, airport.lat, airport.lon)} arrival"]
+    else:
+        parts = [f"{'proceed' if faa else 'route'} direct {word}"]
     expect: dict = {}
     cleared = flight.cleared_ft if flight.cleared_ft is not None else _feet(raw)
     if altitude < min(cleared, _feet(raw) + 200):
@@ -1292,6 +1358,7 @@ def vectors_again(engine, station, issue, raw, variation, callsign, hello):
         return None
     if arrival.hold:
         return _leave_hold(engine, station, issue, raw, variation, callsign)
+    arrival.vectored = True
     if arrival.stage in ON_APPROACH:
         # Not able to join it as cleared: the approach is flown from vectors instead, not from an initial fix.
         arrival.stage, arrival.via, engine.flight.direct_to = "descend", None, None
@@ -1643,6 +1710,23 @@ def _flying_procedure(engine, arrival: Arrival, raw: dict) -> bool:
     return arrival.via_reached
 
 
+def watch_level(flight, raw: dict) -> None:
+    """Note where the aircraft was when its cleared level changed, at every look at the sim. Between there and the
+    new level it is on its way; outside that band, going further out, is a bust (`_safety`). An aircraft climbing
+    when it is told to descend needs the readback and the turn-round before it comes down, and one just given a level
+    far away is not through it because its vertical speed twitched the other way."""
+    if "radar_ft" not in raw and "elevation_m" not in raw:
+        return
+    feet = _feet(raw)
+    if flight.cleared_ft != flight.level_seen:
+        # Given since the last look: the altitude at that look is where it was given from. With no look before, the
+        # level stands alone, as when the watch begins on an aircraft already level.
+        flight.level_seen, flight.level_from_ft = flight.cleared_ft, flight.seen_ft
+    if flight.cleared_ft is not None and abs(feet - flight.cleared_ft) <= BUST_FT:
+        flight.level_from_ft = None  # reached: any way out of it from here is a bust
+    flight.seen_ft = feet
+
+
 def _safety(engine, station, raw, callsign):
     """A level bust or a low altitude alert."""
     flight, arrival = engine.flight, engine.flight.arrival
@@ -1653,9 +1737,11 @@ def _safety(engine, station, raw, callsign):
     # its last level on the approach's own profile. Anywhere else, low is low.
     cleared_approach = arrival is not None and arrival.stage in (*ON_APPROACH, "tower") and _on_profile(arrival, raw)
     if cleared is not None and flight.bust_called_for != cleared:
-        climbing_through = feet > cleared + BUST_FT and rate > 300
+        start = flight.level_from_ft if flight.level_from_ft is not None and flight.level_seen == cleared else cleared
+        climbing_through = feet > max(cleared, start) + BUST_FT and rate > 300
         on_procedure = arrival is not None and _flying_procedure(engine, arrival, raw)
-        descending_through = feet < cleared - BUST_FT and rate < -300 and not cleared_approach and not on_procedure
+        gone_below = feet < min(cleared, start) - BUST_FT
+        descending_through = gone_below and rate < -300 and not cleared_approach and not on_procedure
         if climbing_through or descending_through:
             flight.bust_called_for = cleared
             text = f"{callsign}, check your {'altitude' if faa else 'level'}, cleared {_level(engine, cleared, ident, faa)}"
@@ -1788,7 +1874,9 @@ def tick(engine, station, issue, raw, variation, callsign):
                 return _reply(
                     engine, f"{callsign}, you were to be level {level} by {word}, expedite descent", event="restriction_missed"
                 )
-            if crossed and crossed.issued and crossed.speed_kt and raw.get("ias_kt", 0.0) > crossed.speed_kt + SPEED_MARGIN_KT:
+            # A limit said on its own counts only when it was said far enough out to slow down for.
+            told = crossed is not None and (crossed.issued or crossed.notice_nm >= SPEED_NOTICE_NM)
+            if told and crossed.speed_kt and raw.get("ias_kt", 0.0) > crossed.speed_kt + SPEED_MARGIN_KT:
                 word = _fix_word(engine, crossed.fix, crossed.lat, crossed.lon)
                 text = f"{callsign}, speed restriction {say.digits(crossed.speed_kt)} knots at {word}, reduce speed"
                 return _reply(engine, text, event="restriction_missed")
@@ -1797,20 +1885,20 @@ def tick(engine, station, issue, raw, variation, callsign):
                 if strayed:
                     return strayed
             ahead = restrictions.next_ahead(flight.constraints, _feet(raw))
-            if ahead and not ahead.issued and ahead.altitude_ft >= 60000:
-                # A speed limit with no level: said as the waypoint comes up.
-                if ahead.miles(raw) <= 25:
-                    ahead.issued = True
-                    word = _fix_word(engine, ahead.fix, ahead.lat, ahead.lon)
-                    speed = say.digits(ahead.speed_kt)
-                    star = _announce_star(engine, destination)
-                    return _reply(engine, f"{callsign}, cross {word} at {speed} knots or less{star}")
-            elif ahead and not ahead.issued and restrictions.due(ahead, raw, _feet(raw)):
+            if ahead and not ahead.issued and restrictions.due(ahead, raw, _feet(raw)):
                 ahead.issued = True
                 word = _fix_word(engine, ahead.fix, ahead.lat, ahead.lon)
                 speed = f", speed {say.digits(ahead.speed_kt)} knots or less at {word}" if ahead.speed_kt else ""
                 tail = f", level by {word}{speed}{_announce_star(engine, destination)}"
                 return _descend(engine, ahead.altitude_ft, destination.ident, faa, callsign, "", tail)
+            limit = restrictions.speed_ahead(flight.constraints, _feet(raw))
+            if limit and limit.miles(raw) <= SPEED_SAID_WITHIN_NM:
+                # A speed limit where no descent is asked for: said as the waypoint comes up. It holds back nothing:
+                # the descent to the restriction after it is given when its own path begins, before or after this.
+                limit.speed_said, limit.notice_nm = True, limit.miles(raw)
+                word = _fix_word(engine, limit.fix, limit.lat, limit.lon)
+                star = _announce_star(engine, destination)
+                return _reply(engine, f"{callsign}, cross {word} at {say.digits(limit.speed_kt)} knots or less{star}")
             if any(not c.passed for c in flight.constraints):
                 return None  # the arrival's restrictions set the pace
         if destination:

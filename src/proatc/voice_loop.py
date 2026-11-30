@@ -966,6 +966,11 @@ def _respond(transcript, source, intent, started, config, bridge, db, book, tts,
         # Retuned in the middle of the call: the station it was meant for heard half of it, the new one the rest.
         emit({"type": "info", "text": "the frequency was changed during the call: nobody heard all of it"})
         return False
+    if not bridge.connected and engine is not None and engine.last_raw:
+        # The sim was there and is gone (closed after landing, or the link dropped): nobody is on the frequency. Free
+        # talk is for a session that never had a sim; here it would answer a flight it knows nothing about.
+        emit({"type": "info", "text": "nobody answers: X-Plane is not connected"})
+        return False
     if source != "voice" and not _someone_listening(bridge, db, emit):
         return False
     raw = bridge.snapshot() if bridge.connected else {}

@@ -578,6 +578,37 @@ def test_the_level_is_read_from_pressure_altitude_as_radar_reads_it_not_from_tru
     assert ifr._feet(at(51.0, 0.0, feet=5000)) == 5000
 
 
+def test_a_level_just_given_is_not_bust_on_the_way_to_it_only_beyond_where_the_aircraft_was(world):
+    # Found on a real flight: "check your altitude" two seconds after a readback, four times. Cleared up, a twitch of
+    # the vertical speed downward was "descending through" the level 2,000 ft above; cleared down while climbing, the
+    # aircraft was "climbing through" the new level before the pilot could have turned it round.
+    db, engine, centers = world
+    flight = engine.flight
+    flight.has_been_airborne, flight.origin_ident, flight.squawk = True, "EGXX", "4521"
+    west = centers.on_frequency(127500, 51.0, 0.0)
+    engine.handle(Intent("check_in"), west, None, at(51.0, 0.0, feet=30000, heading=90))
+    engine.handle(Intent("readback", altitude=36000), west, None, at(51.0, 0.0, feet=30000, heading=90))
+
+    def moving(feet, rate):
+        return {**at(51.0, 0.1, feet=feet, heading=90), "vs_fpm": rate}
+
+    assert engine.tick(west, None, moving(30100, -400.0)) is None  # cleared up from here: not through anything
+    assert "check your level" in engine.tick(west, None, moving(29500, -800.0)).text  # going down from where it was
+
+    flight.bust_called_for = None
+    engine.tick(west, None, moving(33000, 900.0))
+    flight.cleared_ft, flight.descent_given = 31000, True  # told to descend while climbing through flight level 330
+    assert engine.tick(west, None, moving(33300, 900.0)) is None  # the readback, and the turn-round
+    assert engine.tick(west, None, moving(33300, -500.0)) is None  # on its way down
+    still_up = engine.tick(west, None, moving(33500, 900.0))  # 500 ft above where it was told, and still climbing
+    assert still_up.text == f"{CALLSIGN}, check your level, cleared flight level three one zero"
+
+    # Once level, any way out of it is a bust again, as before.
+    flight.bust_called_for = None
+    assert engine.tick(west, None, moving(31000, 0.0)) is None
+    assert "check your level" in engine.tick(west, None, moving(31500, 700.0)).text
+
+
 def test_below_the_transition_altitude_radar_gives_the_altitude_on_the_local_qnh():
     pressure = {"pressure_alt_ft": 3000.0, "wx_qnh_pas": 102325.0}  # QNH 1023: ten hectopascals above standard
     assert abs(ifr.radar_feet(pressure, 6000) - 3273) < 5  # about 27 feet a hectopascal near the ground

@@ -181,3 +181,31 @@ def test_nobody_answers_on_empty_or_atis_frequency(tmp_path, capsys):
 def test_without_sim_the_controller_talks_freely(tmp_path):
     stt, controller, player = exchange(tmp_path, {}, connected=False)
     assert player.played == 1 and controller.calls[0][2] == "free" and "station" not in controller.calls[0][1]
+
+
+def test_a_sim_that_was_there_and_is_gone_gets_no_answer(tmp_path):
+    # Found on a real flight: X-Plane was closed after landing, the copilot's readback went out with no flight state,
+    # and the language model answered it, thinking aloud. Free talk is for a session that never had a sim.
+    said, controller, player = [], FakeController(), FakePlayer()
+
+    class SeenTheSim:
+        last_raw = {"lat": 51.88, "lon": -0.37}
+
+    heard = voice_loop._respond(
+        "Vacate at the next exit, G-TEST", "copilot", None, 0.0, Config(), FakeBridge({}, connected=False),
+        make_db(tmp_path), AtisBook(), FakeTts(), controller, player, FakePtt, engine=SeenTheSim(), emit=said.append,
+    )  # fmt: skip
+    assert heard is False and controller.calls == [] and player.played == 0
+    assert said == [{"type": "info", "text": "nobody answers: X-Plane is not connected"}]
+
+
+def test_only_the_transmission_of_a_free_reply_goes_on_the_air():
+    from proatc.llm import transmission
+
+    thinking = (
+        "Context is empty, so there is no station block and no aircraft state. The appropriate reply is brief.\n\n"
+        "Golf Tango Echo Sierra Tango, roger,\ncontact Ground one two one decimal eight."
+    )
+    assert transmission(thinking) == "Golf Tango Echo Sierra Tango, roger, contact Ground one two one decimal eight."
+    assert transmission("Golf Tango Echo Sierra Tango, say again.\n") == "Golf Tango Echo Sierra Tango, say again."
+    assert transmission("") == ""

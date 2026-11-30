@@ -203,7 +203,7 @@ def test_a_hold_on_request_lasts_until_the_pilot_is_ready(tmp_path):
     db, engine, _, clock = make(tmp_path, navfix=NAVFIX, holding="never")
     engine.flight.cleared_ft = 11000
     approach = db.station(124300, 51.0, 5.0)
-    inbound = at(51.05, 4.3, feet=13000, heading=90)
+    inbound = at(51.12, 4.3, feet=13000, heading=90)  # off the arrival's track: vectored, not cleared from its last fix
     first = engine.handle(Intent("check_in"), approach, ISSUE, inbound)
     assert "hold" not in first.text and "expect I L S approach" in first.text  # holding is off: straight to the approach
     asked = engine.handle(Intent("request_hold"), approach, ISSUE, inbound)
@@ -217,6 +217,34 @@ def test_a_hold_on_request_lasts_until_the_pilot_is_ready(tmp_path):
     ready = engine.handle(Intent("cancel_hold"), approach, ISSUE, at(51.0, 4.95, feet=11000, heading=270))
     assert ready.text.startswith(f"{CALLSIGN}, leave the hold, turn right heading zero seven zero")
     assert engine.handle(Intent("cancel_hold"), approach, ISSUE, inbound).text == f"{CALLSIGN}, roger"  # not holding any more
+
+
+def test_an_ils_the_arrival_leads_to_is_joined_from_the_arrival_not_vectored(tmp_path):
+    # Found on a real flight into Miami: the arrival's legs for runway 9 end at the fix the I L S starts from, on
+    # final. Approach took the flight off the arrival with headings and cleared the I L S 26 miles out. Here the
+    # arrival ends at Echox, which the I L S to runway 27 is published to start from.
+    db, engine, _, _ = make(tmp_path, navfix=NAVFIX, holding="never")
+    engine.flight.cleared_ft = 13000
+    approach = db.station(124300, 51.0, 5.0)
+    joined = engine.handle(Intent("check_in"), approach, ISSUE, at(51.02, 4.3, feet=13000, heading=90))
+    assert joined.text == (
+        f"{CALLSIGN}, Eastfield Approach, identified, continue on the Delta one Echo arrival, "
+        "descend altitude four thousand two hundred feet, Q N H one zero one three, "
+        "cleared I L S approach runway two seven via Echox, report established"
+    )
+    arrival = engine.flight.arrival
+    assert (arrival.stage, arrival.via, engine.flight.direct_to) == ("procedure", "ECHOX", None)
+    # The pilot cannot fly it that way: vectors, and not cleared from the fix again.
+    vectors = engine.handle(Intent("request_vectors"), approach, ISSUE, at(51.02, 4.4, feet=12000, heading=90))
+    assert "via Echox" not in vectors.text and arrival.via is None and arrival.vectored
+
+    # Off the arrival's track, or too high to be down at the fix: vectored, as before.
+    for position in (at(51.12, 4.3, feet=13000, heading=90), at(51.02, 4.7, feet=13000, heading=90)):
+        db, engine, _, _ = make(tmp_path, navfix=NAVFIX, holding="never")
+        engine.flight.cleared_ft = 13000
+        first = engine.handle(Intent("check_in"), db.station(124300, 51.0, 5.0), ISSUE, position)
+        assert "expect I L S approach" in first.text and "via" not in first.text
+        assert engine.flight.arrival.via is None
 
 
 def test_no_published_hold_means_no_hold(tmp_path):

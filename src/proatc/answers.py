@@ -469,11 +469,36 @@ def acceptable_runway(airport, runway: str, weather, raw: dict | None = None) ->
     return None
 
 
-def unable(engine, station, raw, callsign, hello, faa: bool):
+def _unable_restriction(engine, intent, station, raw, callsign, hello, faa: bool):
+    """'Unable' to be level by a waypoint of the arrival, named by its waypoint or by its level: the restriction is
+    cancelled and the level stands. Whatever the controller said last, a hand-off included, is left as it is."""
+    flight = engine.flight
+    if intent is None or station.kind not in ifr.RADAR_KINDS or flight.cleared_ft is None or not _airborne(raw):
+        return None
+    named = (intent.fix or "").upper()
+    for limit in flight.constraints or []:
+        if limit.passed or not limit.issued:
+            continue
+        by_level = not named and intent.altitude and int(intent.altitude) == limit.altitude_ft == flight.cleared_ft
+        if named != limit.fix and not by_level:
+            continue
+        limit.passed = True  # no longer watched: nothing is said when the waypoint is crossed above the level
+        word = ifr._fix_word(engine, limit.fix, limit.lat, limit.lon)
+        level = ifr._level(engine, flight.cleared_ft, _level_ident(engine, station), faa)
+        down = ("descend and maintain" if faa else "descend") if flight.cleared_ft < ifr._feet(raw) - 200 else "maintain"
+        text = f"{callsign}, {hello}roger, restriction at {word} cancelled, {down} {level}"
+        return _reply(engine, text, {"altitude": flight.cleared_ft})
+    return None
+
+
+def unable(engine, station, raw, callsign, hello, faa: bool, intent=None):
     """The pilot cannot comply. The controller cancels the instruction or gives what can be flown instead."""
     from .engine import Phase
 
     flight = engine.flight
+    restriction = _unable_restriction(engine, intent, station, raw, callsign, hello, faa)
+    if restriction:
+        return restriction
     pending = flight.pending if flight.pending and flight.pending_key == station.key else None
     if pending is None:
         # Read back a moment ago: still the instruction this station gave last, if it said nothing since.

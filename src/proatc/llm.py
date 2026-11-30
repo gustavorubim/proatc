@@ -7,6 +7,7 @@ From phase 3 the model only parses pilot intent and a rules engine decides clear
 from __future__ import annotations
 
 import json
+import re
 import time
 
 import httpx
@@ -31,6 +32,14 @@ Rules:
 - If the request needs information you do not have, say "standby" or ask the pilot to say again or say intentions.
 - If the transcript is unintelligible, reply "<callsign>, say again".
 - No markdown, no stage directions, no explanations."""
+
+
+def transmission(text: str) -> str:
+    """What goes on the air from a free-form reply: its last paragraph, on one line. A model that thinks aloud
+    before it answers ("Context is empty, so...") puts the transmission last, after a blank line; a transmission
+    itself is one short paragraph."""
+    paragraphs = [part for part in re.split(r"\n\s*\n", text) if part.strip()]
+    return " ".join(paragraphs[-1].split()) if paragraphs else ""
 
 
 INFORM_ONLY = """
@@ -109,7 +118,7 @@ class Controller:
         """
         history = self.histories.setdefault(station_key, [])
         user = f"Context: {json.dumps(state)}\nPilot transmission: {transcript}"
-        text = self.complete(SYSTEM_PROMPT + (INFORM_ONLY if inform_only else ""), user, history[-8:])
+        text = transmission(self.complete(SYSTEM_PROMPT + (INFORM_ONLY if inform_only else ""), user, history[-8:]))
         self.remember(station_key, transcript, text)
         return text
 

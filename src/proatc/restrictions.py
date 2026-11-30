@@ -31,6 +31,8 @@ class Constraint:
     passed: bool = False
     floor_ft: int | None = None  # for "B", the lower limit
     speed_kt: int | None = None  # a speed limit at the fix
+    speed_said: bool = False  # the speed limit was said on its own, at a waypoint that asked for no descent
+    notice_nm: float = 0.0  # how far before the waypoint it was said: said too close in, it is not held against the pilot
 
     @property
     def upper(self) -> bool:
@@ -162,13 +164,28 @@ def update_passed(constraints: list[Constraint], raw: dict, destination: Airport
 
 
 def next_ahead(constraints: list[Constraint], feet: float) -> Constraint | None:
-    """The next restriction that asks for a descent; ones at or above the aircraft need nothing."""
+    """The next restriction that asks for a descent. One already given sets the pace until its waypoint is crossed.
+    One at or above the aircraft asks for nothing and holds nothing back, whether or not it has a speed limit: that
+    is said on its own (`speed_ahead`), and the descent to the restriction after it starts when its own path does."""
     for constraint in constraints:
         if constraint.passed:
             continue
-        if constraint.altitude_ft >= feet - 500 and not constraint.issued and not constraint.speed_kt:
+        if constraint.issued:
+            return constraint
+        if constraint.altitude_ft >= feet - 500:
             continue
         return constraint
+    return None
+
+
+def speed_ahead(constraints: list[Constraint], feet: float) -> Constraint | None:
+    """The next speed limit to say on its own: at a waypoint that asks for no descent, and not said yet. A waypoint
+    that asks for a descent has its speed limit in the descent clearance."""
+    for constraint in constraints:
+        if constraint.passed or constraint.issued or constraint.speed_said or not constraint.speed_kt:
+            continue
+        if constraint.altitude_ft >= feet - 500:
+            return constraint
     return None
 
 
