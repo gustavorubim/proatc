@@ -242,7 +242,8 @@ def test_a_speed_limit_with_no_level_does_not_hold_back_the_descent_to_the_waypo
     assert speed.text == f"{CALLSIGN}, cross Eslow at two five zero knots or less"
     assert engine.tick(centre, None, past_ejoin) is None
     eslow = next(limit for limit in engine.flight.constraints if limit.fix == "ESLOW")
-    assert eslow.speed_said and not eslow.issued  # said, and watched when crossed; not a level given
+    assert eslow.speed_said and not eslow.issued  # said on its own; not a level given
+    assert 12 < eslow.notice_nm < 14  # said far enough out to be held to; said close in, it would not be
 
     ahead = restrictions.next_ahead(engine.flight.constraints, 9000)
     assert ahead.fix == "E27" and restrictions.speed_ahead(engine.flight.constraints, 9000) is None

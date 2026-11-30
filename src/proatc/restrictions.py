@@ -32,6 +32,7 @@ class Constraint:
     floor_ft: int | None = None  # for "B", the lower limit
     speed_kt: int | None = None  # a speed limit at the fix
     speed_said: bool = False  # the speed limit was said on its own, at a waypoint that asked for no descent
+    notice_nm: float = 0.0  # how far before the waypoint it was said: said too close in, it is not held against the pilot
 
     @property
     def upper(self) -> bool:

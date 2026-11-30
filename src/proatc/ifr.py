@@ -107,6 +107,7 @@ EN_ROUTE_OFF_TRACK_S = 120
 CROSSING_NM = 2.5
 SPEED_MARGIN_KT = 15
 HIGHER_ROOM_NM = 40  # a higher level is refused when the descent from it to the arrival's next restriction starts within this
+SPEED_NOTICE_NM = 10  # a speed limit said on its own nearer the waypoint than this is not called when crossed fast
 SPEED_SAID_WITHIN_NM = 25  # a speed limit at a waypoint that asks for no descent is said this far before it
 SPEEDS_KT = {"descend": 250, "downwind": 220, "base": 180, "intercept": 160}
 FAR_FINAL_NM = 18  # cleared for the approach farther out than this, the speed is one eight zero to five miles
@@ -1873,7 +1874,8 @@ def tick(engine, station, issue, raw, variation, callsign):
                 return _reply(
                     engine, f"{callsign}, you were to be level {level} by {word}, expedite descent", event="restriction_missed"
                 )
-            told = crossed is not None and (crossed.issued or crossed.speed_said)
+            # A limit said on its own counts only when it was said far enough out to slow down for.
+            told = crossed is not None and (crossed.issued or crossed.notice_nm >= SPEED_NOTICE_NM)
             if told and crossed.speed_kt and raw.get("ias_kt", 0.0) > crossed.speed_kt + SPEED_MARGIN_KT:
                 word = _fix_word(engine, crossed.fix, crossed.lat, crossed.lon)
                 text = f"{callsign}, speed restriction {say.digits(crossed.speed_kt)} knots at {word}, reduce speed"
@@ -1893,7 +1895,7 @@ def tick(engine, station, issue, raw, variation, callsign):
             if limit and limit.miles(raw) <= SPEED_SAID_WITHIN_NM:
                 # A speed limit where no descent is asked for: said as the waypoint comes up. It holds back nothing:
                 # the descent to the restriction after it is given when its own path begins, before or after this.
-                limit.speed_said = True
+                limit.speed_said, limit.notice_nm = True, limit.miles(raw)
                 word = _fix_word(engine, limit.fix, limit.lat, limit.lon)
                 star = _announce_star(engine, destination)
                 return _reply(engine, f"{callsign}, cross {word} at {say.digits(limit.speed_kt)} knots or less{star}")
