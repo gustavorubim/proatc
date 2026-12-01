@@ -4,6 +4,8 @@ What the controllers do, in detail. For installing and a first flight, see the [
 
 Pro ATC does not use X-Plane's own ATC. It reads the aircraft's state and the sim's data files, and everything a controller says is decided by its own rules engine. The language model only interprets what the pilot said (`intents.py`); replies are built from templates, so runways, routes, levels, squawks and frequencies are never invented.
 
+Your callsign (`engine._callsign`): the one filed in the SimBrief plan, an airline's flight number by its radio name ("BAW123" is Speedbird one two three) and anything else spelled out ("N512SR" is November five one two Sierra Romeo). With no plan, a plan typed in by hand, or a flight number with no airline, it is the registration of the aircraft loaded in the sim. The window shows the one in use.
+
 With a flight plan loaded (from SimBrief, or a destination and cruise level typed in):
 
 | Step | Controller | What you get |

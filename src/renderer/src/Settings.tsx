@@ -296,7 +296,10 @@ export function SettingsDialog({
             />
           </Row>
           {values.atc.chatter !== 'off' && (
-            <Row label="How much chatter">
+            <Row
+              label="How much chatter"
+              hint="Invented chatter comes twice as often on Busy. With Real-world traffic on, the real aircraft decide how many calls there are, and this sets how close together they can come: 20 seconds apart on Some, 8 on Busy. On a busy frequency, Busy lets you hear more of them"
+            >
               <select value={values.atc.chatter} onChange={(e) => change('atc', 'chatter', e.target.value)}>
                 <option value="some">Some</option>
                 <option value="busy">Busy</option>

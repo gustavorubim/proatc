@@ -141,6 +141,13 @@ class PartyLine:
         self._looked_at = -1e9
         self._spoke: dict[str, float] = {}  # aircraft -> when a call to it was last played
         self.talking_to = 0  # how many real aircraft the tuned station has: with any, nothing is invented
+        self.queued = self.taken = self.dropped = 0  # calls since the app started, for the journal
+
+    def note(self) -> dict:
+        """For the flight's journal: how many real aircraft the tuned station has, and the calls to them so far.
+        Counts only. A frequency that stayed silent can then be told apart: no aircraft on it, aircraft that did
+        nothing new, or calls that were made and never played."""
+        return {"on_frequency": self.talking_to, "queued": self.queued, "said": self.taken, "dropped": self.dropped}
 
     def reset(self) -> None:
         self._calls.clear()
@@ -188,7 +195,9 @@ class PartyLine:
             call = self._calls.popleft()
             if now - call.at <= FRESH_S:
                 self._spoke[call.ident] = now
+                self.taken += 1
                 return call
+            self.dropped += 1
         return None
 
     def speaking(self) -> set[str]:
@@ -208,6 +217,7 @@ class PartyLine:
         if quiet or now - heard.spoke_at < AGAIN_S:
             return  # said before this frequency was tuned, or too soon after the last call to this aircraft
         heard.spoke_at = now
+        self.queued += 1
         self._calls.append(Call(now, ident, name, f"{name}, {said}", f"{answered[0].upper()}{answered[1:]}, {name}"))
 
     @staticmethod

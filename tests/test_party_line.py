@@ -74,6 +74,7 @@ def test_the_tower_clears_a_real_arrival_to_land_as_it_comes_inside_six_miles_an
     assert said[1] == "Cleared to land runway two seven, Speedbird one two three"
     assert radio.hear(final("a1", 3.0)) == [] and radio.hear(final("a1", 1.0)) == []
     assert radio.party.speaking() == {"a1"}  # marked on the map
+    assert radio.party.note() == {"on_frequency": 1, "queued": 1, "said": 1, "dropped": 0}
 
 
 def test_the_second_on_final_is_told_to_continue_and_cleared_when_the_first_is_down(tmp_path):
@@ -94,6 +95,8 @@ def test_a_frequency_just_tuned_does_not_catch_up_on_what_was_said_before(tmp_pa
     assert radio.hear(final("a1", 3.0)) == []  # cleared to land before this frequency was tuned
     assert radio.hear(final("a1", 2.0)) == []
     assert radio.party.talking_to == 1  # but it is the tower's aircraft
+    # The journal can tell this silence from an empty frequency: an aircraft was on it, and no call was made.
+    assert radio.party.note() == {"on_frequency": 1, "queued": 0, "said": 0, "dropped": 0}
 
 
 def test_the_tower_clears_a_real_departure_for_takeoff_and_sends_it_to_departure(tmp_path):

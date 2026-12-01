@@ -198,6 +198,11 @@ class Session:
             # whole picture: what the log keeps with a call (`replay.snapshot`) is only the aircraft near enough to matter.
             seen = self.bridge.snapshot().get("real_traffic")
             context["traffic"] = realtraffic.journal_note(self.real_traffic.status(), seen)
+            broadcaster = getattr(self, "broadcaster", None)
+            if broadcaster is not None and self.config.atc.chatter != "off":
+                # Chatter is not written to the journal. What the real aircraft's calls were doing is: a frequency
+                # that stayed silent with real-world traffic on could not be explained from a flight's record.
+                context["traffic"]["heard"] = broadcaster.party.note()
         context["raw"] = {
             key: value for key, value in context["raw"].items() if not key.startswith("tcas_") and key != "real_traffic"
         }
@@ -1092,6 +1097,10 @@ def _respond(transcript, source, intent, started, config, bridge, db, book, tts,
         return False
     raw = bridge.snapshot() if bridge.connected else {}
     context = dict(describe(raw))
+    if engine is not None and "callsign_spoken" in context:
+        # The language model is given the callsign the controllers use: the plan's when it has one.
+        context["callsign"] = engine.filed_callsign() or context["callsign"]
+        context["callsign_spoken"] = engine._callsign(raw)
     station_key = "free"
     station = issue = None
     if raw:

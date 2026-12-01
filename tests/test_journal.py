@@ -131,11 +131,15 @@ def test_a_trace_keeps_what_the_traffic_feed_was_doing_and_not_the_aircraft(tmp_
         {"callsign": "GABCD", "distance_nm": 0.0, "on_ground": True, "ignored": "your own flight"},
     ]
     session.bridge = FakeBridge({**state, "real_traffic": seen})
+    # Chatter is on: what the calls to the real aircraft were doing is kept too, since chatter itself is not.
+    heard = {"on_frequency": 3, "queued": 2, "said": 1, "dropped": 1}
+    session.broadcaster = type("Radio", (), {"party": type("Party", (), {"note": lambda self: heard})()})()
     session._start_journal()
     session.trace()
     trace = lines(session.log.journal)[-1]
     assert trace["context"]["traffic"] == {
         "aircraft": 2, "on_ground": 1, "left_out": 1, "nearest_nm": 7.3, "age_s": 12, "error": "", "requests_left": 431,
+        "heard": heard,
     }  # fmt: skip
     assert "real_traffic" not in trace["context"]["raw"] and "ABC123" not in json.dumps(trace)
 

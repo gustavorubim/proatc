@@ -154,7 +154,7 @@ def test_the_app_shows_and_tunes_the_second_radio(tmp_path, monkeypatch):
     session.bridge, session.db, session.book = FakeBridge(BOTH), db, AtisBook()
     session.engine = SimpleNamespace(
         flight=SimpleNamespace(plan=None, next_frequency=None), summary=lambda: {}, taxi_map=lambda raw: None,
-        airspace=None, suggestions=lambda *args: [],
+        airspace=None, suggestions=lambda *args: [], filed_callsign=lambda: None,
     )  # fmt: skip
     session.stt, session.ready = SimpleNamespace(device="cpu"), True
     radio = build_state(session, db)["radio"]
