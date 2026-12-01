@@ -114,6 +114,21 @@ TELEPHONY = {
     "QTR": "Qatari", "RYR": "Ryanair", "SAS": "Scandinavian", "SIA": "Singapore", "SWA": "Southwest",
     "SWR": "Swiss", "TAM": "Tam", "TAP": "Air Portugal", "THY": "Turkish", "UAE": "Emirates", "UAL": "United",
     "UPS": "U P S", "VIR": "Virgin", "VLG": "Vueling", "WJA": "WestJet", "WZZ": "Wizz Air",
+    # Airlines met among real aircraft (partyline.py): regional, low-cost and cargo carriers, and those of Asia.
+    "AAR": "Asiana", "AAY": "Allegiant", "ABX": "Abex", "AEE": "Aegean", "AIC": "Air India", "ANZ": "New Zealand",
+    "ARG": "Argentina", "ASH": "Air Shuttle", "ATN": "Air Transport", "BTI": "Air Baltic", "CAL": "Dynasty",
+    "CCA": "Air China", "CES": "China Eastern", "CFE": "Flyer", "CFG": "Condor", "CHH": "Hainan", "CJT": "Cargojet",
+    "CLX": "Cargolux", "CSA": "C S A", "CSN": "China Southern", "CTN": "Croatia", "EDV": "Endeavor", "EJA": "Execjet",
+    "EJU": "Alpine", "ELY": "El Al", "ENY": "Envoy", "ETH": "Ethiopian", "EVA": "Eva", "EWG": "Eurowings",
+    "EZS": "Topswiss", "FDB": "Sky Dubai", "FFT": "Frontier Flight", "FJI": "Fiji", "GFA": "Gulf Air",
+    "GIA": "Indonesia", "GJS": "Lindbergh", "GTI": "Giant", "HAL": "Hawaiian", "IBK": "Nortrans", "ICE": "Iceair",
+    "ITY": "Itarrow", "JIA": "Blue Streak", "JST": "Jetstar", "JZA": "Jazz", "KAL": "Korean Air", "KLC": "City",
+    "KQA": "Kenya", "LGL": "Luxair", "LOG": "Logan", "MAS": "Malaysian", "MSR": "Egyptair", "MXY": "Moxy",
+    "NKS": "Spirit Wings", "NOZ": "Nordic", "OMA": "Oman Air", "PAL": "Philippine", "PDT": "Piedmont",
+    "PGT": "Sunturk", "POE": "Porter", "QXE": "Horizon", "RJA": "Jordanian", "ROT": "Tarom", "ROU": "Rouge",
+    "RPA": "Brickyard", "SAA": "Springbok", "SCX": "Sun Country", "SHT": "Shuttle", "SKW": "SkyWest", "SVA": "Saudia",
+    "SWG": "Sunwing", "SXS": "Sunexpress", "THA": "Thai", "TOM": "Tomjet", "TRA": "Transavia", "TSC": "Air Transat",
+    "UCA": "Commutair", "VOI": "Volaris", "VOZ": "Velocity", "WIF": "Wideroe",
 }  # fmt: skip
 
 

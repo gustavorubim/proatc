@@ -52,6 +52,9 @@ CI runs the first three on Windows, macOS and Linux, and the packaged-app self-t
 | Real flights worldwide | `proatc verify-flights` | The same, between hundreds of real airport pairs on this machine's X-Plane data | Needs X-Plane; not in CI |
 | Gate to gate | `tests/test_world_full.py`, `proatc verify-flights --full` | Whole flights from stand to stand: clearance, taxi and crossings, takeoff, vectors to final, landing, the taxi in, every call from the suggested ones | That a person flies like the model pilot does |
 | Real-world traffic | `tests/test_real_traffic.py`, `tests/test_fitting.py`, `tests/test_traffic_view.py`, `proatc traffic show` | The feed is read, aged and rationed as written; each rule that fits the flight in among real aircraft; with it off, every answer is as before | A live feed over a whole flight; a plugin drawing the same aircraft in the sim |
+| Runways from real traffic | `tests/test_real_runways.py` | An aircraft is read as landing or leaving a runway only on its centreline, low and going the right way; two decide the runway against the wind, one only with it; the real ATIS comes first; the destination is asked about from far out and counted against the day's requests | Live aircraft over a whole flight. Compared once with the real ATIS at ten large US airports (70 aircraft, no runway misread) |
+| Real aircraft on the frequency | `tests/test_party_line.py` | Each call a station makes to a real aircraft, once, when it is seen to act; nothing on a frequency just tuned; the user's own flight never spoken to; a quiet sky is quiet | How it sounds over a whole flight; whether selected headings are a vector as often as assumed |
+| Flight review | `tests/test_flight_review.py`, `proatc review` | Each finding on a made-up flight that has the fault, and not on the ordinary flights that look like it; the anonymous copy holds no callsign and no secret | That nothing else is odd in a flight: it finds what it was taught to find |
 | Real-data sweep | `proatc verify-data` | The engine's main paths at hundreds of real airports raise nothing and read right | Needs X-Plane; not in CI |
 | Timing tests | `tests/test_session_timing.py`, `tests/sim.py` | The session's job loop, the ATIS broadcaster and the second radio, run together: hand-offs, readbacks and tuning end right when they overlap | Real audio devices, a real sim's tuning delays |
 | Log replay | `proatc replay flight-….json` | A saved flight gives the same answers again, or shows exactly which changed | Timing closer than the twenty-second trace |
@@ -115,7 +118,7 @@ From 0.11 nobody has to remember to save a log. Each time the app runs it writes
 | Linux | `~/.config/Pro ATC/engine` |
 | From source | the project folder |
 
-It holds everything "Save log" does, plus a `session` line (version, seed, model), the `plan` whenever it changes, and a `trace` every twenty seconds while something changes: position, tuned frequency, which station answers on it (or none), and the flight's state. With real-world traffic on, each trace also has a `traffic` note: how many real aircraft the controllers had, how many were on the ground or left out, how near the nearest was, how old the feed's last answer was, its error if it had one, and how many requests were left for the day. The aircraft themselves are kept only with a radio call, and only those within 20 miles. The last 40 runs are kept. Nothing leaves the computer; there is no key and no audio in it.
+It holds everything "Save log" does, plus a `session` line (version, seed, model), the `plan` whenever it changes, and a `trace` every twenty seconds while something changes: position, tuned frequency, which station answers on it (or none), and the flight's state. With real-world traffic on, each trace also has a `traffic` note: how many real aircraft the controllers had, how many were on the ground or left out, how near the nearest was, how old the feed's last answer was, its error if it had one, and how many requests were left for the day. The aircraft themselves are kept only with a radio call, and only those within 20 miles. While the runway in use is read from real aircraft, a `runways` note is written each time what is seen changes: the runways landing and departing at each watched airport, and from how many aircraft. A replay is given those notes back, so that it uses the runways the flight did. The last 40 runs are kept. Nothing leaves the computer; there is no key and no audio in it.
 
 To look into a report: open the newest journal, find the time, and read the `trace` lines around it. A frequency with `"station": null` is one nobody answers on. Then replay it:
 
@@ -161,6 +164,31 @@ and say in the pull request what changed and why.
 - The station lookup's memory of who answers on each frequency is cleared before each replay.
 - Not reproduced: the reported weather (the journal does not hold the METAR, and X-Plane's METAR file changes daily, so kept flights use the sim's weather at the aircraft for every airport); other aircraft between calls (the trace leaves them out); anything the language model said. The holding and traffic settings are the ones the flight was kept with.
 - A kept flight depends on this machine's X-Plane data. After an X-Plane or navigation data update, expect changes; read them, then accept.
+### Flight review
+
+```bash
+uv run proatc review
+```
+
+```bash
+uv run proatc review "path/to/session-20261117-201500.jsonl" --share
+```
+
+The health report below, and what a person reading the journal line by line would stop at (`src/proatc/flightreview.py`). The app shows the same list under "Review flight". `--share` also writes the anonymous copy of the flight that the app's "Save an anonymous copy" writes, to `logs/shared/`: a zip with the journal (the callsign replaced by N123AB, secrets removed, positions and words kept) and the review. `uv run proatc journals keep flight.jsonl` on the journal inside makes it a kept flight.
+
+| Finding | What it means |
+|---|---|
+| Sent to the tower far too early | "Contact X Tower" at 6,000 ft or more above the ground, or 15 NM or more from the destination and still above 4,500 ft |
+| A long silence near the airport | Airborne on approach's, departure's or the tower's frequency, six minutes with nothing said by anyone |
+| Took off or landed without a clearance | On a tower's frequency, after talking to it, with no takeoff or landing clearance from it |
+| The same call again and again | The same unprompted call three times or more (traffic calls apart) |
+| A station name that is not how it is said | An abbreviation left in a name ("Regl", "Clnc"), or two roles ("Center Approach") |
+| A level nobody is cleared to | "Flight level three eight one" from a controller, or in a call the app wrote for the pilot (not the level being passed) |
+| Real-world traffic stopped answering | Three minutes or more with an error or no fresh answer, while the flight went on |
+| Calls decided and never heard | A controller's call that was dropped before it was said |
+
+Each was first a fault found by hand in a real flight that the health report had passed. Run over the forty journals of one computer it found the faults fixed in 0.30.1 in the flights that had them, and one that was not known: clearance delivery called "Clnc Delivery" at several airports.
+
 ### Health report
 
 Before reading a journal line by line, let it be read for you:

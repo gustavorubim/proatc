@@ -19,11 +19,11 @@ import time
 from contextlib import nullcontext
 from dataclasses import asdict
 
-from . import phrasing, questions, realtraffic, resolver, soundcheck, system_check
+from . import flightreview, phrasing, questions, realtraffic, resolver, soundcheck, system_check
 from . import report as problem_report
 from .airspace import open_airspace
 from .airways import open_airways
-from .atis import AtisBook
+from .atis import AtisBook, forget_observed
 from .audio_io import MIC_RATE, Player, Recorder
 from .centers import CenterIndex
 from .clock import REAL, Clock
@@ -132,6 +132,7 @@ class Session:
         self._tx_timer: threading.Timer | None = None  # ends a transmission MAX_TRANSMISSION_S after key-down
         self._missed: tuple | None = None  # a readback of the copilot's that nobody heard, tried once more
         self.real_traffic: realtraffic.RealTraffic | None = None  # the real aircraft around, while switched on
+        self._traced_runways: dict = {}  # the runways real aircraft were seen using, as last written to the journal
 
     # ---- events -------------------------------------------------------------
 
@@ -185,6 +186,13 @@ class Session:
         context = self._context()
         if context is None:
             return
+        if self.engine.runway_watch is not None:
+            # The runways real aircraft are seen using, when that changes: a replay is given them back (replay.py),
+            # and a runway that surprised the pilot can be traced to the aircraft it was read from.
+            seen = self.engine.runway_watch.summary()
+            if seen != self._traced_runways:
+                self._traced_runways = seen
+                self.log.note("runways", seen=seen, real_weather=bool(self.engine._real_weather))
         if self.real_traffic is not None:
             # The aircraft themselves are left out of a trace; what the feed was doing is kept. Counted from the sim's
             # whole picture: what the log keeps with a call (`replay.snapshot`) is only the aircraft near enough to matter.
@@ -269,6 +277,7 @@ class Session:
             self.bridge, radio_db, self.tts, self.player, self.book, config, self.busy, self.engine, emit,
             after=lambda: self.jobs.put(("after", None, None)), clock=self.clock,
         )  # fmt: skip
+        self._share_feed()  # real-world traffic was switched on before the radio was made
         self.broadcaster.start()
         second_db = AirportDB()  # each background thread has its own connection
         second_db.centers, second_db.metars = self.centers, self.metars
@@ -394,6 +403,24 @@ class Session:
             self.engine.real_atis = RealAtis() if atc["real_atis"] else None
         if "real_traffic" in atc:
             self.use_real_traffic(atc["real_traffic"])
+        if "real_atis" in atc or "real_traffic" in atc:
+            self.watch_runways()
+
+    def watch_runways(self) -> None:
+        """Let the engine read the runways in use from the real aircraft, while real-world traffic and real-world
+        runways are both on; otherwise forget what was read."""
+        watch = self.real_traffic.runways if self.real_traffic is not None and self.engine.real_atis is not None else None
+        if self.real_traffic is not None:
+            self.real_traffic.look_ahead = watch is not None
+        if watch is self.engine.runway_watch:
+            return
+        with self.engine.lock:
+            self.engine.runway_watch = watch
+            if watch is None:
+                forget_observed()
+                self._traced_runways = {}
+            else:
+                self.engine.share_plan_runways()  # the plan's airports are watched from now
 
     def use_real_traffic(self, on: bool) -> None:
         """Start or stop asking for the real aircraft around the sim's position. Nothing is asked, and nothing
@@ -404,6 +431,8 @@ class Session:
             self.bridge.overlay = None
             self.real_traffic.stop()
             self.real_traffic = None
+            self.watch_runways()
+            self._share_feed()
             return
         atc, recording = self.config.atc, None
         if atc.real_traffic_file:
@@ -422,8 +451,16 @@ class Session:
         )
         self.bridge.overlay = self.real_traffic.observe
         self.real_traffic.start()
+        self.watch_runways()
+        self._share_feed()
         source = "a saved feed" if recording else f"{realtraffic.SERVICE} ({realtraffic.ATTRIBUTION})"
         self.emit({"type": "info", "text": f"Real-world traffic is on, from {source}."})
+
+    def _share_feed(self) -> None:
+        """Tell the radio whether real aircraft are about: they are then the other flights on the frequency."""
+        broadcaster = getattr(self, "broadcaster", None)
+        if broadcaster is not None:
+            broadcaster.traffic_feed = self.real_traffic
 
     def _own_callsigns(self) -> tuple[str, ...]:
         """The flight number the user flies under: the real flight of that number is not other traffic."""
@@ -662,6 +699,38 @@ class Session:
         computer = self.computer or system_check.this_computer(None)
         path = problem_report.write(PROJECT_DIR, self.config, hide, computer)
         self.emit({"type": "report_saved", "path": str(path), "issue": problem_report.ISSUE_URL})
+
+    def review_flight(self, name: str | None = None) -> None:
+        """Read a flight's journal as a person would and tell the window what there is to look at
+        (flightreview.py): this flight's, or an earlier one's by its journal's name."""
+        folder = PROJECT_DIR / "logs" / "journal"
+        journal = flightreview.pick(folder, name, self.log.journal)
+        if journal is None:
+            self.emit({"type": "flight_review", "journal": "", "findings": [], "flights": [], **flightreview.summary([])})
+            return
+        try:
+            records = load_log(journal)["events"]
+            findings = flightreview.review(records, self._locate if self.ready else None)
+        except Exception as error:  # a journal that cannot be read must not take the radio down
+            self.emit({"type": "error", "text": f"That flight could not be reviewed: {type(error).__name__}: {error}"})
+            return
+        self.emit({"type": "flight_review", "journal": journal.name, **flightreview.summary(records),
+                   "findings": flightreview.for_app(findings), "flights": flightreview.flights(folder)})  # fmt: skip
+
+    def share_flight(self, name: str | None = None) -> None:
+        """Write an anonymous copy of a flight, with its review, and tell the window where it is. Nothing is
+        sent anywhere: the person attaches the file to an issue if they choose to."""
+        journal = flightreview.pick(PROJECT_DIR / "logs" / "journal", name, self.log.journal)
+        if journal is None:
+            self.emit({"type": "error", "text": "There is no flight to share yet."})
+            return
+        try:
+            path = flightreview.share(journal, PROJECT_DIR / "logs" / "shared", problem_report.secrets(self.config),
+                                      self._locate if self.ready else None)  # fmt: skip
+        except Exception as error:
+            self.emit({"type": "error", "text": f"That flight could not be shared: {type(error).__name__}: {error}"})
+            return
+        self.emit({"type": "flight_shared", "path": str(path), "issue": problem_report.ISSUE_URL})
 
     def run_forever(self) -> None:
         try:

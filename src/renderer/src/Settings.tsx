@@ -273,7 +273,7 @@ export function SettingsDialog({
           </Row>
           <Row
             label="Real-world runways"
-            hint="On real weather, use the runways the real airport is using now, from its digital ATIS (about 75 US airports). Only the airport's code is sent, to atis.info"
+            hint="Use the runways the real airport is using now. On real weather, from its digital ATIS (about 75 US airports; only the airport's code is sent, to atis.info). With real-world traffic on, anywhere, from the real aircraft seen landing and departing there"
           >
             <Toggle on={values.atc.real_atis} onChange={(on) => change('atc', 'real_atis', on)} />
           </Row>
@@ -282,13 +282,13 @@ export function SettingsDialog({
           </Row>
           <Row
             label="Real-world traffic"
-            hint="Real aircraft around you on a live map, seen by the controllers, who fit you in among them. Off by default: your sim position, rounded to about six miles, is sent to adsb.lol every 15 to 60 seconds, and nothing else. Without a key adsb.lol answers 500 times a day. Fits best with Real-world runways on."
+            hint="Real aircraft around you on a live map, seen by the controllers, who fit you in among them. Off by default: your sim position, rounded to about six miles, is sent to adsb.lol every 15 to 60 seconds. With Real-world runways on and a flight plan loaded, so is the position of your destination airport, to read its runways from the aircraft landing there. Nothing else is sent. Without a key adsb.lol answers 500 times a day."
           >
             <Toggle on={values.atc.real_traffic} onChange={(on) => change('atc', 'real_traffic', on)} />
           </Row>
           <Row
             label="Chatter from other aircraft"
-            hint="Other flights heard on the frequency. Sound only: they are not in the sim"
+            hint="Other flights heard on the frequency. With Real-world traffic on they are the real aircraft around you, heard as each is seen to act; otherwise they are invented. Sound only: they are not in the sim"
           >
             <Toggle
               on={values.atc.chatter !== 'off'}

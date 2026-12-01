@@ -251,6 +251,7 @@ export function targetTitle(target: TrafficTarget): string {
   const sentences = [facts.join(' · ')]
   if (target.sim) sentences.push("One of X-Plane's own aircraft")
   if (target.role) sentences.push(`To the controller: ${target.role}`)
+  if (target.talking) sentences.push('Just heard on your frequency')
   if (target.ignored) sentences.push(`Left out by the controllers: ${target.ignored}`)
   return sentences.join('. ')
 }
@@ -260,7 +261,7 @@ export function targetTitle(target: TrafficTarget): string {
  * `most` nearest the middle of it, those the controllers leave out last; those on the ground only close in.
  */
 export function labelled(
-  targets: { id: string; ground: boolean; role: string; ignored: string; at: XY }[],
+  targets: { id: string; ground: boolean; role: string; ignored: string; talking?: boolean; at: XY }[],
   box: Box,
   most = 40
 ): Set<string> {
@@ -269,7 +270,7 @@ export function labelled(
   const rest: { id: string; rank: number }[] = []
   for (const target of targets) {
     if (!inBox(box, target.at)) continue
-    if (target.role) shown.add(target.id)
+    if (target.role || target.talking) shown.add(target.id)
     else if (!target.ground || box.w < GROUND_LABEL_SPAN_M) {
       const away = Math.hypot(target.at[0] - middle[0], target.at[1] - middle[1])
       rest.push({ id: target.id, rank: away + (target.ignored ? 1e12 : 0) })
@@ -300,6 +301,15 @@ export function waitingText(what: string, seconds: number): string {
   return `Holding ${held ? `${held} ` : ''}for real traffic${place ? `, ${place}` : ''}: given anyway in ${left} s`
 }
 
+/** "KSLC real traffic: landing 34L 34R, departing 34R (6 aircraft)": what the runway in use is read from. */
+export function seenRunwaysText(airport: string, seen: TrafficView['status']['runways'][string]): string {
+  const parts = []
+  if (seen.landing.length) parts.push(`landing ${seen.landing.join(' ')}`)
+  if (seen.departing.length) parts.push(`departing ${seen.departing.join(' ')}`)
+  const count = `${seen.aircraft} aircraft${seen.sure ? '' : ', used if the wind allows'}`
+  return `${airport} real traffic: ${parts.join(', ')} (${count})`
+}
+
 /** The traffic map's caption: where the aircraft come from and how fresh they are, then anything worth a line. */
 export function trafficCaption(status: TrafficView['status']): CaptionLine[] {
   const first = [status.recorded ? 'Saved feed' : 'Real traffic']
@@ -315,6 +325,9 @@ export function trafficCaption(status: TrafficView['status']): CaptionLine[] {
   }
   for (const [what, seconds] of Object.entries(status.waiting)) {
     lines.push({ text: waitingText(what, seconds), tone: 'hold' })
+  }
+  for (const [airport, seen] of Object.entries(status.runways ?? {}).slice(0, 3)) {
+    lines.push({ text: seenRunwaysText(airport, seen), tone: 'plain' })
   }
   return lines
 }

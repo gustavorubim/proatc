@@ -29,6 +29,12 @@ _CLOSED: dict[str, frozenset[str]] = {}
 # and departing there now, and the ones closed. Where it is known it comes before the wind and the flight plan:
 # an airport is not always run the way the wind suggests. Set by the engine, on real weather only.
 _REAL: dict[str, object] = {}
+# What real aircraft are seen to be doing at the airport (realrunways.Observed), by airport, and whether it is
+# believed whatever the wind: enough aircraft, on real weather. Used where the real ATIS says nothing, which is
+# nearly everywhere. Set by the engine while real-world traffic is on.
+_SEEN: dict[str, tuple[object, bool]] = {}
+PARALLEL_DEG = 5  # runways within this of each other's direction are parallels
+FEW_SEEN = 3  # fewer aircraft than this seen on a use: the parallels of its runways are not ruled out
 
 
 class RunwaysInUse(list):
@@ -68,10 +74,28 @@ def real_runways(ident: str, found) -> None:
         _REAL[ident.upper()] = found
 
 
+def observed_runways(ident: str, found, believed: bool = False) -> None:
+    """What real aircraft are seen landing on and leaving at the airport, or None when nothing is seen (or it
+    is not to be used). `believed`: whatever the wind; otherwise only where the wind allows those runways."""
+    if found is None:
+        _SEEN.pop(ident.upper(), None)
+    else:
+        _SEEN[ident.upper()] = (found, believed)
+
+
+def forget_observed() -> None:
+    """Real-world traffic was switched off: nothing is known any more of what real aircraft are doing."""
+    _SEEN.clear()
+
+
 def really_in_use(ident: str) -> frozenset:
-    """The runways the airport's real ATIS gives as landing or departing; empty when it is not known."""
+    """The runways the airport's real ATIS gives as landing or departing, or that real aircraft are seen using
+    in numbers; empty when it is not known."""
     found = _REAL.get(ident.upper())
-    return found.in_use if found else frozenset()
+    if found and found.in_use:
+        return found.in_use
+    seen, believed = _SEEN.get(ident.upper(), (None, False))
+    return seen.in_use if seen and believed else frozenset()
 
 
 def really_closed(ident: str) -> frozenset:
@@ -84,6 +108,7 @@ def forget_runways() -> None:
     """A new session, perhaps with other scenery: nothing is known of any airport's runways or of a plan."""
     _CLOSED.clear()
     _REAL.clear()
+    _SEEN.clear()
     plan_runways(None, None, None, None)
 
 
@@ -100,7 +125,8 @@ def wind_allows(heading_true: float, wind_dir_true: float, wind_kt: float) -> bo
 
 
 def runways_in_use(airport: Airport, wind_dir_true: float, wind_kt: float) -> list[str]:
-    """The runways the airport's real ATIS gives, where that is known. Otherwise the runway ends with the best
+    """The runways the airport's real ATIS gives, where that is known; else the ones real aircraft are seen
+    landing on and leaving, where they are. Otherwise the runway ends with the best
     headwind, including parallels; the flight plan's runway and its parallels instead, where the wind allows it.
     Short runways are ignored, and so are grass, dirt and gravel ones where the airport has a paved runway. Runways
     no taxiway reaches, or closed in the real ATIS, are left out while another runway long enough remains."""
@@ -116,6 +142,9 @@ def runways_in_use(airport: Airport, wind_dir_true: float, wind_kt: float) -> li
     # does not make a short strip beside it the runway in use.
     closed = _CLOSED.get(airport.ident, frozenset()) | (real.closed if real else frozenset())
     ends = [end for end in ends if end[0] not in closed] or ends
+    seen = _from_traffic(airport.ident, ends, wind_dir_true, wind_kt)
+    if seen:
+        return seen
     departure, arrival = _PLANNED_DEPARTURE.get(airport.ident), _PLANNED_ARRIVAL.get(airport.ident)
     planned = [end for end in ends if end[0] in (departure, arrival) and wind_allows(end[1], wind_dir_true, wind_kt)]
     if planned:
@@ -134,6 +163,38 @@ def runways_in_use(airport: Airport, wind_dir_true: float, wind_kt: float) -> li
     if arrival in parallel:
         parallel = [arrival] + [ident for ident in parallel if ident != arrival]
     return parallel
+
+
+def _from_traffic(ident: str, ends: list[tuple[str, float, float]], wind_dir_true: float, wind_kt: float):
+    """The runways real aircraft are seen using, of those the airport could give (`ends`: long enough, not
+    closed). None when nothing is seen, or when it is too little to go against the wind and the wind is against it.
+
+    A use nobody was seen making is taken to follow the other: an airport seen only landing runway 27 departs
+    it too. While only a few aircraft have been seen, the parallels of a runway are taken to be in use with it."""
+    seen, believed = _SEEN.get(ident, (None, False))
+    if not seen:
+        return None
+    headings = {end: heading for end, heading, _ in ends}
+    landing = [end for end in seen.landing if end in headings]
+    departing = [end for end in seen.departing if end in headings]
+    if not landing and not departing:
+        return None
+
+    def with_parallels(found: list[str]) -> list[str]:
+        beside = [
+            end for end in headings
+            if end not in found and any(abs((headings[end] - headings[one] + 180) % 360 - 180) < PARALLEL_DEG for one in found)
+        ]  # fmt: skip
+        return found + sorted(beside, key=lambda end: (end[:2], "LCR".find(end[-1])))
+
+    if landing and seen.landed < FEW_SEEN:
+        landing = with_parallels(landing)
+    if departing and seen.departed < FEW_SEEN:
+        departing = with_parallels(departing)
+    landing, departing = landing or with_parallels(departing), departing or with_parallels(landing)
+    if not believed and not all(wind_allows(headings[end], wind_dir_true, wind_kt) for end in {*landing, *departing}):
+        return None
+    return RunwaysInUse(landing, departing)
 
 
 def split_runways(active: list[str]) -> tuple[list[str], list[str]]:

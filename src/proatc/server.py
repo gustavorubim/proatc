@@ -80,7 +80,7 @@ REMOTE_BUSY_COMMANDS = frozenset(("chart", "simbrief", "tune", "settings", "plan
 REMOTE_BUSY_PER_MINUTE = 30
 REMOTE_SLOW_COMMANDS = frozenset(("chart", "simbrief"))
 # Events for the computer's own window only: they name files on it.
-PRIVATE_EVENTS = frozenset(("log_saved", "report_saved"))
+PRIVATE_EVENTS = frozenset(("log_saved", "report_saved", "flight_review", "flight_shared"))
 # Parts of the state a paired device is not sent: the SimBrief ID, the settings (a local model's address may
 # carry a password), this computer's checks, the pairing code, the sound check.
 PRIVATE_STATE = ("simbrief_user", "settings", "computer", "remote", "sound_check")
@@ -253,6 +253,8 @@ def traffic_view(session: Session, db: AirportDB, raw: dict) -> dict | None:
         return None
     with session.engine.lock:  # the radio's thread changes these as it decides
         against, waiting = session.engine.fit.against(), session.engine.fit.waiting()
+    party = getattr(getattr(session, "broadcaster", None), "party", None)
+    talking = party.speaking() if party is not None else set()  # the aircraft just heard on the frequency
     here = (raw["lat"], raw["lon"])
     shown = []
     for entry in raw.get("real_traffic") or []:
@@ -271,6 +273,7 @@ def traffic_view(session: Session, db: AirportDB, raw: dict) -> dict | None:
                 "nm": entry["distance_nm"],
                 "ignored": entry["ignored"],
                 "role": against.get(entry["id"], ""),
+                "talking": entry["id"] in talking,
             }
         )
     for target in sim_targets(raw):
@@ -294,7 +297,12 @@ def traffic_view(session: Session, db: AirportDB, raw: dict) -> dict | None:
         )
     shown.sort(key=lambda one: one["nm"] if one["nm"] is not None else 1e9)
     return {
-        "status": {**feed.status(), "waiting": waiting},
+        "status": {
+            **feed.status(),
+            "waiting": waiting,
+            # The runways real aircraft are seen using, while the controllers read them (realrunways.py).
+            "runways": feed.runways.summary() if session.engine.runway_watch is not None else {},
+        },
         "own": {
             "lat": round(raw["lat"], 5),
             "lon": round(raw["lon"], 5),
@@ -816,6 +824,12 @@ class AppServer:
         if name == "report":
             # Before the engine is ready too: a report is most wanted when something went wrong at start.
             session.write_report(command.get("hide") is True)
+            return
+        if name in ("review_flight", "share_flight"):
+            # Before the engine is ready too: an earlier flight can be read while this one starts.
+            journal = command.get("journal")
+            journal = journal if isinstance(journal, str) and journal else None
+            (session.review_flight if name == "review_flight" else session.share_flight)(journal)
             return
         if not session.ready:
             return

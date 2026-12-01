@@ -69,6 +69,8 @@ export interface TrafficTarget {
   ignored: string
   /** Empty, or what it is to the user right now: "holding you", "ahead of you", "traffic called"… */
   role: string
+  /** A real aircraft the controller on the tuned frequency has just spoken to (partyline.py). */
+  talking?: boolean
   /** One of X-Plane's own aircraft, not from the feed. */
   sim?: boolean
 }
@@ -90,6 +92,11 @@ export interface TrafficView {
     requests_left: number | null
     /** What is held for real aircraft ("departure KLAX 07L/25R"), and the seconds left before it is given anyway. */
     waiting: Record<string, number>
+    /**
+     * The runways real aircraft are seen landing on and leaving, by airport, while the controllers read the
+     * runway in use from them. `sure`: enough aircraft to stand against the wind.
+     */
+    runways: Record<string, { landing: string[]; departing: string[]; aircraft: number; sure: boolean }>
   }
   own: { lat: number; lon: number; heading: number; altitude_ft: number; on_ground: boolean }
   /** Nearest first. */
@@ -287,6 +294,24 @@ export interface Debrief {
   health: HealthFinding[]
 }
 
+/** "Review my flight" (flightreview.py): what a reader of a flight's journal would stop at. */
+export interface FlightReview {
+  type: 'flight_review'
+  /** The journal that was read; empty when there is no flight to review yet. */
+  journal: string
+  /** "2026-11-17 10:00". */
+  started: string
+  origin: string
+  destination: string
+  minutes: number
+  airborne_minutes: number
+  /** Calls made by the pilot. */
+  calls: number
+  findings: HealthFinding[]
+  /** The flights that can be reviewed, newest first. */
+  flights: { journal: string; started: string; origin: string; destination: string }[]
+}
+
 export type EngineEvent =
   | { type: 'info' | 'error' | 'status'; text: string }
   | { type: 'tx'; on: boolean }
@@ -300,7 +325,11 @@ export type EngineEvent =
   | { type: 'silent'; text?: string }
   | { type: 'timings'; listen: number; think: number; voice: number; total: number }
   | { type: 'atis'; airport: string; mhz: string; text: string }
-  | { type: 'chatter'; station: string; callsign: string; said: string; answered: string }
+  /** `real`: a real aircraft doing what was said (partyline.py), not an invented flight. */
+  | { type: 'chatter'; station: string; callsign: string; said: string; answered: string; real?: boolean }
+  | FlightReview
+  /** The anonymous copy of a flight was written: where it is, and where to open an issue to attach it to. */
+  | { type: 'flight_shared'; path: string; issue: string }
   | Debrief
   | ({ type: 'chart' } & Chart)
   | SoundCheckEvent
@@ -326,6 +355,10 @@ export type Command =
   | { cmd: 'save_log' }
   | { cmd: 'reset_cost' }
   | { cmd: 'debrief' }
+  /** Review a flight: the running one, or an earlier one by its journal's name. */
+  | { cmd: 'review_flight'; journal?: string }
+  /** Write the anonymous copy of a flight. Nothing is sent anywhere. */
+  | { cmd: 'share_flight'; journal?: string }
   | { cmd: 'new_flight' }
   | { cmd: 'chart'; ident: string }
   | { cmd: 'sound_check' }
