@@ -46,7 +46,7 @@ DEAD_END = re.compile(r"\b(unable|say again|say intentions|standby)\b", re.I)
 OLD_DEAD_END = re.compile(r"unable, say again your request|roger, say intentions|, standby\.?$", re.I)
 TERMINAL = re.compile(r"\b(approach|arrival|director|radar|tower)\b", re.I)
 APPROACH = re.compile(r"\b(approach|arrival|director|radar)\b", re.I)
-NO_CONTROLLER = re.compile(r"\b(traffic|unicom|ctaf|multicom)\b", re.I)
+NO_CONTROLLER = re.compile(r"\b(traffic|unicom|ctaf|multicom|information|radio)\b", re.I)
 DIGITS = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
           "eight": "8", "niner": "9", "nine": "9", "decimal": ".", "point": "."}  # fmt: skip
 SPOKEN = r"(?:zero|one|two|three|four|five|six|seven|eight|niner|nine)"

@@ -8,7 +8,9 @@ for the map.
 
 It is off unless `[atc] real_traffic` is switched on, because it sends the sim's position to an outside service.
 That position is rounded to a tenth of a degree (about six miles) and nothing else is sent: no callsign, no
-aircraft, no flight plan.
+aircraft, no flight plan. With a flight plan loaded and real-world runways on, the service is also asked, from
+two hundred miles out, about the aircraft around the destination airport (`realrunways.py`): the airport's
+position, rounded the same way, which says where the flight is going.
 
 Those aircraft are not in the sim and never react to the user. What a controller may and may not do about them
 is in `fitting.py`.
@@ -26,6 +28,7 @@ from pathlib import Path
 
 import httpx
 
+from . import realrunways
 from .navdata import distance_nm
 
 SERVICE = "adsb.lol"
@@ -108,6 +111,10 @@ class Aircraft:
     source: str = ""  # adsb_icao, mlat, ...
     seen_at: float = 0.0  # on the feed's clock: when this position was true
     jumped_until: float = 0.0  # a ground position that jumped: not believed before this
+    # What the crew have set on the autopilot panel, where the aircraft sends it: the altitude it was last
+    # cleared to, near enough, and the heading it was last given (magnetic).
+    selected_ft: float | None = None
+    selected_heading: float | None = None
 
 
 def _number(value) -> float | None:
@@ -149,6 +156,9 @@ def parse(payload, now: float = 0.0) -> list[Aircraft]:
             continue  # which way it is going is not known: it cannot be placed on a final or called as traffic
         rate = _number(record.get("baro_rate"))
         rate = _number(record.get("geom_rate")) if rate is None else rate
+        selected = _number(record.get("nav_altitude_mcp"))
+        selected = _number(record.get("nav_altitude_fms")) if selected is None else selected
+        bug = _number(record.get("nav_heading"))
         found.append(
             Aircraft(
                 ident,
@@ -165,6 +175,8 @@ def parse(payload, now: float = 0.0) -> list[Aircraft]:
                 _text(record.get("t"), 4),
                 source,
                 now - age,
+                selected_ft=selected if selected is not None and 0 < selected <= 60000 else None,
+                selected_heading=bug % 360 if bug is not None else None,
             )  # fmt: skip
         )
     return found
@@ -321,7 +333,8 @@ def write_recording(
 ) -> None:
     """Save answers of the service as a recording. Only what `parse` reads of each aircraft is kept."""
     keep = ("hex", "type", "flight", "r", "t", "category", "alt_baro", "alt_geom", "gs", "track", "true_heading",
-            "mag_heading", "baro_rate", "geom_rate", "lat", "lon", "seen_pos")  # fmt: skip
+            "mag_heading", "baro_rate", "geom_rate", "lat", "lon", "seen_pos", "nav_altitude_mcp", "nav_altitude_fms",
+            "nav_heading")  # fmt: skip
     where = asked_position(lat, lon, radius_nm)
     lines = [json.dumps({"proatc_traffic": Recording.VERSION, "service": SERVICE, "license": ATTRIBUTION, "lat": where[0],
                          "lon": where[1], "radius_nm": where[2], "recorded": when})]  # fmt: skip
@@ -418,6 +431,9 @@ class RealTraffic:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._looked: tuple | None = None  # (what was asked, when, the answer): see SAME_LOOK_S
+        # The runways the real aircraft are seen using at the airports the engine asks about (realrunways.py).
+        self.runways = realrunways.RunwayWatch(clock)
+        self.look_ahead = True  # whether the service may be asked about the destination before it is near
 
     # ---- asking -------------------------------------------------------------
 
@@ -461,7 +477,24 @@ class RealTraffic:
             return True
         self.error, self._next_at, self._last_ok = "", now + self.interval_s(), now
         self.update(answer.aircraft, now)
+        self._ahead(where, now)
         return True
+
+    def _ahead(self, where: tuple[float, float], now: float) -> None:
+        """Ask about the aircraft around an airport ahead, when the runway watch wants one looked at: the flight
+        plan's destination, too far off yet for the picture around the aircraft to show who is landing there."""
+        if self.recording or not self.look_ahead or self._regime == "parked":
+            return
+        airport = self.runways.due(where, self.radius_nm, now)
+        if airport is None or (self.budget is not None and self.budget.spent()):
+            return
+        self.runways.asked(airport.ident, now)
+        answer = self._fetch(airport.lat, airport.lon, realrunways.AHEAD_RADIUS_NM, self._key, self._clock)
+        self.requests += 1
+        if self.budget is not None and answer.wait_s is None:
+            self.budget.count(answer.remaining)
+        if answer.aircraft is not None:
+            self.runways.see(answer.aircraft, now, only=airport.ident)
 
     def update(self, aircraft: list[Aircraft], now: float) -> None:
         """Take in one answer: new positions, a ground target that jumped marked, the long gone forgotten."""
@@ -483,6 +516,7 @@ class RealTraffic:
                 self._known[one.hex] = one
             for ident in [ident for ident, one in self._known.items() if now - one.seen_at > FORGET_S]:
                 del self._known[ident]
+        self.runways.see(aircraft, now)
 
     # ---- reading ------------------------------------------------------------
 
@@ -553,6 +587,8 @@ class RealTraffic:
                     "kind": one.kind,
                     "callsign": one.callsign or one.registration,
                     "registration": one.registration,
+                    "selected_ft": None if one.selected_ft is None else round(one.selected_ft),
+                    "selected_heading": None if one.selected_heading is None else round(one.selected_heading),
                     "age_s": round(age, 1),
                     "ignored": "position jumps" if now < one.jumped_until else "",
                 }

@@ -31,7 +31,8 @@ const view: TrafficView = {
     error: '',
     radius_nm: 40,
     requests_left: 62,
-    waiting: { 'departure KTST 16/34': 85 }
+    waiting: { 'departure KTST 16/34': 85 },
+    runways: {}
   },
   own: { lat: 47.45, lon: -122.31, heading: 340, altitude_ft: 425, on_ground: true },
   targets: [

@@ -167,6 +167,7 @@ const status = (over: Partial<TrafficView['status']> = {}): TrafficView['status'
   radius_nm: 40,
   requests_left: 430,
   waiting: {},
+  runways: {},
   ...over
 })
 
@@ -335,6 +336,21 @@ describe('traffic map geometry', () => {
       'Holding your runway crossing for real traffic, KTST 09/27: given anyway in 12 s'
     ])
     expect(trafficCaption(status({ requests_left: 99 }))[1].text).toBe('99 requests left today')
+    expect(
+      trafficCaption(
+        status({
+          runways: {
+            KTST: { landing: ['25L', '25R'], departing: ['25R'], aircraft: 6, sure: true },
+            KOTH: { landing: ['09'], departing: [], aircraft: 1, sure: false }
+          }
+        })
+      )
+        .slice(1)
+        .map((line) => line.text)
+    ).toEqual([
+      'KTST real traffic: landing 25L 25R, departing 25R (6 aircraft)',
+      'KOTH real traffic: landing 09 (1 aircraft, used if the wind allows)'
+    ])
     expect(trafficCaption(status({ requests_left: null }))).toHaveLength(1)
     expect(waitingText('extend KTST 09/27', 150)).toBe(
       'Holding your base turn for real traffic, KTST 09/27: given anyway in 150 s'

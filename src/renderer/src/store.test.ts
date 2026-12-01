@@ -228,6 +228,38 @@ describe('store', () => {
     expect(reduce(saved, { type: 'close_report' }).report).toBeNull()
   })
 
+  it('keeps the review of a flight, and its anonymous copy until another flight is picked', () => {
+    const review = {
+      type: 'flight_review' as const,
+      journal: 'session-20261117-100000.jsonl',
+      started: '2026-11-17 10:00',
+      origin: 'EGXX',
+      destination: 'LFXX',
+      minutes: 62,
+      airborne_minutes: 48,
+      calls: 31,
+      findings: [
+        { time: '10:42:30', kind: 'far_tower', title: 'Sent to the tower far too early', text: 'Sent.', detail: '' }
+      ],
+      flights: []
+    }
+    expect(initialStore.review).toBeNull()
+    const shown = feed([review])
+    expect(shown.review?.findings[0].kind).toBe('far_tower')
+    const shared = feed(
+      [{ type: 'flight_shared', path: '/data/logs/shared/proatc-flight.zip', issue: 'https://x/new' }],
+      shown
+    )
+    expect(shared.shared).toEqual({ path: '/data/logs/shared/proatc-flight.zip', issue: 'https://x/new' })
+    expect(shared.log[0].text).toBe('Anonymous copy of the flight saved: /data/logs/shared/proatc-flight.zip')
+    // The same flight reviewed again keeps its copy; another flight has none yet.
+    expect(feed([review], shared).shared).not.toBeNull()
+    expect(feed([{ ...review, journal: 'session-20261116-090000.jsonl' }], shared).shared).toBeNull()
+    const closed = reduce(shared, { type: 'close_review' })
+    expect(closed.review).toBeNull()
+    expect(closed.shared).toBeNull()
+  })
+
   it('fills the destination into a suggested call', () => {
     expect(fillDestination('Delivery, request I F R clearance to {destination}', ' Paris ')).toBe(
       'Delivery, request I F R clearance to Paris'
