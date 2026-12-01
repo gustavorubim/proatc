@@ -171,6 +171,19 @@ def test_station_callsign_from_sim_labels():
     assert name("approach", "Heathrow Director 4") == ("Heathrow Director", "Heathrow")
     assert name("approach", "APP/DEP") == ("London Luton Approach", "London Luton")
     assert name("tower", "TWR") == ("London Luton Tower", "London Luton")
+    # A label that names the facility giving the service is that facility, and a role written twice is said once.
+    assert name("approach", "SALT LAKE CENTER APP")[0] == "Salt Lake Center"
+    assert name("departure", "Salt Lake Center Departure")[0] == "Salt Lake Center"
+    assert name("approach", "Sochi Radar App")[0] == "Sochi Radar"
+    assert name("tower", "ASPEN TOWER TWR")[0] == "Aspen Tower"
+    assert name("approach", "Denver Approach Control")[0] == "Denver Approach Control"
+
+
+def test_airport_names_are_spoken_without_their_kind():
+    from proatc.navdata import clean_name
+
+    assert clean_name("Eagle County Regl") == "Eagle County"
+    assert clean_name("Dothan Rgl") == "Dothan" and clean_name("Rogue Valley Intl - Medford") == "Rogue Valley Medford"
 
 
 def test_tuned_frequency_follows_com_selection_and_variation():

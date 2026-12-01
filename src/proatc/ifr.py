@@ -87,6 +87,7 @@ APPROACH_SOON_NM = 25  # this close to the hand-off to approach, a centre does n
 NEXT_STEP_WITHIN_FT = 2000  # the next step is given this close to the cleared level
 PROFILE_CROSS_NM = 1.5  # this near the centreline, inside the joining point, is on the final approach
 LONG_FINAL_NM = 25  # on the centreline and on the glide path this far out, the aircraft is on its final approach
+REPORTED_CROSS_NM = 2.0  # a pilot who reports established this near the centreline, flying in along it, is believed
 PROFILE_MARGIN_FT = 300  # below a three degree path by more than this is low, cleared for the approach or not
 IAF_FT_PER_NM = 400  # a little over three degrees: the steepest an approach from its initial fix is given
 MSA_RADIUS_NM = 25  # a minimum sector altitude covers this far from the airport
@@ -1140,6 +1141,41 @@ def _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe
     return _reply(engine, f"{callsign}, {lead}{', '.join(parts)}", expect)
 
 
+def _on_final(arrival: Arrival, raw: dict):
+    """Where the aircraft is on final, when it is flying in along it; else None."""
+    position = locate(raw["lat"], raw["lon"], arrival.threshold, arrival.course_true)
+    # Inside the joining point counts only near the centreline: abeam the airport, forty miles to the side, the
+    # flight is not on final, and the tower is out of range.
+    inside = 0 < position.along_nm < arrival.final_nm - 4 and position.cross_nm < CLOSE_NM
+    # Flying in along final, not across or away from it on the way to an initial fix beyond the airport.
+    inbound = abs((raw.get("heading_true", arrival.course_true) - arrival.course_true + 180) % 360 - 180) < 90
+    return position if inbound and (established(position, arrival.final_nm) or inside) else None
+
+
+def on_the_approach(engine, arrival: Arrival | None, raw: dict) -> bool:
+    """Whether a pilot who reports established is believed: cleared for the approach and, on the radar, flying in
+    near the final approach course, or, on an approach flown from its own initial fix, past that fix. The report is
+    taken wider than the hand-off the controller makes unasked (`_on_final`): a localiser coming in counts. Thirty
+    miles to the side of final, on the way to the initial fix, does not."""
+    if arrival is None or arrival.stage not in ON_APPROACH or "lat" not in raw:
+        return False
+    if _flying_procedure(engine, arrival, raw):
+        return True
+    position = locate(raw["lat"], raw["lon"], arrival.threshold, arrival.course_true)
+    inbound = abs((raw.get("heading_true", arrival.course_true) - arrival.course_true + 180) % 360 - 180) < 90
+    limit = max(arrival.final_nm + 3, LONG_FINAL_NM, arrival.cleared_nm + 1)
+    return inbound and position.cross_nm < REPORTED_CROSS_NM and 0 < position.along_nm <= limit
+
+
+def _not_established(engine, arrival: Arrival, callsign: str):
+    """The answer to 'established' from an aircraft that is not: where it still has to get to, and the report again."""
+    if arrival.stage == "procedure" and arrival.via and not arrival.via_reached:
+        where = f"not yet at {_fix_word(engine, arrival.via, *arrival.threshold)}"
+    else:
+        where = "not yet on final"
+    return _reply(engine, f"{callsign}, radar shows you {where}, continue, report established")
+
+
 def _to_tower(engine, station, callsign):
     arrival = engine.flight.arrival
     arrival.stage = "tower"
@@ -1171,6 +1207,8 @@ def _arrival(engine, intent, station, issue, raw, variation, callsign, hello):
         return _to_tower(engine, station, callsign)  # on final with approach: over to the tower now
     if intent.intent == "established":
         if flight.arrival and flight.arrival.stage in ON_APPROACH:
+            if not on_the_approach(engine, flight.arrival, raw):
+                return _not_established(engine, flight.arrival, callsign)
             return _to_tower(engine, station, callsign)
         if flight.arrival and flight.arrival.airport == station.airport.ident:
             # Not cleared for the approach yet: the next vector if one is due, else an acknowledgement.
@@ -1917,13 +1955,8 @@ def tick(engine, station, issue, raw, variation, callsign):
     if not arrival or arrival.airport != station.airport.ident or arrival.stage in (None, "tower"):
         return None
     if arrival.stage in ON_APPROACH:
-        position = locate(raw["lat"], raw["lon"], arrival.threshold, arrival.course_true)
-        # Inside the joining point counts only near the centreline: abeam the airport, forty miles to the side, the
-        # flight is not on final, and the tower is out of range.
-        inside = 0 < position.along_nm < arrival.final_nm - 4 and position.cross_nm < CLOSE_NM
-        # Flying in along final, not across or away from it on the way to an initial fix beyond the airport.
-        inbound = abs((raw.get("heading_true", arrival.course_true) - arrival.course_true + 180) % 360 - 180) < 90
-        if inbound and (established(position, arrival.final_nm) or inside):
+        position = _on_final(arrival, raw)
+        if position is not None:
             above = _feet(raw) - (station.airport.elev_ft + position.along_nm * GLIDE_FT_PER_NM)
             if above > HIGH_ON_FINAL_FT and position.along_nm > HIGH_TOLD_BEYOND_NM:
                 # Well above the glide path: said once, and the tower waits until the pilot answers ("established",
@@ -1991,7 +2024,7 @@ def suggestions(engine, station, raw, add, callsign) -> None:
         elif not flight.arrival or flight.arrival.stage in (None, "descend"):
             add("Request hold", "request holding", "request_hold")
         arrival = flight.arrival
-        if arrival and arrival.stage in ON_APPROACH:
+        if on_the_approach(engine, arrival, raw):
             add("Established", f"established {arrival.named} runway {say.runway(arrival.flown)}", "established")
         if arrival and arrival.stage in ("descend", "downwind", "base", "intercept") and arrival.approach != "visual":
             add("Field in sight", "field in sight, request visual approach", "request_visual")
@@ -2010,7 +2043,8 @@ def suggestions(engine, station, raw, add, callsign) -> None:
         verb = "climbing" if cleared > feet else "descending"
         add("Check in", f"passing {passing} {verb} {_level(engine, cleared, ident, faa)}", "check_in")
     else:
-        add("Check in", f"level {passing}" if cleared else f"passing {passing}", "check_in")
+        # At the cleared level, give or take what an altimeter shows: the level itself, never "level three eight one".
+        add("Check in", f"level {_level(engine, cleared, ident, faa)}" if cleared else f"passing {passing}", "check_in")
     if cleared:
         if faa:
             add("Verify altitude", "verify assigned altitude", "request_information", item="altitude")

@@ -101,6 +101,8 @@ def test_the_journal_starts_with_the_session_and_traces_the_flight(tmp_path, mon
     session.trace()
     assert len(lines(journal)) == 3  # parked, nothing changed: nothing written
 
+    assert "traffic" not in trace["context"]  # real-world traffic is off
+
     # Tuned to a frequency nobody answers on, as on the flight that prompted this: the trace shows it.
     session.bridge = FakeBridge({**state, "com1_khz": 118825, "lat": APRON[0] + 0.01})
     engine.set_plan(FlightPlan("EGXX", "LFXX", ["ALFAX"], 36000, callsign="BAW123"))
@@ -115,6 +117,27 @@ def test_the_journal_starts_with_the_session_and_traces_the_flight(tmp_path, mon
     session.bridge = FakeBridge(state, connected=False)
     session.trace()
     assert lines(journal)[-1]["type"] == "atc"  # no sim: nothing to trace
+
+
+def test_a_trace_keeps_what_the_traffic_feed_was_doing_and_not_the_aircraft(tmp_path, monkeypatch):
+    """After two real flights with real-world traffic on and no traffic call, the journal could not say whether
+    the sky was quiet or the feed had stopped."""
+    monkeypatch.setattr("proatc.voice_loop.TRACE_EVERY_S", 3600)
+    session, _, _, state = session_with_journal(tmp_path, monkeypatch)
+    session.real_traffic = type("Feed", (), {"status": lambda self: {"age_s": 12, "error": "", "requests_left": 431}})()
+    seen = [
+        {"callsign": "ABC123", "distance_nm": 7.26, "on_ground": False, "ignored": ""},
+        {"callsign": "DEF456", "distance_nm": 31.0, "on_ground": True, "ignored": ""},
+        {"callsign": "GABCD", "distance_nm": 0.0, "on_ground": True, "ignored": "your own flight"},
+    ]
+    session.bridge = FakeBridge({**state, "real_traffic": seen})
+    session._start_journal()
+    session.trace()
+    trace = lines(session.log.journal)[-1]
+    assert trace["context"]["traffic"] == {
+        "aircraft": 2, "on_ground": 1, "left_out": 1, "nearest_nm": 7.3, "age_s": 12, "error": "", "requests_left": 431,
+    }  # fmt: skip
+    assert "real_traffic" not in trace["context"]["raw"] and "ABC123" not in json.dumps(trace)
 
 
 def test_a_journal_can_be_replayed(tmp_path):

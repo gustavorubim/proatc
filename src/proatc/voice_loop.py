@@ -57,8 +57,10 @@ MIN_SECONDS = 0.4
 
 INSTRUCTOR = (
     "You are a flight instructor sitting next to a pilot in a flight simulator. In plain language and at most three "
-    "short sentences, say what the controller's instruction means, what the pilot should do, and what to read back. "
-    "No markdown, no lists, no lecture on phraseology."
+    "short sentences, say what the controller's instruction means, what it asks the pilot to do (the level, heading, "
+    "speed, frequency, route or runway to go to or set), and what to read back. Do not say how to handle the aircraft "
+    "to do it: nothing about power, pitch, flaps, trim or the autopilot, which depend on the aircraft and are the "
+    "pilot's own. No markdown, no lists, no lecture on phraseology."
 )
 DEBRIEFER = (
     "You are a flight instructor debriefing a pilot's radio work after a flight in a flight simulator. You get counts "
@@ -183,6 +185,11 @@ class Session:
         context = self._context()
         if context is None:
             return
+        if self.real_traffic is not None:
+            # The aircraft themselves are left out of a trace; what the feed was doing is kept. Counted from the sim's
+            # whole picture: what the log keeps with a call (`replay.snapshot`) is only the aircraft near enough to matter.
+            seen = self.bridge.snapshot().get("real_traffic")
+            context["traffic"] = realtraffic.journal_note(self.real_traffic.status(), seen)
         context["raw"] = {
             key: value for key, value in context["raw"].items() if not key.startswith("tcas_") and key != "real_traffic"
         }

@@ -102,6 +102,8 @@ SPOKEN_LABEL = re.compile(
     r"(?:[ /]+(?:\d+|North|South|East|West|[NSEW]{1,2}))*",
     re.I,
 )
+# A label that names the facility giving the service ("Salt Lake Center App") is called by that name alone.
+FACILITY_WORDS = ("Center", "Centre", "Control", "Radar", "Radio")
 ROLE_WORDS = {
     "Info": "Information",
     "Twr": "Tower",
@@ -170,8 +172,11 @@ class Station:
             return f"{self.airport.spoken_name} Information"
         if match:
             role = match.group(2).title()
-            place = " ".join(match.group(1).split())  # labels in the sim's data sometimes carry doubled spaces
-            return f"{place.title()} {ROLE_WORDS.get(role, role)}"
+            role = ROLE_WORDS.get(role, role)
+            place = " ".join(match.group(1).split()).title()  # labels in the sim's data sometimes carry doubled spaces
+            if place.rsplit(" ", 1)[-1] in (role, *FACILITY_WORDS):
+                return place  # "Salt Lake Center App" is Salt Lake Center, and "Aspen Tower Twr" is Aspen Tower
+            return f"{place} {role}"
         return f"{self.airport.spoken_name} {STATION_WORD[self.kind]}"
 
     @property
@@ -186,7 +191,9 @@ class Station:
 
 def clean_name(name: str) -> str:
     name = re.sub(r"\[.*?\]|\(.*?\)|[-/]", " ", name)
-    name = re.sub(r"\b(Intl|International|Airport|Airfield|Regional|Rgnl|Municipal|Muni|Field|Fld)\b\.?", " ", name, flags=re.I)
+    name = re.sub(
+        r"\b(Intl|International|Airport|Airfield|Regional|Rgnl|Regl|Rgl|Municipal|Muni|Field|Fld)\b\.?", " ", name, flags=re.I
+    )
     return " ".join(name.split()) or name.strip()
 
 

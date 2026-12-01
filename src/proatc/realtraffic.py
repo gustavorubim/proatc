@@ -576,6 +576,24 @@ class RealTraffic:
         }
 
 
+def journal_note(status: dict, entries: list | None) -> dict:
+    """What a flight's journal keeps of the feed with each trace of the flight: whether it was answering, and how
+    many aircraft the controllers had from it. Counts only: enough to tell afterwards, from a flight where nothing
+    was said about traffic, a quiet sky from a feed that had stopped."""
+    listed = [entry for entry in entries or [] if isinstance(entry, dict)]
+    used = [entry for entry in listed if not entry.get("ignored")]
+    miles = [entry["distance_nm"] for entry in used if isinstance(entry.get("distance_nm"), int | float)]
+    return {
+        "aircraft": len(used),
+        "on_ground": sum(1 for entry in used if entry.get("on_ground")),
+        "left_out": len(listed) - len(used),
+        "nearest_nm": round(min(miles), 1) if miles else None,
+        "age_s": status.get("age_s"),
+        "error": status.get("error") or "",
+        "requests_left": status.get("requests_left"),
+    }
+
+
 def regime_of(raw: dict) -> str:
     """How often the picture is wanted for an aircraft in this state: 'parked', 'ground', 'low' or 'high'."""
     if bool(raw.get("paused")):

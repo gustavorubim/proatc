@@ -763,10 +763,21 @@ class GateToGate:
         if self.stage == "clearance":
             wanted = "Request IFR clearance"
         elif self.stage == "push":
-            if station.kind == "delivery":
+            standing = self.engine._standing_on(self.origin, raw)
+            if standing:
+                # Lined up on a runway from the start (an airfield with no stand in the scenery, whose reference point
+                # is on its runway): no push back and no taxi. Ready where it stands, to the tower.
+                self.departure_runway, self.lateral = standing, ("path", [])
+                self.set_stage("ready")
+                if station.kind != "tower" and self.db.station_of(self.origin, "tower"):
+                    self._tune_own("tower")  # "contact tower when ready for departure"
+                    return None
+                wanted = "Ready for departure"
+            elif station.kind == "delivery":
                 self._tune_own("ground", "tower")  # "contact ground when ready for push and start"
                 return None
-            wanted = "Request push and start"
+            else:
+                wanted = "Request push and start"
         elif self.stage == "taxi request":
             wanted = "Request taxi"
         elif self.stage in ("taxi out", "taxi in") and self.holding_short and self.holding_short not in self.crossing_cleared:
