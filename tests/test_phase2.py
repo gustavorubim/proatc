@@ -158,7 +158,7 @@ def test_station_lookup_by_frequency_range_and_tolerance(tmp_path):
 
 
 def test_station_callsign_from_sim_labels():
-    from proatc.navdata import Station
+    from proatc.navdata import Airport, Station
 
     luton = airports()["EGGW"]
 
@@ -177,6 +177,34 @@ def test_station_callsign_from_sim_labels():
     assert name("approach", "Sochi Radar App")[0] == "Sochi Radar"
     assert name("tower", "ASPEN TOWER TWR")[0] == "Aspen Tower"
     assert name("approach", "Denver Approach Control")[0] == "Denver Approach Control"
+    # A label that only says what the station does has no place in it: the airport's name is the place.
+    assert name("delivery", "CLNC DEL") == ("London Luton Delivery", "London Luton")
+    assert name("delivery", "Clearance Delivery")[0] == name("delivery", "CLR DEL")[0] == "London Luton Delivery"
+    assert name("ground", "GROUND CONTROL")[0] == "London Luton Ground"
+    assert name("tower", "ATC Tower")[0] == name("tower", "INTL TWR")[0] == "London Luton Tower"
+    assert name("departure", "TWR DEP")[0] == "London Luton Departure"
+    assert name("approach", "RGNL APP East 1")[0] == name("approach", "W APP")[0] == "London Luton Approach"
+    assert name("atis", "ATIS DEP")[0] == name("atis", "EGGW ATIS")[0] == "London Luton Information"
+    # An abbreviation after a real place is dropped, and the place stays.
+    assert name("delivery", "TAMPA CLNC DEL") == ("Tampa Delivery", "Tampa")
+    assert name("delivery", "Boston Clearance Delivery")[0] == "Boston Clearance Delivery"
+    assert name("tower", "ATC GILA BEND TOWER")[0] == "Gila Bend Tower"
+    assert name("ground", "CHENNAI INTL GND")[0] == "Chennai Ground"
+    assert name("approach", "KANSAS CITY CNTR APP")[0] == "Kansas City Center"
+    # "APP DEP" on an approach frequency is the approach controller; on a departure frequency, "TWR DEP" is departure.
+    assert name("approach", "ANCHORAGE APP DEP")[0] == "Anchorage Approach"
+    assert name("departure", "BELFAST TWR DEP")[0] == "Belfast Departure"
+    assert name("atis", "DUBAI ATIS ARRIVAL")[0] == "Dubai Information"
+    # A US airport's own three-letter code is no more a place than its four-letter one.
+    frederick = Station(Airport("KFDK", "Frederick Muni", 0, 0, 0), "tower", 132400, "FDK TWR", 0)
+    assert frederick.callsign == "Frederick Tower"
+    assert (
+        Station(Airport("KLAS", "Harry Reid Intl", 0, 0, 0), "tower", 119900, "LAS VEGAS TOWER", 0).callsign == "Las Vegas Tower"
+    )
+    # An information service keeps its own word, whatever kind of frequency the data files it under.
+    assert name("unicom", "ARPT RADIO")[0] == "London Luton Radio"
+    assert name("tower", "AFIS INFO")[0] == name("tower", "EGGW INFO")[0] == "London Luton Information"
+    assert name("unicom", "UNICOM")[0] == "London Luton Traffic"
 
 
 def test_airport_names_are_spoken_without_their_kind():
