@@ -113,6 +113,18 @@ ROLE_WORDS = {
     "Del": "Delivery",
     "Atis": "Information",
 }
+# Words of a label that say what the station does, or what kind of place it is at, and never where it is:
+# "CLNC DEL", "GROUND CONTROL", "ATC Tower", "TWR DEP", "INTL TWR". A label made of these alone names nobody.
+NOT_A_PLACE = frozenset(
+    "CLNC CLR CLN CD CLEARANCE CLEARENCE DEL DELIVERY GND GROUND TWR TOWER APP APPROACH DEP DEPARTURE ARR ARRIVAL "
+    "ATIS AFIS FIS INFO INFORMATION ATC FIR CTAF UNICOM RADIO RADAR CONTROL CTL TRML TERMINAL ARPT APRT AIRPORT "
+    "INTL RGNL N S E W NE NW SE SW NORTH SOUTH EAST WEST AND CALLED PHONEY FAKE TEST".split()
+)
+# Abbreviations beside a real place are not said: "TAMPA CLNC DEL" is Tampa Delivery, "ATC GILA BEND TOWER" is
+# Gila Bend Tower. One that names the station's own kind decides the role: "ANCHORAGE APP DEP", listed as an
+# approach frequency, is Anchorage Approach.
+UNSPOKEN = frozenset("CLNC CLR CLN TWR GND APP DEP ATC ATIS AFIS CTAF FIR ARPT APRT TRML RGNL INTL CTL".split())
+KIND_ABBREVIATION = {"atis": "ATIS", "ground": "GND", "tower": "TWR", "approach": "APP", "departure": "DEP"}
 
 
 @dataclass
@@ -168,16 +180,26 @@ class Station:
     def callsign(self) -> str:
         """The name in the sim's data when it is a real callsign ('Luton Tower'), else built from the airport name."""
         match = SPOKEN_LABEL.fullmatch(self.label.strip())
-        if not match and self.kind in ("tower", "unicom") and re.search(r"\bAFIS\b|\bFISO?\b", self.label, re.I):
-            return f"{self.airport.spoken_name} Information"
-        if match:
-            role = match.group(2).title()
-            role = ROLE_WORDS.get(role, role)
-            place = " ".join(match.group(1).split()).title()  # labels in the sim's data sometimes carry doubled spaces
-            if place.rsplit(" ", 1)[-1] in (role, *FACILITY_WORDS):
-                return place  # "Salt Lake Center App" is Salt Lake Center, and "Aspen Tower Twr" is Aspen Tower
-            return f"{place} {role}"
-        return f"{self.airport.spoken_name} {STATION_WORD[self.kind]}"
+        role = match.group(2).title() if match else ""
+        role = ROLE_WORDS.get(role, role)
+        listed = match.group(1).upper().split() if match else []  # labels in the sim's data sometimes carry doubled spaces
+        words = ["CENTER" if word == "CNTR" else word for word in listed if word not in UNSPOKEN]
+        if KIND_ABBREVIATION.get(self.kind) in listed:
+            role = STATION_WORD[self.kind]
+        # "CLNC DEL" has no place in it, and neither has "LFSB ATIS" at LFSB or "FDK TWR" at KFDK: the airport's
+        # own name is the place.
+        ident = self.airport.ident.upper()
+        if all(word in NOT_A_PLACE for word in words) or words in ([ident], [ident[1:]] if ident.startswith("K") else []):
+            if self.kind in ("tower", "unicom"):  # an information service is not called a tower: "AFIS", "ARPT RADIO"
+                if re.search(r"\bAFIS\b|\bFISO?\b", self.label, re.I):
+                    return f"{self.airport.spoken_name} Information"
+                if role in ("Information", "Radio"):
+                    return f"{self.airport.spoken_name} {role}"
+            return f"{self.airport.spoken_name} {STATION_WORD[self.kind]}"
+        place = " ".join(words).title()
+        if place.rsplit(" ", 1)[-1] in (role, *FACILITY_WORDS):
+            return place  # "Salt Lake Center App" is Salt Lake Center, and "Aspen Tower Twr" is Aspen Tower
+        return f"{place} {role}"
 
     @property
     def key(self) -> str:
