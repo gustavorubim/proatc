@@ -233,6 +233,7 @@ export function TrafficMap({
               <title>{targetTitle(target)}</title>
               <circle className="tmap-hit" r={10} />
               {target.role && <circle className="tmap-halo" r={11} />}
+              {target.talking && !target.role && <circle className="tmap-talking" r={11} />}
               {ahead > 8 && (
                 <line className="tmap-vector" x1={0} y1={0} x2={Math.sin(turn) * ahead} y2={-Math.cos(turn) * ahead} />
               )}

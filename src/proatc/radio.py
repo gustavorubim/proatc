@@ -7,13 +7,14 @@ import threading
 
 import numpy as np
 
-from . import chatter, navdata
+from . import chatter, navdata, partyline
 from . import phraseology as say
 from .atis import AtisBook, runways_in_use, uses_faa_style
 from .clock import REAL, Clock
 from .events import Emit, console
 from .navdata import AirportDB, Station
 from .radio_fx import radio_effect, radio_stream
+from .vfr import service as vfr_service
 from .weather import Weather, from_snapshot
 from .xpbridge import magnetic_variation, other_radio, tuned_khz
 
@@ -276,6 +277,9 @@ class AtisBroadcaster(threading.Thread):
         self._chatter_key: str | None = None  # the station whose frequency the chatter is on
         self._chatter_at = 0.0  # when the next exchange is due
         self._chatter_until = 0.0  # while an exchange is playing
+        # With real-world traffic on, the other flights heard are the real aircraft around (partyline.py).
+        self.party = partyline.PartyLine(clock.monotonic)
+        self.traffic_feed = None  # realtraffic.RealTraffic, set by the session while it is on
         self._tuned: int | None = None  # the frequency at the last tick
         self._unsaid: tuple | None = None  # (station key, reply) decided but not yet said: the frequency was taken
 
@@ -409,6 +413,19 @@ class AtisBroadcaster(threading.Thread):
             self.player.stop()
         self._chatter_key, self._chatter_until = None, 0.0
 
+    def _real_voices(self, station: Station) -> bool:
+        """Whether the other flights on this frequency are the real aircraft around: real-world traffic is on,
+        its feed is answering, and the station is one whose traffic the feed shows. A clearance delivery's
+        flights are parked and say nothing to the feed, and an airfield with no controller has light aircraft
+        the feed seldom sees: those stay invented."""
+        feed = self.traffic_feed
+        if feed is None or station.kind not in partyline.STATIONS:
+            return False
+        if station.airport is not None and vfr_service(station):
+            return False  # an information officer or a common frequency: no controller gives instructions here
+        status = feed.status()
+        return not status["error"] and status["age_s"] is not None and status["age_s"] <= partyline.FEED_OLD_S
+
     def _chatter(self, station: Station, state: dict) -> None:
         mode = self.config.atc.chatter
         now = self.clock.monotonic()
@@ -422,15 +439,26 @@ class AtisBroadcaster(threading.Thread):
                 self.player.stop()
                 self._chatter_until = 0.0
             return
+        weather = observe(self.db, station.airport, state) if station.airport else None
+        issue = self.book.current(station.airport, weather, state.get("zulu_seconds", 0.0)) if weather else None
+        real = self._real_voices(station)
+        if real:
+            # Looked at on every tick, speaking or not: a call is made when the aircraft is seen to act.
+            self.party.listen(station, issue, self.engine, state, self.engine._callsign(state))
         if now < self._chatter_at or now < self._chatter_until:
             return
         if self.engine.waiting_on(station, state) or getattr(self.player, "playing", False):
             self._chatter_at = now + 4  # the controller is waiting for your readback, or someone is talking
             return
-        weather = observe(self.db, station.airport, state) if station.airport else None
-        issue = self.book.current(station.airport, weather, state.get("zulu_seconds", 0.0)) if weather else None
-        self._chatter_at = now + chatter.gap_seconds(station.kind, mode, self._rng)
-        found = chatter.exchange(station, issue, self.engine, self._rng, self.engine._callsign(state))
+        call = self.party.take() if real else None
+        if call is not None:
+            self._chatter_at = now + partyline.GAP_S[mode]
+            found = (call.callsign, call.said, call.answered)
+        elif real:
+            return  # the real aircraft are the traffic on this frequency: when none acts, it is quiet
+        else:
+            self._chatter_at = now + chatter.gap_seconds(station.kind, mode, self._rng)
+            found = chatter.exchange(station, issue, self.engine, self._rng, self.engine._callsign(state))
         if not found:
             return
         callsign, said, answered = found
@@ -447,6 +475,9 @@ class AtisBroadcaster(threading.Thread):
             samples = radio_effect(samples, rate, self.config.radio.noise * 1.5)
         if self.busy.is_set() or self._halt.is_set() or getattr(self.player, "playing", False):
             return  # you keyed the microphone, or a controller started talking, while this was being prepared
-        self.emit({"type": "chatter", "station": station.callsign, "callsign": callsign, "said": said, "answered": answered})
+        event = {"type": "chatter", "station": station.callsign, "callsign": callsign, "said": said, "answered": answered}
+        if call is not None:
+            event["real"] = True  # a real aircraft, doing what was said: not an invented flight
+        self.emit(event)
         self.player.play(samples * 0.6, rate)
         self._chatter_until = self.clock.monotonic() + len(samples) / rate

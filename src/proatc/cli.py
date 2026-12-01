@@ -312,6 +312,35 @@ def cmd_health(config, path: str | None) -> int:
     return 1 if findings else 0
 
 
+def cmd_review(config, path: str | None, share: bool) -> int:
+    """Review a flight's journal (default: the newest); with --share, write its anonymous copy too."""
+    from pathlib import Path
+
+    from . import flightreview
+    from .replay import load
+
+    if path is None:
+        found = [journal for folder in _journal_folders() for journal in folder.glob("session-*.jsonl")]
+        if not found:
+            print("No journal found in:", *_journal_folders(), sep="\n  ")
+            return 2
+        target = max(found, key=lambda journal: journal.stat().st_mtime)
+    else:
+        target = Path(path)
+    print(f"Journal: {target}\n")
+    locate = _airport_locator(config)
+    events = load(target)["events"]
+    findings = flightreview.review(events, locate)
+    print(flightreview.as_text(findings, flightreview.summary(events)), end="")
+    if share:
+        from . import report
+        from .config import PROJECT_DIR
+
+        shared = flightreview.share(target, PROJECT_DIR / "logs" / "shared", report.secrets(config), locate)
+        print(f"\nAnonymous copy: {shared}")
+    return 1 if findings else 0
+
+
 def _airport_locator(config):
     """An airport's position from this machine's X-Plane data; None without X-Plane, and then the
     distance to the destination is judged from where the aircraft landed."""
@@ -509,6 +538,9 @@ def main() -> int:
             one.add_argument("--all", action="store_true")
     health = sub.add_parser("health", help="report what went wrong on the radio in a flight's journal (default: the newest)")
     health.add_argument("journal", nargs="?")
+    review = sub.add_parser("review", help="read a flight's journal as a person would and list what is odd (default: the newest)")
+    review.add_argument("journal", nargs="?")
+    review.add_argument("--share", action="store_true", help="also write an anonymous copy of the flight to attach to an issue")
     speech = sub.add_parser("bench-speech", help="measure speech recognition on spoken radio calls (needs the speech models)")
     speech.add_argument("--quick", action="store_true")
     speech.add_argument("--engine", choices=("kokoro", "phonon"), help="the voice engine to measure (default: the one in use)")
@@ -556,6 +588,8 @@ def main() -> int:
             return cmd_journals(config, args)
         if args.command == "health":
             return cmd_health(config, args.journal)
+        if args.command == "review":
+            return cmd_review(config, args.journal, args.share)
         if args.command == "traffic":
             return cmd_traffic(config, args)
         if args.command == "bench-speech":

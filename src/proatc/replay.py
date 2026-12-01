@@ -33,9 +33,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .atis import AtisBook
+from .atis import AtisBook, forget_observed, observed_runways
 from .intents import Intent
 from .radio import current_station, observe
+from .realrunways import Observed
 from .resolver import HARMLESS
 from .xpbridge import magnetic_variation
 
@@ -136,6 +137,22 @@ def _set_plan(engine, plan: dict | None) -> None:
     engine.set_plan(FlightPlan(**known))
 
 
+def seen_runways(event: dict) -> None:
+    """The runways real aircraft were seen using during the flight, as its journal noted them each time they
+    changed: the engine of a replay has no traffic feed, and is told what the flight's engine knew."""
+    forget_observed()
+    seen = event.get("seen")
+    for ident, found in (seen if isinstance(seen, dict) else {}).items():
+        try:
+            observed = Observed(
+                tuple(found["landing"]), tuple(found["departing"]), int(found.get("landed", 0)),
+                int(found.get("departed", 0)), int(found.get("aircraft", 0)), bool(found.get("sure")),
+            )  # fmt: skip
+        except (KeyError, TypeError, ValueError):
+            continue  # not what the journal writes: left out
+        observed_runways(str(ident), observed, observed.sure and bool(event.get("real_weather")))
+
+
 def forget_stations() -> None:
     """Clear what the station lookup remembers between calls. It lives in module globals, shared by the
     process, so without this the frequencies of one replayed flight would decide who answers in the next."""
@@ -206,6 +223,8 @@ class _Replay:
                 self.pilot, self.missed = event, {}
             elif kind == "plan":  # a journal holds the plan where it was loaded or changed
                 _set_plan(self.engine, event.get("plan"))
+            elif kind == "runways":
+                seen_runways(event)
             elif kind == "understood":
                 self.call(index, event, raw)
             elif kind == "atc" and event.get("unprompted"):

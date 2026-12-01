@@ -20,7 +20,8 @@ These links always give the newest version. [All releases](https://github.com/gu
 - **Airport map.** Your taxi route is highlighted on a map of the airport, with the runway to hold short of.
 - **Speak, click or type.** Every call you can make is also a button, so you never get stuck.
 - **Help when you need it.** "What do I say?" gives you the next call, "Phraseology" turns what you type in your own words into the proper call, and a copilot can do the radio for you.
-- **Real-world traffic.** The real aircraft around you on a live map, with controllers who see them and fit you in. [More below](#real-world-traffic).
+- **Real-world traffic.** The real aircraft around you on a live map, with controllers who see them and fit you in. You get the runway they are really using, and you hear them on the frequency. [More below](#real-world-traffic).
+- **Review my flight.** After a flight, the app reads its own record of it and tells you in plain words what went wrong: a controller that went quiet, a hand-off far too early, a clearance that never came.
 - **Free.** Voices and speech recognition run on your computer. Understanding what you said uses your own [OpenRouter](https://openrouter.ai) key (about a cent per flight) or a free local model.
 
 ## Get started
@@ -43,8 +44,10 @@ Switch on "Real-world traffic" in Settings and the aircraft flying right now aro
 ![A real arrival on a two mile final holds the departure, with the time left to wait](docs/traffic-map-panel.png)
 
 - **You are fitted in, never stopped.** Real aircraft cannot give way to you, so every wait has an end (two minutes for a departure), a clearance once given stands, and a real aircraft never sends you around.
+- **The runway they are using is yours.** The controllers read the runway in use from the real aircraft landing and departing, at any airport the feed covers, so you are not sent against the traffic.
+- **You hear them.** With chatter on, the other flights on your frequency are the real aircraft around you. When one is given a new level or heading, is cleared to land or takes off, you hear the controller say it to its real callsign, and the aircraft is marked on the map.
 - **Nothing is drawn in the sim.** The aircraft are on the map and in what the controllers say, not out of the window.
-- **Off unless you switch it on.** The data is open, from [adsb.lol](https://adsb.lol) (ODbL). To ask for it, your sim position rounded to about six miles is sent every 15 to 60 seconds, and nothing else. No account or key is needed.
+- **Off unless you switch it on.** The data is open, from [adsb.lol](https://adsb.lol) (ODbL). To ask for it, your sim position rounded to about six miles is sent every 15 to 60 seconds. With a flight plan loaded, the position of your destination airport is sent too, from 200 miles out, to read its runways before you get there. Nothing else is sent. No account or key is needed.
 
 This is new. It has been run against recorded traffic, and not yet flown for a whole flight: [tell us how it went](https://github.com/gustavorubim/proatc/issues/new/choose). [How the controllers fit you in](docs/how-it-works.md).
 
@@ -57,6 +60,7 @@ This is new. It has been run against recorded traffic, and not yet flown for a w
 ## Help and details
 
 - Something wrong? Click **Report a problem** in the app and [open an issue](https://github.com/gustavorubim/proatc/issues/new/choose) with the file it writes.
+- A flight that went oddly? Click **Review flight**. It lists what there is to look at, and can save an anonymous copy of the flight (your callsign replaced, nothing sent anywhere) to attach to an issue: replayed, it becomes a test that keeps the fault from coming back.
 - [Installing on each system](docs/install.md): the first-run warnings, and what macOS and Linux need.
 - [How it works](docs/how-it-works.md): everything the controllers do.
 - [Development](docs/development.md): build from source, releases.

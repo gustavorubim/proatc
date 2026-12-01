@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { Command, Debrief, EngineMessage, EngineState, Suggestion, UpdateState } from '../../shared/protocol'
+import { ReviewDialog } from './ReviewDialog'
 import { AirportMap } from './AirportMap'
 import logo from './assets/logo.svg'
 import { SettingsDialog } from './Settings'
@@ -148,7 +149,8 @@ function useEngine() {
     answerSoundCheck,
     closeDebrief: () => dispatch({ type: 'close_debrief' }),
     closeSoundCheck: () => dispatch({ type: 'close_sound_check' }),
-    closeReport: () => dispatch({ type: 'close_report' })
+    closeReport: () => dispatch({ type: 'close_report' }),
+    closeReview: () => dispatch({ type: 'close_review' })
   }
 }
 
@@ -713,7 +715,7 @@ function savedMapKind(): MapKind {
 }
 
 export function App() {
-  const { store, send, pair, answerSoundCheck, closeDebrief, closeSoundCheck, closeReport } = useEngine()
+  const { store, send, pair, answerSoundCheck, closeDebrief, closeSoundCheck, closeReport, closeReview } = useEngine()
   const engine = store.engine
   const [draft, setDraft] = useState('')
   const [asking, setAsking] = useState<Suggestion | null>(null)
@@ -798,6 +800,11 @@ export function App() {
     if (reportPath) void window.proatc?.reveal(reportPath)
   }, [reportPath])
 
+  const sharedPath = store.shared?.path
+  useEffect(() => {
+    if (sharedPath) void window.proatc?.reveal(sharedPath)
+  }, [sharedPath])
+
   const ready = Boolean(engine?.ready) && store.link === 'open'
   if (asking && !stillOffered(asking, engine?.suggestions)) {
     // The plan gave the destination or the clearance came: the box would hide the calls that are offered now.
@@ -878,6 +885,16 @@ export function App() {
           >
             Debrief
           </button>
+          {inApp && (
+            <button
+              className="quiet"
+              disabled={store.link !== 'open'}
+              title="Read this flight, or an earlier one, for anything odd: a controller that went quiet, a hand-off too early, a clearance that never came"
+              onClick={() => send({ cmd: 'review_flight' })}
+            >
+              Review flight
+            </button>
+          )}
           {inApp && (
             <button className="quiet" disabled={!engine} onClick={() => setSettingsOpen(true)}>
               Settings
@@ -1090,6 +1107,15 @@ export function App() {
         />
       )}
       {store.debrief && <DebriefDialog debrief={store.debrief} onClose={closeDebrief} />}
+      {store.review && (
+        <ReviewDialog
+          review={store.review}
+          shared={store.shared}
+          onPick={(journal) => send({ cmd: 'review_flight', journal })}
+          onShare={(journal) => send({ cmd: 'share_flight', journal })}
+          onClose={closeReview}
+        />
+      )}
       {store.pairing !== 'no' && <PairDialog wrong={store.pairing === 'wrong'} onPair={pair} />}
       {keyOpen && (
         <KeyDialog

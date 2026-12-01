@@ -1,6 +1,14 @@
 // What the window shows, as a pure function of the messages received from the engine.
 
-import type { Chart, Debrief, EngineMessage, EngineState, SoundCheckEvent, Suggestion } from '../../shared/protocol'
+import type {
+  Chart,
+  Debrief,
+  EngineMessage,
+  EngineState,
+  FlightReview,
+  SoundCheckEvent,
+  Suggestion
+} from '../../shared/protocol'
 
 export type LineKind = 'pilot' | 'atc' | 'atis' | 'note' | 'error' | 'coach' | 'chatter'
 
@@ -32,6 +40,10 @@ export interface Store {
   soundCheck: SoundCheckEvent | null
   /** The problem report just written: where it is, and where to open an issue. */
   report: { path: string; issue: string } | null
+  /** "Review my flight": the last review, until it is closed. */
+  review: FlightReview | null
+  /** The anonymous copy of the reviewed flight, once written. */
+  shared: { path: string; issue: string } | null
   nextId: number
 }
 
@@ -52,6 +64,8 @@ export const initialStore: Store = {
   pairing: 'no',
   soundCheck: null,
   report: null,
+  review: null,
+  shared: null,
   nextId: 1
 }
 
@@ -64,6 +78,7 @@ export type Action =
   | { type: 'sound_check_answered' }
   | { type: 'close_sound_check' }
   | { type: 'close_report' }
+  | { type: 'close_review' }
 
 function push(store: Store, kind: LineKind, who: string, text: string, meta?: string): Store {
   const line: Line = { id: store.nextId, kind, who, text, meta }
@@ -90,6 +105,7 @@ export function reduce(store: Store, action: Action): Store {
   if (action.type === 'pair') return { ...store, pairing: action.pairing }
   if (action.type === 'close_debrief') return { ...store, debrief: null }
   if (action.type === 'close_report') return { ...store, report: null }
+  if (action.type === 'close_review') return { ...store, review: null, shared: null }
   if (action.type === 'close_sound_check') {
     return store.soundCheck?.state === 'done' || store.soundCheck?.state === 'refused'
       ? { ...store, soundCheck: null }
@@ -156,6 +172,14 @@ export function reduce(store: Store, action: Action): Store {
         return { ...push(store, 'note', '', message.verdict), soundCheck: message }
       }
       return { ...store, soundCheck: message }
+    case 'flight_review':
+      // Another flight was picked: the copy written of the one before is not this one's.
+      return { ...store, review: message, shared: message.journal === store.review?.journal ? store.shared : null }
+    case 'flight_shared':
+      return {
+        ...push(store, 'note', '', `Anonymous copy of the flight saved: ${message.path}`),
+        shared: { path: message.path, issue: message.issue }
+      }
     case 'report_saved':
       return {
         ...push(store, 'note', '', `Problem report saved: ${message.path}`),

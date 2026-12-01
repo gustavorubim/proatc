@@ -24,6 +24,7 @@ from .atis import (
     RunwaysInUse,
     close_runways,
     forget_runways,
+    observed_runways,
     plan_runways,
     real_runways,
     runways_in_use,
@@ -241,6 +242,9 @@ class Engine:
         # only: with weather the pilot has set, the real airport's runways are not this one's.
         self.real_atis = real_atis
         self._real_weather = False  # whether the sim was last seen on real weather
+        # realrunways.RunwayWatch: the runways real aircraft are seen landing on and leaving, wherever the real
+        # traffic feed reaches. Set by the session while real-world traffic and real-world runways are both on.
+        self.runway_watch = None
         self.airways = airways  # airways.Airways: the waypoints along each airway
         self.airspace = airspace  # airspace.AirspaceIndex: control zones, class B/C/D, restricted areas
         self._zones: dict = {}  # airport -> its control zone
@@ -309,13 +313,20 @@ class Engine:
         plan = self.flight.plan
         if plan is None:
             plan_runways(None, None, None, None)
+            if self.runway_watch is not None:
+                self.runway_watch.ahead(())
             return
         origin, destination = self.db.airport(plan.origin or ""), self.db.airport(plan.destination or "")
+        if self.runway_watch is not None:
+            self.runway_watch.ahead([destination.ident] if destination else ())
         for airport in (origin, destination):
             if airport:
                 self.closed_runways(airport)  # so that their ATIS leaves them out from the first time it is heard
                 if self.real_atis is not None:
                     self.real_atis.runways(airport)  # asked for now, so that it is known by the time it is needed
+                if self.runway_watch is not None:
+                    # Watched from now: the destination from far out, so that its runway is known by the descent.
+                    self.runway_watch.runways(airport, ahead=airport is destination)
         plan_runways(
             plan.origin,
             self._planned_runway(origin, "departure"),
@@ -358,7 +369,8 @@ class Engine:
         return runways_in_use(airport, weather.wind_dir_true, weather.wind_kt)
 
     def real_runways(self, airport: Airport, raw: dict | None = None) -> None:
-        """Tell the ATIS what the airport's real ATIS says of its runways: on real weather, where it has one."""
+        """Tell the ATIS what is known of the runways the real airport is using: what its real ATIS says, on real
+        weather, where it has one; and what real aircraft are seen doing there, while the traffic feed is on."""
         if self.real_atis is None:
             real_runways(airport.ident, None)  # switched off: what was known of it is no longer used
             return
@@ -367,6 +379,11 @@ class Engine:
             self._real_weather = raw["wx_source"] == 1
         found = self.real_atis.runways(airport)  # never waits: what is known now, and asked for when it is not
         real_runways(airport.ident, found if self._real_weather else None)
+        if self.runway_watch is not None:
+            seen = self.runway_watch.runways(airport)
+            # Enough aircraft, on real weather, stand against the wind. With weather the pilot has set, or one
+            # aircraft alone, the runway is taken only where the sim's wind allows it.
+            observed_runways(airport.ident, seen, bool(seen and seen.sure and self._real_weather))
 
     def closed_runways(self, airport: Airport) -> set[str]:
         """Runway ends the scenery's taxiways do not reach: a runway drawn but closed, or one left out of the taxi
