@@ -132,6 +132,16 @@ TELEPHONY = {
 }  # fmt: skip
 
 
+def filed_callsign(filed: str | None) -> str | None:
+    """The callsign of a flight plan as it is said: an airline's flight number by its radio name ('BAW123' ->
+    'Speedbird one two three'), and any other spelled out ('N512SR' -> 'November five one two Sierra Romeo').
+    None when the plan has none to say: nothing filed, or digits alone, a flight number with no airline."""
+    compact = "".join(c for c in (filed or "").upper() if c.isalnum())
+    if not any(c.isalpha() for c in compact):
+        return None
+    return airline_callsign(compact) or spoken_callsign(compact) or None
+
+
 def airline_callsign(filed: str) -> str | None:
     """'BAW123' -> 'Speedbird one two three'; None when it is not a known airline flight number."""
     filed = filed.upper().replace(" ", "")

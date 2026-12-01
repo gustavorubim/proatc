@@ -353,6 +353,9 @@ def build_state(session: Session, db: AirportDB) -> dict:
         return state
     raw = session.bridge.snapshot()
     state["aircraft"] = describe(raw)
+    filed = session.engine.filed_callsign() if session.ready and "callsign" in state["aircraft"] else None
+    if filed:
+        state["aircraft"]["callsign"] = filed  # what the controllers call it: the plan's, when it has one
     khz, station = current_station(db, raw)
     state["radio"] = {
         "mhz": f"{khz / 1000:.3f}" if khz else None,

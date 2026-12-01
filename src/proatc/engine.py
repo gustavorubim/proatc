@@ -433,12 +433,19 @@ class Engine:
             self._networks[airport.ident] = use_airport_runway_names(parse_taxi(self.db.record_lines(airport)), ends)
         return self._networks[airport.ident]
 
-    def _callsign(self, raw: dict, intent: Intent | None = None) -> str:
-        """An airline flight number from the filed plan, else the aircraft's registration."""
+    def filed_callsign(self) -> str | None:
+        """The plan's callsign as written ('BAW123', 'N512SR'), when it has one that can be said."""
         plan = self.flight.plan
-        airline = say.airline_callsign(plan.callsign) if plan and plan.callsign else None
-        if airline:
-            return airline
+        filed = plan.callsign.strip().upper() if plan and plan.callsign else ""
+        return filed if say.filed_callsign(filed) else None
+
+    def _callsign(self, raw: dict, intent: Intent | None = None) -> str:
+        """The callsign filed in the plan, an airline's flight number or not; with none filed, the aircraft's
+        registration. The plan comes first: it is what the pilot chose to fly under, and the registration is
+        whatever the aircraft file in the sim carries."""
+        filed = say.filed_callsign(self.filed_callsign())
+        if filed:
+            return filed
         if raw.get("tail_number"):
             return say.spoken_callsign(raw["tail_number"])
         return intent.callsign if intent and intent.callsign else "Station calling"

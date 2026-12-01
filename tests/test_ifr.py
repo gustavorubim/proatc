@@ -554,6 +554,34 @@ def test_airline_callsign_from_the_filed_plan(world):
     )
 
 
+def test_a_filed_callsign_that_is_no_airline_flight_number_is_used_spelled_out(world):
+    """A callsign changed in SimBrief to a registration, or to anything that is not a known airline's flight
+    number, was dropped, and the controllers went on using the registration of the aircraft in the sim."""
+    db, engine, _ = world
+    assert say.filed_callsign("N512SR") == "November five one two Sierra Romeo"
+    assert say.filed_callsign("n-512 sr") == "November five one two Sierra Romeo"  # however it is typed
+    assert say.filed_callsign("XQZ77") == "X-ray Quebec Zulu seven seven"  # an airline with no known radio name
+    assert say.filed_callsign("BAW123") == "Speedbird one two three"
+    # Nothing to call the flight by: the aircraft's registration stays.
+    assert say.filed_callsign("1234") is None and say.filed_callsign("") is None and say.filed_callsign(None) is None
+
+    tower = db.station(118100, 51.0, -1.0)
+    parked = at(51.003, -1.0, on_ground=True)
+
+    def radio_check(callsign):
+        briefing = {"general": {}, "origin": {"icao_code": "EGXX"}, "destination": {"icao_code": "LFXX"}}
+        engine.set_plan(from_simbrief({**briefing, "atc": {"callsign": callsign}}))
+        return engine.handle(Intent("radio_check"), tower, ISSUE, parked).text
+
+    assert radio_check("N512SR") == "November five one two Sierra Romeo, Westfield Tower, reading you five"
+    assert engine.filed_callsign() == "N512SR"
+    # The next briefing has another callsign: it is the one used from then on.
+    assert radio_check("N77ZT") == "November seven seven Zulu Tango, Westfield Tower, reading you five"
+    assert radio_check("1234") == f"{CALLSIGN}, Westfield Tower, reading you five"
+    assert engine.filed_callsign() is None
+    assert radio_check({}) == f"{CALLSIGN}, Westfield Tower, reading you five"  # SimBrief's empty value
+
+
 def test_without_a_plan_the_centre_still_answers_and_grants_requests(world):
     db, engine, centers = world
     engine.set_plan(None)
