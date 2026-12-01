@@ -42,6 +42,7 @@ GAP_S = {"some": 20.0, "busy": 8.0}  # between two exchanges, by the chatter set
 SHOWN_S = 20.0  # the map marks the aircraft a call was made to for this long
 STATIONS = ("tower", "ground", "approach", "departure", "center")  # the stations real aircraft are heard on
 FEED_OLD_S = 150.0  # a feed that last answered longer ago than this is not what is flying now
+REMEMBER_S = 300.0  # what was said to an aircraft is remembered this long after it was last seen
 
 # Whose aircraft is whose.
 TOWER_NM, TOWER_FT = 6.5, 3500  # from the airport, above it: the tower's
@@ -82,6 +83,7 @@ class Heard:
     stopped: bool = False  # seen standing still on the ground
     said: set = field(default_factory=set)  # the calls already made to it: each is made once
     spoke_at: float = -1e9
+    seen_at: float = -1e9  # when it was last among the aircraft looked at
 
 
 @dataclass
@@ -168,12 +170,14 @@ class PartyLine:
             self._calls.clear()
         entries = [entry for entry in raw.get("real_traffic") or [] if isinstance(entry, dict) and not entry.get("ignored")]
         scene = _Scene(station, issue, engine, raw)
-        talking, present = 0, set()
+        talking = 0
         for entry in entries:
             try:
                 ident = str(entry["id"])
-                present.add(ident)
-                heard = self._heard.setdefault(ident, Heard())
+                heard = self._heard.get(ident)
+                if heard is None or now - heard.seen_at > REMEMBER_S:
+                    heard = self._heard[ident] = Heard()
+                heard.seen_at = now
                 craft = _Craft(entry)
                 if scene.owns(craft):
                     talking += 1
@@ -185,7 +189,9 @@ class PartyLine:
             except (KeyError, TypeError, ValueError):
                 continue  # an entry that is not what the feed writes: left out
         self.talking_to = talking
-        for ident in [ident for ident in self._heard if ident not in present]:
+        # An aircraft missing from one look is not forgotten: the feed loses one for a moment (an answer without
+        # it, an answer that is late), and it would be cleared to land a second time when it came back.
+        for ident in [ident for ident, heard in self._heard.items() if now - heard.seen_at > REMEMBER_S]:
             del self._heard[ident]
 
     def take(self) -> Call | None:

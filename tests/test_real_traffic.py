@@ -402,6 +402,28 @@ def test_the_coast_time_is_longer_where_the_service_is_asked_less_often():
     assert "abc001" in shown(feed)
 
 
+@pytest.mark.parametrize(("slow", "quick"), [("parked", "ground"), ("high", "low")])
+def test_an_answer_taken_at_a_slow_rate_is_kept_until_the_next_one_when_the_rate_quickens(slow, quick):
+    # From a real session: X-Plane was paused, so the service was asked every 45 seconds. It was unpaused, and for
+    # the seconds until the next answer the controllers had no real aircraft at all: 40 of them, then none, then 41.
+    before, after = {"parked": (PAUSED, PARKED), "high": (CRUISING, CLIMBING)}[slow]
+    every, sooner = realtraffic.POLL[slow], realtraffic.POLL[quick]
+    assert 1.5 * sooner <= realtraffic.COAST_S < every + 4
+    feed, now, service = a_feed()
+    service.answer = Answer([plane(lat=51.2, seen_at=-4.0)])  # a position four seconds old when the service sent it
+    assert looked(feed, now, before, every - sooner) == [0.0]
+    for second in range(int(every - sooner) + 1, int(every)):  # the rate quickens; the next answer is still to come
+        now[0] = float(second)
+        assert [one["id"] for one in feed.observe(after)["real_traffic"]] == ["abc001"], second
+        assert feed.poll() is False and feed.status()["count"] == 1
+    assert feed.interval_s() == sooner
+    service.answer = Answer([plane(lat=51.2, seen_at=every)])
+    assert looked(feed, now, after, every) == [every]  # no later than it was due at the slow rate
+    assert feed.coast_s() == realtraffic.COAST_S  # and from then on an aircraft coasts as long as this rate allows
+    now[0] = every + realtraffic.COAST_S + 0.5
+    assert shown(feed) == {}
+
+
 def test_a_slow_ground_target_is_left_where_it_was_seen():
     feed, now, _ = a_feed()
     feed.update(

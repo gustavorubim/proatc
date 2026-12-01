@@ -9,7 +9,7 @@ import threading
 from proatc import partyline
 from proatc.atis import AtisBook
 from proatc.config import Config
-from proatc.partyline import AGAIN_S, FRESH_S, PartyLine, spoken
+from proatc.partyline import AGAIN_S, FRESH_S, REMEMBER_S, PartyLine, spoken
 from proatc.radio import AtisBroadcaster
 from tests.test_ifr import ISSUE, at
 from tests.test_radio_loop import FakeBridge, FakePlayer, FakeTts
@@ -97,6 +97,28 @@ def test_a_frequency_just_tuned_does_not_catch_up_on_what_was_said_before(tmp_pa
     assert radio.party.talking_to == 1  # but it is the tower's aircraft
     # The journal can tell this silence from an empty frequency: an aircraft was on it, and no call was made.
     assert radio.party.note() == {"on_frequency": 1, "queued": 0, "said": 0, "dropped": 0}
+
+
+def test_a_call_is_not_made_again_to_an_aircraft_the_feed_lost_for_a_moment(tmp_path):
+    db, engine, _, _ = make(tmp_path)
+    radio = Frequency(engine, db.station(118100, 51.0, -1.0))
+    radio.hear(final("a1", 9.0, WEST_27, 100.0))
+    assert "cleared to land" in radio.hear(final("a1", 5.0, WEST_27, 100.0))[0]
+    assert radio.hear(after=AGAIN_S + 1) == []  # an answer of the feed without it, or none in time
+    assert radio.hear(final("a1", 2.0, WEST_27, 100.0)) == []  # it is back: cleared to land already
+    # An arrival is still one after a gap: sent to ground as it slows on the runway, not cleared for takeoff.
+    assert radio.hear() == []
+    slow = real("a1", 51.0, -0.985, None, speed_kt=30)  # in the first part of the runway, as a departure would be
+    assert radio.hear(slow, after=AGAIN_S + 1)[0] == "Speedbird one two three, contact Westfield Ground one two one decimal seven"
+    # Gone for good, what was said to it is forgotten: the same airframe, later in the day, is another flight.
+    assert radio.hear(after=REMEMBER_S + 1) == [] and radio.party._heard == {}
+    assert "cleared for takeoff" in radio.hear(real("a1", 51.0, -0.983, None, speed_kt=8))[0]
+    # As it is where nothing listened for a long while (no station tuned): what is remembered is too old to use.
+    radio.hear(final("a2", 9.0, WEST_27, 100.0))
+    radio.clock.seconds += REMEMBER_S + 1
+    assert "cleared to land" in radio.hear(final("a2", 5.0, WEST_27, 100.0))[0]
+    radio.clock.seconds += REMEMBER_S + 1
+    assert "cleared to land" in radio.hear(final("a2", 4.0, WEST_27, 100.0))[0]
 
 
 def test_the_tower_clears_a_real_departure_for_takeoff_and_sends_it_to_departure(tmp_path):
