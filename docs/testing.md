@@ -40,6 +40,15 @@ uv run proatc verify-flights --full --flights 300
 
 CI runs the first three on Windows, macOS and Linux, and the packaged-app self-test on all three.
 
+GitHub at times has no macOS runner to give. The job then waits 15 minutes and is cancelled without running a step, with the note "The job was not acquired by Runner of type hosted", and CI fails though nothing is wrong with the change. While that lasts, leave macOS out:
+
+```bash
+gh variable set SKIP_MACOS_CHECKS --body true   # leave macOS out of CI and the release checks
+gh variable delete SKIP_MACOS_CHECKS            # have it back
+```
+
+The "CI passed" job prints whether macOS was checked. Have it back as soon as the runners are, and re-run CI on `main` then: until that passes, nothing merged meanwhile has been tested on macOS.
+
 ## What each layer is for
 
 | Layer | Where | What it proves | What it cannot |
@@ -463,6 +472,8 @@ Run the relevant one before and after changing `stt.py`, the recognition prompt,
 3. The release workflow builds and self-tests the installers for Windows, macOS and Linux into a **draft** release.
 4. **Wait until every build job has finished** and all files are attached (three installers, their permanent-name copies, three `.yml` files, the `.zip` and the `.blockmap`). Publishing earlier releases a version with no installer: this has happened once.
 5. Publish, then check the three download links in the README.
+
+With `SKIP_MACOS_CHECKS` set, the macOS installer is still attempted. If it gets no runner, the release has seven files and no macOS ones: say so in its notes, and when the runners are back use "Re-run failed jobs" on the release run, which builds the macOS installer and attaches it to the same release. Until then the macOS link in the README does not work and a Mac does not see the update.
 
 ## Rules for this repository
 

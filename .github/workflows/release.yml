@@ -17,6 +17,11 @@ name: Release
 #
 # Run it by hand from the Actions tab for a rehearsal: everything above happens, nothing is
 # published, and the installer is kept as a workflow artifact for three days.
+#
+# When GitHub has no macOS runner to give, set the repository variable SKIP_MACOS_CHECKS to
+# "true" (see ci.yml): the checks below then pass without macOS. The macOS installer is still
+# attempted. If it gets no runner either, the Windows and Linux files are attached without it,
+# and "Re-run failed jobs" on the run adds the macOS files to the same release later.
 
 on:
   push:

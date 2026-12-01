@@ -66,16 +66,18 @@ jobs:
 
   # The engine's tests on every system an installer is built for. The audio and global-hotkey
   # libraries are imported by the tests: on Linux they need PortAudio and a display.
+  #
+  # GitHub at times has no macOS runner to give: the job waits 15 minutes and is cancelled
+  # without running a step ("The job was not acquired by Runner of type hosted"). While the
+  # repository variable SKIP_MACOS_CHECKS is "true", macOS is left out here and in the
+  # packaged-app job below. Delete the variable to have it back (docs/testing.md).
   engine-tests:
     name: Engine tests (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Windows, os: windows-latest }
-          - { name: macOS, os: macos-latest }
-          - { name: Linux, os: ubuntu-24.04 }
+        include: ${{ fromJSON(vars.SKIP_MACOS_CHECKS == 'true' && '[{"name":"Windows","os":"windows-latest"},{"name":"Linux","os":"ubuntu-24.04"}]' || '[{"name":"Windows","os":"windows-latest"},{"name":"macOS","os":"macos-latest"},{"name":"Linux","os":"ubuntu-24.04"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,10 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Windows, os: windows-latest }
-          - { name: macOS, os: macos-latest }
-          - { name: Linux, os: ubuntu-24.04 }
+        include: ${{ fromJSON(vars.SKIP_MACOS_CHECKS == 'true' && '[{"name":"Windows","os":"windows-latest"},{"name":"Linux","os":"ubuntu-24.04"}]' || '[{"name":"Windows","os":"windows-latest"},{"name":"macOS","os":"macos-latest"},{"name":"Linux","os":"ubuntu-24.04"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -151,8 +150,10 @@ jobs:
           RESULTS: ${{ needs.interface.result }} ${{ needs.engine-lint.result }} ${{ needs.engine-tests.result }}
           PACKAGED: ${{ needs.smoke.result }}
           SKIP_PACKAGED: ${{ inputs.skip-packaged-app && 'yes' || 'no' }}
+          MACOS: ${{ vars.SKIP_MACOS_CHECKS == 'true' && 'left out (SKIP_MACOS_CHECKS is set)' || 'checked' }}
         run: |
           echo "Job results: $RESULTS; packaged app: $PACKAGED (skipping allowed: $SKIP_PACKAGED)"
+          echo "macOS: $MACOS"
           for result in $RESULTS; do
             if [ "$result" != "success" ]; then
               echo "A required job did not succeed."
