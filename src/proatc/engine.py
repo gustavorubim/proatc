@@ -48,8 +48,10 @@ from .taxi import (
 from .vectors import locate
 
 READBACK_WAIT_S = 30  # how long an instruction waits for a readback before it is repeated
-CONTINUE_BEYOND_NM = 5  # further out than this, tower says "continue approach"
-CLEAR_TO_LAND_NM = 4.5
+# With nothing ahead and the runway clear a tower clears an arrival to land well out, often on first contact; with
+# something ahead the clearance waits for it, however near the aircraft comes (down to GO_AROUND_NM).
+CONTINUE_BEYOND_NM = 10  # further out than this, tower says "continue approach"
+CLEAR_TO_LAND_NM = 9.5  # and the landing clearance follows, unasked, from here in
 GO_AROUND_NM = 1.0  # still no landing clearance this close in: go around
 BACKTRACK_BLOCKS_NM = 8  # traffic on final this close keeps a backtrack off the runway: it holds it for minutes
 LINED_UP_NM = 0.22  # this near the threshold (400 m), on the centreline and pointing down the runway, is lined up
@@ -475,10 +477,13 @@ class Engine:
         return asked[1]
 
     def _departure_runway(self, airport: Airport, issue: Issue | None, raw: dict) -> str | None:
-        """The runway the pilot asked for, else the plan's when it is in use, else the departure runway whose threshold
-        is nearest the aircraft, of those long enough for it."""
+        """The runway the pilot asked for, else the one the aircraft already stands lined up on, else the plan's when
+        it is in use, else the departure runway whose threshold is nearest the aircraft, of those long enough for it."""
         if self.requested_runway(airport, issue):
             return self.requested_runway(airport, issue)
+        standing = self._standing_on(airport, raw)
+        if standing:
+            return standing  # started lined up on a runway: that is the one it leaves from
         # Runways no taxiway reaches (a grass strip beside the main runway, a closed one) are already left out.
         active = self.active_runways(airport, issue)
         planned = self._planned_runway(airport, "departure")
@@ -951,8 +956,13 @@ class Engine:
             visual = intent.flight_rules == "VFR" or (intent.flight_rules is None and not intent.destination and not has_plan)
             flight.runway = runway
             next_station = self._handoff(airport, "ground", to_aircraft=True) if station.kind == "delivery" else None
+            # Started on the runway: nothing to push back from and nowhere to taxi, so the next call is the tower's.
+            lined_up = self._standing_on(airport, raw) is not None
+            tower = self._handoff(airport, "tower", to_aircraft=True) if lined_up and station.kind != "tower" else None
             on_correct = "readback correct" + (
-                f", contact {next_station[0]} {next_station[1]} when ready for push and start"
+                f", contact {tower[0]} {tower[1]} when ready for departure"
+                if tower
+                else f", contact {next_station[0]} {next_station[1]} when ready for push and start"
                 if next_station
                 else ", report ready for departure"
                 if station.kind == "tower"
@@ -1240,6 +1250,11 @@ class Engine:
         if not on_ground:
             return None
         arrived = flight.has_been_airborne
+        if intent.intent in ("request_pushback", "request_taxi") and not arrived and self._standing_on(airport, raw):
+            # Lined up on the runway already: there is no push back or taxi to give.
+            target = self._handoff(airport, "tower", to_aircraft=True)
+            if target:
+                return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]}", {"frequency": target[2]})
         if intent.intent == "request_pushback" and not arrived:
             return self._pushback(callsign, hello, faa, pressure_tail)
         if intent.intent == "runway_vacated" or (intent.intent == "request_taxi" and arrived):
@@ -1334,6 +1349,20 @@ class Engine:
             and raw.get("groundspeed_ms", 0.0) < 3.0
         )
 
+    def _standing_on(self, airport: Airport, raw: dict) -> str | None:
+        """The runway a flight that has not flown yet stands lined up on, anywhere along it: where the sim puts an
+        aircraft started on the runway instead of at a stand. None on a taxiway, at a holding point or on the apron."""
+        if self.flight.has_been_airborne or "lat" not in raw or not bool(raw.get("on_ground", True)):
+            return None
+        if "heading_true" not in raw:
+            return None  # which way it points is what tells one end of the runway from the other
+        for runway in airport.runways:
+            for ident, course in runway.ends():
+                along = locate(raw["lat"], raw["lon"], self._threshold(airport, ident), course).along_nm
+                if -along * 1852 <= runway.length_m and self._lined_up(airport, ident, raw, anywhere=True):
+                    return ident
+        return None
+
     @staticmethod
     def _pushback(callsign: str, hello: str, faa: bool, pressure_tail: str) -> Reply:
         approved = "push back and start approved" if not faa else "push back approved"
@@ -1358,6 +1387,8 @@ class Engine:
             if intent.intent in ("request_pushback", "request_taxi") and "ground" in kinds:
                 target = self._handoff(airport, "ground", to_aircraft=True)
                 return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]}", {"frequency": target[2]})
+            if intent.intent in ("request_pushback", "request_taxi") and not arrived and self._standing_on(airport, raw):
+                return Reply(f"{callsign}, {hello}report ready for departure")  # on the runway already
             if intent.intent == "request_pushback" and not flight.has_been_airborne:
                 # No ground controller: the tower works the apron too, and offers this call.
                 return self._pushback(callsign, hello, faa, pressure_tail)
@@ -1389,6 +1420,8 @@ class Engine:
                             if final is not None
                             else "traffic on the runway"
                         )
+                        if self._standing_on(airport, raw) == runway:
+                            return Reply(f"{callsign}, {hello}hold position, {why}")  # on it already
                         return Reply(f"{callsign}, {hello}hold short runway {say.runway(runway)}, {why}", {"runway": runway})
                 flight.runway, flight.phase, flight.waiting_takeoff = runway, Phase.TAKEOFF_CLEARED, False
                 flight.backtrack = flight.backtracking = False
@@ -1829,14 +1862,18 @@ class Engine:
                     add("Request VFR departure", f"{information}request V F R departure", "request_clearance", flight_rules="VFR")
                 handles_ground = station.kind == "ground" or (station.kind == "tower" and "ground" not in kinds)
                 back_at_stand = flight.phase == Phase.TAXI_IN  # returned to the stand before departing
-                if handles_ground and (flight.phase == Phase.PARKED or back_at_stand):
+                standing = self._standing_on(airport, raw)  # started on the runway: no push back, no taxi
+                if handles_ground and (flight.phase == Phase.PARKED or back_at_stand) and not standing:
                     add("Request push and start", "request push and start", "request_pushback")
                     add("Request taxi", "request taxi", "request_taxi")
-                if (handles_ground and flight.phase == Phase.TAXI_OUT) or station.kind == "tower":
+                if (handles_ground and (flight.phase == Phase.TAXI_OUT or standing)) or station.kind == "tower":
                     holding = (
                         f"holding short runway {say.runway(flight.runway)}, " if flight.runway and station.kind == "tower" else ""
                     )
-                    if flight.backtracking and station.kind == "tower":
+                    if standing and not flight.backtracking:
+                        add("Ready for departure", f"lined up runway {say.runway(standing)}, ready for departure",
+                            "ready_for_departure")  # fmt: skip
+                    elif flight.backtracking and station.kind == "tower":
                         add("Lined up", f"lined up runway {say.runway(flight.runway)}", "ready_for_departure")
                     else:
                         add("Ready for departure", f"{holding}ready for departure", "ready_for_departure")

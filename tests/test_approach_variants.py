@@ -80,9 +80,19 @@ def test_a_pilot_who_asks_for_the_rnav_z_is_cleared_for_it_via_the_fix_the_arriv
     arrival = engine.flight.arrival
     assert (arrival.procedure.ident, arrival.via, engine.flight.direct_to) == ("R27-Z", "WSIDE", "WSIDE")
     labels = [item["label"] for item in engine.suggestions(approach, WESTERLY, ON_THE_ARRIVAL)]
-    assert any(item["text"].endswith("established R NAV Zulu runway two seven")
-               for item in engine.suggestions(approach, WESTERLY, ON_THE_ARRIVAL) if item["label"] == "Established")  # fmt: skip
     assert "Request RNAV Y approach" not in labels  # cleared already: no switching now
+    # Short of the initial fix the aircraft is not on the approach: "established" is not offered, and said anyway
+    # it is turned down. (Found in a real flight: reported thirty miles out, and handed to the tower at 17,000 feet.)
+    assert "Established" not in labels and "Request vectors" in labels
+    engine.flight.pending = None
+    early = engine.handle(Intent("established"), approach, WESTERLY, ON_THE_ARRIVAL)
+    assert early.text == f"{CALLSIGN}, radar shows you not yet at Wside, continue, report established"
+    assert engine.flight.arrival.stage == "procedure"
+    # At the fix it is offered, and believed.
+    at_the_fix = at(51.0, 4.74, feet=5000, heading=90)
+    assert any(item["text"].endswith("established R NAV Zulu runway two seven")
+               for item in engine.suggestions(approach, WESTERLY, at_the_fix) if item["label"] == "Established")  # fmt: skip
+    assert "contact Eastfield Tower" in engine.handle(Intent("established"), approach, WESTERLY, at_the_fix).text
 
 
 def test_said_in_words_the_letter_is_kept():

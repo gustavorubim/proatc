@@ -441,12 +441,18 @@ def _offer_ready_approach(engine, question, station, issue, raw, add) -> None:
 def _offer_ready(engine, question, station, issue, raw, add) -> None:
     runway = engine.flight.runway
     holding = f"holding short runway {say.runway(runway)}, " if runway and station.kind == "tower" else ""
+    standing = engine._standing_on(station.airport, raw) if station.airport else None
+    if standing:
+        holding = f"lined up runway {say.runway(standing)}, "  # started on the runway
     add("Ready for departure", f"{holding}ready for departure", "ready_for_departure")
 
 
 def _offer_established(engine, question, station, issue, raw, add) -> None:
+    from .ifr import ON_APPROACH, on_the_approach
+
     arrival = engine.flight.arrival
-    if arrival:
+    # Offered once it is true: the radar controller turns the report down from an aircraft that is not on the approach.
+    if arrival and (arrival.stage not in ON_APPROACH or on_the_approach(engine, arrival, raw)):
         add("Established", f"established {arrival.named} runway {say.runway(arrival.flown)}", "established")
     add("Request vectors", "unable to establish, request vectors", "request_vectors")
 

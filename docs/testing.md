@@ -115,7 +115,7 @@ From 0.11 nobody has to remember to save a log. Each time the app runs it writes
 | Linux | `~/.config/Pro ATC/engine` |
 | From source | the project folder |
 
-It holds everything "Save log" does, plus a `session` line (version, seed, model), the `plan` whenever it changes, and a `trace` every twenty seconds while something changes: position, tuned frequency, which station answers on it (or none), and the flight's state. The last 40 runs are kept. Nothing leaves the computer; there is no key and no audio in it.
+It holds everything "Save log" does, plus a `session` line (version, seed, model), the `plan` whenever it changes, and a `trace` every twenty seconds while something changes: position, tuned frequency, which station answers on it (or none), and the flight's state. With real-world traffic on, each trace also has a `traffic` note: how many real aircraft the controllers had, how many were on the ground or left out, how near the nearest was, how old the feed's last answer was, its error if it had one, and how many requests were left for the day. The aircraft themselves are kept only with a radio call, and only those within 20 miles. The last 40 runs are kept. Nothing leaves the computer; there is no key and no audio in it.
 
 To look into a report: open the newest journal, find the time, and read the `trace` lines around it. A frequency with `"station": null` is one nobody answers on. Then replay it:
 

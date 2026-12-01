@@ -144,7 +144,7 @@ def test_golden_ifr_gate_to_gate(tmp_path):
         )
     )
     flight = Flight(engine, db)
-    gate = at(51.0, -1.0, ground=True)
+    gate = at(51.003, -1.0, ground=True)  # north of the runway: lined up on it, there is no push back and no taxi
     flight.note("Westfield: clearance, push, taxi, takeoff")
     flight.call(flight.station("EGXX", "delivery"), gate, "request_clearance", flight_rules="IFR", atis="C")
     ground = flight.station("EGXX", "ground")

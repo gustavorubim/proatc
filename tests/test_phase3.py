@@ -349,6 +349,43 @@ def test_a_flight_that_starts_on_the_runway_gets_its_clearance_from_tower(db):
     del ground
 
 
+def test_a_flight_that_starts_on_the_runway_is_not_pushed_back_or_taxied(db):
+    """Found in two real flights started on the runway: delivery sent the pilot to ground for push and start, and
+    ground gave a taxi route to the runway the aircraft was standing on."""
+    engine = Engine(db, seed=1)
+    delivery, ground, tower = (db.station(khz, *STAND) for khz in (121900, 121700, 118100))
+    lined_up = {**state(51.0000, -0.9810), "heading_true": 270.0}  # on 27, a little in from its threshold
+    airport = db.airport("EGXX")
+    assert engine._standing_on(airport, lined_up) == "27" and engine._standing_on(airport, state()) is None
+    assert engine._standing_on(airport, {**state(51.0010, -0.9800), "heading_true": 180.0}) is None  # holding short
+
+    engine.handle(Intent("request_clearance", destination="Paris"), delivery, ISSUE, lined_up)
+    done = engine.handle(Intent("readback", squawk=engine.flight.squawk), delivery, ISSUE, lined_up)
+    assert done.text == (
+        "Golf Alfa Bravo Charlie Delta, readback correct, contact Testfield Tower one one eight decimal one when ready for departure"
+    )
+    # Ground has no push back or taxi to offer, and asked for one anyway it sends the flight to the tower.
+    labels = [item["label"] for item in engine.suggestions(ground, ISSUE, lined_up)]
+    assert "Request taxi" not in labels and "Request push and start" not in labels and "Ready for departure" in labels
+    for asked in ("request_taxi", "request_pushback"):
+        sent = engine.handle(Intent(asked), ground, ISSUE, lined_up)
+        assert sent.text.endswith("contact Testfield Tower one one eight decimal one")
+        engine.flight.pending = None
+    assert engine.flight.phase == Phase.PARKED and engine.flight.taxi_route is None
+    ready = [item for item in engine.suggestions(tower, ISSUE, lined_up) if item["label"] == "Ready for departure"][0]
+    assert ready["text"] == "Testfield Tower, Golf Alfa Bravo Charlie Delta, lined up runway two seven, ready for departure"
+    assert "runway two seven, cleared for takeoff" in engine.handle(Intent("ready_for_departure"), tower, ISSUE, lined_up).text
+
+
+def test_a_flight_lined_up_on_a_runway_leaves_from_that_runway(db):
+    engine = Engine(db, seed=1)
+    delivery = db.station(121900, *STAND)
+    # The wind favours 27, and the sim has put the aircraft on 09: it is cleared from where it stands.
+    on_09 = {**state(51.0000, -1.0190), "heading_true": 90.0}
+    cleared = engine.handle(Intent("request_clearance", destination="Paris"), delivery, ISSUE, on_09)
+    assert "departure runway zero niner" in cleared.text and engine.flight.runway == "09"
+
+
 def test_tuning_from_the_app_writes_the_selected_com_radio():
     import pytest
 

@@ -85,4 +85,4 @@ Most settings are changed in the app's settings screen and remembered in `settin
 
 The app reads from the sim and changes one thing only, when you ask it to: clicking a frequency in the app, or the "Tune" button that appears after a hand-off, sets that frequency on the COM radio you transmit on. Set `allow_tuning = false` under `[sim]` in `config.toml` to switch that off. Some add-on aircraft manage their own radios; if the aircraft does not take the frequency the app says so.
 
-A flight that starts on the runway (as X-Plane places them by default) gets its clearance from tower; from a stand, tower and ground send you to delivery.
+A flight that starts on the runway (as X-Plane places them by default) gets its clearance from tower; from a stand, tower and ground send you to delivery. Lined up on a runway it leaves from that runway, is not offered a push back or a taxi, and delivery and ground send it to the tower ("contact Tower when ready for departure").

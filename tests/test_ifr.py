@@ -378,16 +378,29 @@ def test_vectors_to_the_ils_and_handoff_to_tower(world):
     assert engine.tick(approach, ISSUE, on_ils).text == f"{CALLSIGN}, contact Eastfield Tower one one niner decimal one"
     assert engine.tick(approach, ISSUE, on_ils) is None
 
-    # Nine miles out: continue. Tower clears to land, unasked, inside four and a half miles.
-    far = engine.handle(Intent("established"), tower, ISSUE, at(51.0, 5.6, feet=2500, heading=270))
+    # Eleven miles out: continue. With nothing ahead, tower clears to land, unasked, inside nine and a half miles.
+    far = engine.handle(Intent("established"), tower, ISSUE, at(51.0, 5.66, feet=2500, heading=270))
     assert (
         far.text == f"{CALLSIGN}, Eastfield Tower, continue approach runway two seven, wind two seven zero degrees one zero knots"
     )
-    assert engine.tick(tower, ISSUE, at(51.0, 5.55, feet=2000, heading=270)) is None
-    landing = engine.tick(tower, ISSUE, at(51.0, 5.47, feet=1200, heading=270))
+    assert engine.tick(tower, ISSUE, at(51.0, 5.63, feet=2500, heading=270)) is None
+    landing = engine.tick(tower, ISSUE, at(51.0, 5.6, feet=2500, heading=270))
     assert landing.text == f"{CALLSIGN}, runway two seven, cleared to land, wind two seven zero degrees one zero knots"
     assert engine.tick(tower, ISSUE, at(51.0, 5.45, feet=1000, heading=270)) is None
     assert engine.flight.phase.value == "cleared to land"
+
+
+def test_tower_clears_to_land_on_first_contact_inside_ten_miles(world):
+    db, engine, _ = world
+    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.rules = True, "EGXX", "IFR"
+    approach, tower = db.station(124300, 51.0, 5.0), db.station(119100, 51.0, 5.3)
+    engine.handle(Intent("check_in"), approach, ISSUE, at(51.03, 5.75, feet=3000, heading=270))
+    engine.handle(Intent("established"), approach, ISSUE, at(51.0, 5.6, feet=2500, heading=270))
+    nine_miles = at(51.0, 5.6, feet=2500, heading=270)
+    first = engine.handle(Intent("established"), tower, ISSUE, nine_miles)
+    assert first.text == (
+        f"{CALLSIGN}, Eastfield Tower, runway two seven, cleared to land, wind two seven zero degrees one zero knots"
+    )
 
 
 def test_speed_is_not_given_to_an_aircraft_already_slow(world):
@@ -412,6 +425,23 @@ def test_reporting_established_gets_the_tower_handoff(world):
     assert engine.handle(Intent("established"), approach, ISSUE, east_of_field).text == (
         f"{CALLSIGN}, contact Eastfield Tower one one niner decimal one"
     )
+
+
+def test_established_is_not_believed_far_from_final(world):
+    db, engine, _ = world
+    engine.flight.has_been_airborne, engine.flight.origin_ident = True, "EGXX"
+    approach = db.station(124300, 51.0, 5.0)
+    engine.handle(Intent("check_in"), approach, ISSUE, at(51.03, 5.75, feet=3000, heading=270))
+    engine.flight.pending = None
+    # Twelve miles north of the centreline, flying south: cleared for the approach, and nowhere near it.
+    abeam = at(51.2, 5.75, feet=3000, heading=180)
+    assert "Established" not in [item["label"] for item in engine.suggestions(approach, ISSUE, abeam)]
+    told = engine.handle(Intent("established"), approach, ISSUE, abeam)
+    assert told.text == f"{CALLSIGN}, radar shows you not yet on final, continue, report established"
+    assert engine.flight.arrival.stage == "intercept"  # still approach's aircraft
+    # Flying away from the runway along the centreline is not established either.
+    outbound = at(51.0, 5.6, feet=2500, heading=90)
+    assert "not yet on final" in engine.handle(Intent("established"), approach, ISSUE, outbound).text
 
 
 def test_going_around_returns_to_approach_for_new_vectors(world):
