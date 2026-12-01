@@ -64,7 +64,7 @@ BUDGET_FILE = "real-traffic-budget.json"  # how many requests this computer has 
 
 # Ageing.
 STALE_S = 20.0  # a position older than this when it arrives is not used
-COAST_S = 45.0  # an aircraft is moved along its track between answers for at most this long (longer in the cruise)
+COAST_S = 45.0  # an aircraft is moved along its track between answers for at most this long, or longer: coast_s
 FORGET_S = 300.0  # what was known of an aircraft that is gone is dropped after this
 EXTRAPOLATE_GROUND_KT = 5.0  # a ground target slower than this is left where it was seen
 MAX_CLIMB_FT = 3000  # an extrapolated altitude moves no further than this from the one reported
@@ -425,6 +425,7 @@ class RealTraffic:
         self._still_since: float | None = None  # since when the aircraft has stood still on the ground
         self._next_at = 0.0
         self._last_ok: float | None = None
+        self._answered_every = 0.0  # the rate the service was being asked at when it last answered: see coast_s
         self._lap = 0
         self.error = ""
         self.requests = 0
@@ -476,6 +477,7 @@ class RealTraffic:
             self.error, self._next_at = answer.error or "no answer", now + (answer.wait_s or RETRY_S)
             return True
         self.error, self._next_at, self._last_ok = "", now + self.interval_s(), now
+        self._answered_every = self.interval_s()
         self.update(answer.aircraft, now)
         self._ahead(where, now)
         return True
@@ -521,7 +523,11 @@ class RealTraffic:
     # ---- reading ------------------------------------------------------------
 
     def coast_s(self) -> float:
-        return max(COAST_S, 1.5 * self.interval_s())
+        """For how long an aircraft is believed after its position was true. By the rate the service is asked at
+        now, and by the rate the answer in hand was asked for at: when the rate quickens (unpaused, starting to
+        taxi, leaving the cruise) the next answer is still as far off as the slow rate left it, and until it is
+        here the answer in hand is the picture. Dropping it at once left the controllers no aircraft at all."""
+        return max(COAST_S, 1.5 * max(self.interval_s(), self._answered_every))
 
     def observe(self, raw: dict) -> dict:
         """The sim's snapshot with the real aircraft added. Called from any thread, often."""
