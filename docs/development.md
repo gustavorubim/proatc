@@ -81,6 +81,7 @@ Most settings are changed in the app's settings screen and remembered in `settin
 - `src/proatc/vfr.py`, `airspace.py`: visual flying, and control zones and restricted areas from the sim's airspace file
 - `src/proatc/voices.py`, `chatter.py`, `debrief.py`: a voice per controller, other aircraft on the frequency, the post-flight review
 - `src/proatc/traffic.py`, `realtraffic.py`, `fitting.py`: the sim's other aircraft, the real ones around from adsb.lol (off by default), and how a controller fits the flight in among aircraft that never give way
+- `src/proatc/mapdata.py`, `terrain.py`, `sevenzip.py`: what the traffic map draws under the aircraft, all from X-Plane's own files: water, borders and airspace; the ground as shaded pictures made from the heights in the scenery tiles; and the reader for the 7z archive each tile is. The city names are in `src/renderer/src/places.ts`, made from Natural Earth's populated places (public domain)
 - `src/proatc/realrunways.py`, `partyline.py`: what the real aircraft say without speaking: the runways an airport is using, read from the ones landing and leaving; and the calls heard on the tuned frequency, made to the real aircraft as each is seen to act
 - `src/proatc/health.py`, `flightreview.py`: what went wrong in a flight, found in its journal; and the anonymous copy of a flight to share
 - `src/proatc/server.py`: the app's WebSocket, and the page and pairing for a phone or tablet

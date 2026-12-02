@@ -1163,6 +1163,98 @@ input[type='range'] {
 
 /* ---- the traffic map ---- */
 
+/* Under everything: the ground as X-Plane has it, dimmed so that aircraft and their labels stay the brightest
+   things on the map; then water, borders and airspace. */
+.tmap-ground {
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.tmap-water {
+  fill: #16283d;
+  fill-rule: evenodd;
+  pointer-events: none;
+}
+
+.tmap-border {
+  fill: none;
+  stroke: #9a8fb5;
+  stroke-width: 1px;
+  stroke-dasharray: 6 3 1.5 3;
+  opacity: 0.75;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.tmap-airspace {
+  fill: none;
+  stroke: #5b8fc7;
+  stroke-width: 1px;
+  opacity: 0.6;
+  vector-effect: non-scaling-stroke;
+}
+
+.tmap-airspace-c {
+  stroke: #b06aa8;
+}
+
+.tmap-airspace-d,
+.tmap-airspace-ctr {
+  stroke-dasharray: 5 3;
+}
+
+.tmap-city circle {
+  fill: #c9cfda;
+  stroke: #171a21;
+  stroke-width: 0.8px;
+}
+
+.tmap-city .map-label {
+  text-anchor: start;
+  fill: #c9cfda;
+  font-family: inherit;
+  font-size: 10.5px;
+  stroke-width: 3px;
+}
+
+/* The switches for what is drawn under the aircraft: a small panel under the buttons of the map. */
+.tmap-layers {
+  position: absolute;
+  top: 34px;
+  right: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(36, 40, 50, 0.95);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.tmap-layers label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.tmap-layers input {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--tan);
+}
+
+.tmap-layers-note {
+  max-width: 130px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .tmap-ring {
   fill: none;
   stroke: var(--line);

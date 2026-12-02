@@ -331,3 +331,201 @@ export function trafficCaption(status: TrafficView['status']): CaptionLine[] {
   }
   return lines
 }
+
+// ---- what the traffic map draws under the aircraft ----
+
+export type LayerName = 'terrain' | 'water' | 'borders' | 'airspace' | 'cities'
+export type Layers = Record<LayerName, boolean>
+
+/** In the order of the switches. Airspace starts off: around a large city its outlines are many. */
+export const LAYERS: { name: LayerName; label: string; title: string; on: boolean }[] = [
+  { name: 'terrain', label: 'Terrain', title: 'The ground, from the scenery of your X-Plane', on: true },
+  { name: 'water', label: 'Water', title: 'The sea, lakes and wide rivers', on: true },
+  { name: 'borders', label: 'Borders', title: 'Countries, states and provinces', on: true },
+  { name: 'airspace', label: 'Airspace', title: 'Control zones and class B, C and D airspace', on: false },
+  { name: 'cities', label: 'Cities', title: 'The names of cities and towns (Natural Earth)', on: true }
+]
+
+/** The switches the map shows: a layer this X-Plane has no files for is not offered. The cities come with the app. */
+export function offeredLayers(has: TrafficView['layers']): typeof LAYERS {
+  return LAYERS.filter(({ name }) => name === 'cities' || has?.[name] === true)
+}
+
+/** The switches as they were left, from what was saved; anything missing or not a switch is as the map starts. */
+export function savedLayers(saved: string | null): Layers {
+  let kept: Record<string, unknown> = {}
+  try {
+    const read: unknown = JSON.parse(saved ?? '{}')
+    if (read && typeof read === 'object') kept = read as Record<string, unknown>
+  } catch {
+    // not ours, or cut short: as the map starts
+  }
+  const layers = {} as Layers
+  for (const { name, on } of LAYERS) layers[name] = typeof kept[name] === 'boolean' ? (kept[name] as boolean) : on
+  return layers
+}
+
+/** South, west, north, east. West is greater than east when the box lies over the date line. */
+export type Bounds = [number, number, number, number]
+
+/** The corners of what is in view, as latitudes and longitudes. */
+export function viewBounds(box: Box, centre: LatLon): Bounds {
+  const northWest = unproject(screen([box.x, box.y]), centre)
+  const southEast = unproject(screen([box.x + box.w, box.y + box.h]), centre)
+  return [southEast.lat, northWest.lon, northWest.lat, southEast.lon]
+}
+
+/** More tiles than this are not asked for: the map is too far out for the ground to say anything. */
+export const MOST_MAP_TILES = 80
+
+/** The short way round from one longitude to another, in degrees east. */
+function turnEast(from: number, to: number): number {
+  return ((((to - from + 180) % 360) + 360) % 360) - 180
+}
+
+/**
+ * The one-degree tiles a view touches, each by its south-west corner as [latitude, longitude], those nearest
+ * the middle first. None when there are more than `most`.
+ */
+export function tilesIn(bounds: Bounds, most = MOST_MAP_TILES): [number, number][] {
+  const [south, west, north] = bounds
+  const east = bounds[3] < west ? bounds[3] + 360 : bounds[3]
+  const rows = Math.floor(north) - Math.floor(south) + 1
+  const columns = Math.floor(east) - Math.floor(west) + 1
+  if (rows < 1 || columns < 1 || rows * columns > most) return []
+  const found: { tile: [number, number]; away: number }[] = []
+  for (let lat = Math.floor(south); lat <= Math.floor(north); lat += 1) {
+    if (lat < -90 || lat > 89) continue
+    for (let lon = Math.floor(west); lon <= Math.floor(east); lon += 1) {
+      const away = Math.hypot(lon + 0.5 - (west + east) / 2, lat + 0.5 - (south + north) / 2)
+      found.push({ tile: [lat, ((((lon + 180) % 360) + 360) % 360) - 180], away })
+    }
+  }
+  return found.sort((a, b) => a.away - b.away).map((one) => one.tile)
+}
+
+export const TILE_SIZES = [64, 128, 256, 512]
+
+/** Pixels along a side of a tile's picture for a map with `unit` metres to the pixel: what the screen shows, or a little under. */
+export function tileSize(unit: number): number {
+  const shown = M_PER_DEGREE / unit
+  return TILE_SIZES.find((size) => size >= shown * 0.75) ?? TILE_SIZES[TILE_SIZES.length - 1]
+}
+
+/** Where a tile's picture goes: its north-west corner on the map, and its width and height in metres. */
+export function tilePlace(lat: number, lon: number, centre: LatLon): Box {
+  const [x, y] = screen(project({ lat: lat + 1, lon }, centre))
+  return { x, y, w: degreeEast(centre.lat), h: M_PER_DEGREE }
+}
+
+/**
+ * Lines given as latitudes and longitudes are drawn as paths written in degrees east and south of a corner,
+ * inside a group this puts on the map: the path is made once, and only the group moves as the map does.
+ */
+export function degreesTransform(lat: number, lon: number, centre: LatLon): string {
+  const [x, y] = screen(project({ lat, lon }, centre))
+  return `translate(${x} ${y}) scale(${degreeEast(centre.lat)} ${M_PER_DEGREE})`
+}
+
+/** A path through latitudes and longitudes in turn, in degrees east and south of (lat, lon). */
+export function degreesPath(points: number[], lat: number, lon: number, close: boolean): string {
+  let d = ''
+  for (let index = 0; index + 1 < points.length; index += 2) {
+    const east = Math.round(turnEast(lon, points[index + 1]) * 1e5) / 1e5
+    const south = Math.round((lat - points[index]) * 1e5) / 1e5
+    d += `${index === 0 ? 'M' : 'L'}${east} ${south}`
+  }
+  return close && d ? `${d}Z` : d
+}
+
+/** The water of one tile as one path, in degrees east and south of the tile's south-west corner. */
+export function waterPath(shapes: number[][][] | 'sea', lat: number, lon: number): string {
+  if (shapes === 'sea') return 'M0 0H1V-1H0Z'
+  let d = ''
+  for (const rings of shapes) for (const ring of rings) d += degreesPath(ring, lat, lon, true)
+  return d
+}
+
+/** Lines are not asked for a box wider than this many degrees: so near a pole there is nothing to outline. */
+export const WIDEST_LINES = 60
+
+/**
+ * The box asked for when lines are wanted for a view: the view and at least a quarter of it more on every
+ * side, with its edges on a grid, so that the same box is asked for until the map has moved a good way.
+ * Null at the date line and for a box too wide.
+ */
+export function linesBox(bounds: Bounds): Bounds | null {
+  const [south, west, north, east] = bounds
+  if (east <= west || north <= south) return null
+  const step = (size: number): number => 2 ** Math.ceil(Math.log2(size / 4))
+  const tall = step(north - south)
+  const wide = step(east - west)
+  const box: Bounds = [
+    Math.max((Math.floor(south / tall) - 1) * tall, -90),
+    (Math.floor(west / wide) - 1) * wide,
+    Math.min((Math.floor(north / tall) + 2) * tall, 90),
+    (Math.floor(east / wide) + 2) * wide
+  ]
+  return box[1] < -180 || box[3] > 180 || box[3] - box[1] > WIDEST_LINES ? null : box
+}
+
+/**
+ * Whether lines sent for `have` still serve a view: it lies inside, and is not so small a part of it that the
+ * lines, thinned for the larger box, would show their corners.
+ */
+export function linesServe(have: number[] | undefined, bounds: Bounds): boolean {
+  if (!have || have.length !== 4) return false
+  const inside = have[0] <= bounds[0] && have[1] <= bounds[1] && have[2] >= bounds[2] && have[3] >= bounds[3]
+  return inside && have[2] - have[0] <= 5 * (bounds[2] - bounds[0])
+}
+
+export interface Place {
+  name: string
+  lat: number
+  lon: number
+  /** People, in thousands. */
+  people: number
+}
+
+/** The list of places as it is shipped: name, latitude, longitude and people in thousands, with tabs between. */
+export function parsePlaces(text: string): Place[] {
+  const places: Place[] = []
+  for (const line of text.split('\n')) {
+    const [name, lat, lon, people] = line.split('\t')
+    if (name && lat && lon && Number.isFinite(Number(lat)) && Number.isFinite(Number(lon))) {
+      places.push({ name, lat: Number(lat), lon: Number(lon), people: Number(people) || 0 })
+    }
+  }
+  return places
+}
+
+/**
+ * The places named on the map: of those in view, the largest, as many as `most`, leaving out one whose name
+ * would be written over one already chosen. `places` has the largest first. `unit`: metres in a pixel. A name
+ * is written to the right of its dot.
+ */
+export function placesShown(
+  places: Place[],
+  bounds: Bounds,
+  centre: LatLon,
+  unit: number,
+  most = 14
+): (Place & { at: XY })[] {
+  const [south, west, north, east] = bounds
+  const wide = (name: string): number => (name.length * 6.5 + 14) * unit
+  const shown: (Place & { at: XY })[] = []
+  for (const place of places) {
+    if (shown.length >= most) break
+    if (place.lat < south || place.lat > north) continue
+    if (west <= east ? place.lon < west || place.lon > east : place.lon < west && place.lon > east) continue
+    const at = screen(project(place, centre))
+    const crowded = shown.some(
+      (other) =>
+        Math.abs(other.at[1] - at[1]) < 14 * unit &&
+        other.at[0] - 6 * unit < at[0] + wide(place.name) &&
+        at[0] - 6 * unit < other.at[0] + wide(other.name)
+    )
+    if (!crowded) shown.push({ ...place, at })
+  }
+  return shown
+}

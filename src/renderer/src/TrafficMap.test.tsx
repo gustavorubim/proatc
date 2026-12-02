@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
-import type { TrafficTarget, TrafficView } from '../../shared/protocol'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { MapLines, TrafficTarget, TrafficView } from '../../shared/protocol'
+import type { KeptTile } from './store'
 import { TrafficMap } from './TrafficMap'
 
 const target = (id: string, over: Partial<TrafficTarget>): TrafficTarget => ({
@@ -151,5 +152,112 @@ describe('the traffic map', () => {
     expect(bare).toContain('Saved feed')
     expect(bare).toContain('adsb.lol: ConnectTimeout')
     expect(bare).toContain('class="map-aircraft"')
+  })
+})
+
+describe('what the traffic map draws under the aircraft', () => {
+  const everything: TrafficView = { ...view, layers: { terrain: true, water: true, borders: true, airspace: true } }
+  // The view is 50 miles wide around 47.45 north, 122.31 west: it touches these two tiles.
+  const tiles: Record<string, KeptTile> = {
+    '47,-123': {
+      lat: 47,
+      lon: -123,
+      ground: { size: 256, image: 'data:image/png;base64,AAAA' },
+      water: { size: 256, shapes: [[[47.3, -122.6, 47.3, -122.4, 47.5, -122.4]]] }
+    },
+    '47,-122': { lat: 47, lon: -122, ground: { size: 256, image: null }, water: { size: 256, shapes: 'sea' } },
+    '10,10': { lat: 10, lon: 10, ground: { size: 64, image: 'data:image/png;base64,FAR' }, water: null }
+  }
+  const lines: MapLines = {
+    type: 'map_lines',
+    box: [47, -123.5, 48, -121.5],
+    borders: [{ name: 'North Land', points: [47.5, -123, 47.5, -122] }],
+    airspace: [
+      { kind: 'B', name: 'Testfield', floor_ft: 0, ceiling_ft: 10000, points: [47.2, -122.6, 47.2, -122, 47.7, -122] },
+      {
+        kind: 'CTR',
+        name: 'Small Zone',
+        floor_ft: 1500,
+        ceiling_ft: null,
+        points: [47.4, -122.4, 47.4, -122.2, 47.5, -122.2]
+      }
+    ]
+  }
+  /** The switches as a person left them the last time the map was open. */
+  const left = (layers: Record<string, boolean>): void => {
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(layers), setItem: () => undefined })
+  }
+  const draw = (shown: TrafficView = everything): string =>
+    renderToStaticMarkup(<TrafficMap view={shown} tiles={tiles} lines={lines} />)
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('draws the ground, the water, the borders and the cities, and leaves the airspace until asked', () => {
+    const markup = draw()
+    expect(markup.match(/<image class="tmap-ground"/g)).toHaveLength(1) // the tile of open sea has no picture
+    expect(markup).toContain('href="data:image/png;base64,AAAA"')
+    expect(markup).toContain('preserveAspectRatio="none"')
+    expect(markup).not.toContain('base64,FAR') // a tile kept from elsewhere is not in view
+    expect(markup.match(/class="tmap-water"/g)).toHaveLength(2)
+    expect(markup).toContain('d="M0.4 -0.3L0.6 -0.3L0.6 -0.5Z"')
+    expect(markup).toContain('d="M0 0H1V-1H0Z"')
+    expect(markup.match(/class="tmap-border"/g)).toHaveLength(1)
+    expect(markup).toContain('d="M0.5 -0.5L1.5 -0.5"')
+    expect(markup).not.toContain('tmap-airspace')
+    expect(markup).toContain('class="tmap-city"')
+    expect(markup).toContain('>Seattle</text>')
+    expect(markup).toContain('>Layers</button>')
+    // Everything is under the aircraft: drawn before the first of them.
+    const first = markup.indexOf('class="tmap-target ')
+    for (const under of ['tmap-ground', 'tmap-water', 'tmap-border', 'tmap-city', 'tmap-ring']) {
+      expect(markup.indexOf(under)).toBeGreaterThan(-1)
+      expect(markup.indexOf(under)).toBeLessThan(first)
+    }
+    expect(markup.match(/class="tmap-target /g)).toHaveLength(8)
+  })
+
+  it('draws the airspace when it is switched on, and says what each outline is', () => {
+    left({ airspace: true })
+    const markup = draw()
+    expect(markup).toContain('class="tmap-airspace tmap-airspace-b"')
+    expect(markup).toContain('class="tmap-airspace tmap-airspace-ctr"')
+    expect(markup).toContain('<title>Testfield, class B, surface to 10000 ft</title>')
+    expect(markup).toContain('<title>Small Zone, control zone, 1500 ft to no upper limit</title>')
+    expect(markup).toContain('d="M0.9 -0.2L1.5 -0.2L1.5 -0.7Z"')
+  })
+
+  it('draws no layer that is switched off', () => {
+    left({ terrain: false, water: false, borders: false, airspace: false, cities: false })
+    const markup = draw()
+    for (const gone of ['tmap-ground', 'tmap-water', 'tmap-border', 'tmap-airspace', 'tmap-city', 'Seattle']) {
+      expect(markup).not.toContain(gone)
+    }
+    expect(markup.match(/class="tmap-target /g)).toHaveLength(8)
+    left({ terrain: false, cities: false })
+    const some = draw()
+    expect(some).not.toContain('tmap-ground')
+    expect(some.match(/class="tmap-water"/g)).toHaveLength(2)
+    expect(some).toContain('tmap-border')
+  })
+
+  it('draws only the cities where X-Plane has none of the files', () => {
+    left({ airspace: true })
+    for (const shown of [
+      view,
+      { ...view, layers: { terrain: false, water: false, borders: false, airspace: false } }
+    ]) {
+      const markup = draw(shown)
+      for (const gone of ['tmap-ground', 'tmap-water', 'tmap-border', 'tmap-airspace'])
+        expect(markup).not.toContain(gone)
+      expect(markup).toContain('>Seattle</text>')
+    }
+  })
+
+  it('is the map it was when it is given nothing to draw under the aircraft', () => {
+    const markup = renderToStaticMarkup(<TrafficMap view={everything} />)
+    for (const gone of ['tmap-ground', 'tmap-water', 'tmap-border', 'tmap-airspace']) expect(markup).not.toContain(gone)
+    expect(markup.match(/class="tmap-target /g)).toHaveLength(8)
   })
 })

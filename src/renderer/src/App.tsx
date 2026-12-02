@@ -959,6 +959,9 @@ export function App() {
               airport={engine?.airport?.ident}
               runways={runwaysInUse}
               onAirport={map ? () => chooseMap('airport') : undefined}
+              tiles={store.mapTiles}
+              lines={store.mapLines}
+              onAsk={send}
             />
           )}
 
