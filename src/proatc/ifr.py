@@ -463,9 +463,14 @@ def _pressure_with(engine, station, target: int, faa: bool, raw: dict) -> str:
     return f", {_sentences(atis_text._pressure(weather, faa))}"
 
 
+AT_LEVEL_FT = 300  # nearer its level than this, an aircraft is at it: what an altimeter and a transponder differ by
+
+
 def _climb(engine, target: int, ident: str | None, faa: bool, callsign: str, lead: str):
     engine.flight.cleared_ft = target
     verb = "climb and maintain" if faa else "climb"
+    if engine.last_raw and abs(target - _feet(engine.last_raw)) <= AT_LEVEL_FT:
+        verb = "maintain"  # there already: an aircraft that checks in level at its cruise is not told to climb to it
     return _reply(engine, f"{callsign}, {lead}{verb} {_level(engine, target, ident, faa)}", {"altitude": target})
 
 
@@ -2044,7 +2049,14 @@ def suggestions(engine, station, raw, add, callsign) -> None:
         add("Check in", f"passing {passing} {verb} {_level(engine, cleared, ident, faa)}", "check_in")
     else:
         # At the cleared level, give or take what an altimeter shows: the level itself, never "level three eight one".
-        add("Check in", f"level {_level(engine, cleared, ident, faa)}" if cleared else f"passing {passing}", "check_in")
+        # With no level given yet (the app was started in the air), an aircraft flying level at a whole thousand
+        # says so; one that is climbing or descending says what it is passing.
+        whole = int(round(feet / 1000) * 1000)
+        steady = abs(raw.get("vs_fpm", 0.0)) < 300 and abs(feet - whole) <= AT_LEVEL_FT
+        if cleared or steady:
+            add("Check in", f"level {_level(engine, cleared or whole, ident, faa)}", "check_in")
+        else:
+            add("Check in", f"passing {passing}", "check_in")
     if cleared:
         if faa:
             add("Verify altitude", "verify assigned altitude", "request_information", item="altitude")
