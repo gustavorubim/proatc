@@ -562,12 +562,13 @@ def test_a_tile_that_cannot_be_made_does_not_end_the_map():
             raise OSError("the window went away while it was written to")
 
     worker.ask(object(), "map_tiles", jobs((13, 0), (1, 1)), data, got.append)
+    assert data.started.acquire(timeout=5)  # the unlucky one is under way before the other window asks
     worker.ask(object(), "map_tiles", jobs((2, 2), (3, 3)), data, broken)
     for _ in range(4):
         data.go.release()
     assert until(lambda: len(got) == 3 and worker.idle())
     assert got[0] == nothing(("tile", 13, 0, 64, True, True))  # answered, with nothing in it
-    assert [(tile["lat"]) for tile in got] == [13, 2, 1] and worker._thread.is_alive()
+    assert [(tile["lat"]) for tile in got] == [13, 1, 2] and worker._thread.is_alive()
 
 
 # ---- the app ----------------------------------------------------------------------------------------------------
