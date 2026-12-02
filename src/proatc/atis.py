@@ -266,6 +266,14 @@ def _pressure(weather: Weather, faa: bool) -> str:
     return f"{say.qnh(weather.qnh_hpa)}."
 
 
+def pressure_shown(qnh_hpa: float, faa: bool) -> str:
+    """The pressure setting as the app writes it: always in both units, first the one the controllers there say.
+    Each is the number that is spoken: hectopascals rounded down, inches to the nearest hundredth."""
+    hectopascals = f"{int(qnh_hpa)} hPa"
+    inches = f"{round(qnh_hpa * 2.953) / 100:.2f} inHg"
+    return f"{inches} · {hectopascals}" if faa else f"{hectopascals} · {inches}"
+
+
 def low_visibility(weather: Weather) -> bool:
     """Below about 600 metres visibility or a 200 ft ceiling."""
     ceiling = min((c.base_ft_agl for c in weather.clouds if c.coverage >= 0.55), default=99999)
@@ -323,7 +331,8 @@ CLOUD_CODES = ((0.3, "FEW"), (0.55, "SCT"), (0.9, "BKN"), (9.0, "OVC"))
 def decoded(airport: Airport, weather: Weather, letter: str, zulu_seconds: float, variation: float = 0.0) -> list[dict]:
     """The same ATIS as `compose`, written down: rows of label and value for the app's side panel.
 
-    Every row says what the recording says, in the same units; a row with "alert" matters for the approach."""
+    Every row says what the recording says, in the same units, and the pressure in the other unit as well; a row
+    with "alert" matters for the approach."""
     faa = uses_faa_style(airport.ident)
     hours, minutes = int(zulu_seconds // 3600) % 24, int(zulu_seconds // 60) % 60
     rows: list[dict] = [{"label": "Information", "value": f"{letter} · {hours:02d}{minutes:02d}Z"}]
@@ -374,10 +383,7 @@ def decoded(airport: Airport, weather: Weather, letter: str, zulu_seconds: float
     else:
         rows.append({"label": "Clouds", "value": "Sky clear" if faa else "No significant cloud"})
     rows.append({"label": "Temperature", "value": f"{round(weather.temperature_c)}°C · dew point {round(weather.dewpoint_c)}°C"})
-    if faa:
-        rows.append({"label": "Altimeter", "value": f"{round(weather.qnh_hpa * 2.953) / 100:.2f} inHg"})
-    else:
-        rows.append({"label": "QNH", "value": f"{int(weather.qnh_hpa)} hPa"})
+    rows.append({"label": "Altimeter" if faa else "QNH", "value": pressure_shown(weather.qnh_hpa, faa)})
     if low_visibility(weather):
         rows.append({"label": "Procedures", "value": "Low visibility procedures in force", "alert": True})
     return rows
