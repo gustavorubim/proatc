@@ -390,6 +390,49 @@ def test_vectors_to_the_ils_and_handoff_to_tower(world):
     assert engine.flight.phase.value == "cleared to land"
 
 
+def test_a_new_atis_is_not_announced_to_an_aircraft_that_has_left(world):
+    """From a flight: climbing through eleven thousand feet, departure announced the new ATIS of the airport behind."""
+    db, engine, _ = world
+    ground, tower, departure = (db.station(khz, 51.0, -1.0) for khz in (121700, 118100, 125500))
+    parked = at(51.003, -1.0, on_ground=True)
+    engine.handle(Intent("request_clearance"), ground, ISSUE, parked)
+    engine.handle(Intent("request_clearance"), db.station(121900, 51.0, -1.0), ISSUE, parked)
+    engine.handle(Intent("ready_for_departure"), tower, ISSUE, parked)
+    climbing = at(51.0, -1.1, feet=1500)
+    engine.tick(tower, ISSUE, climbing)
+    engine.handle(Intent("check_in"), departure, ISSUE, climbing)
+    engine.flight.pending = None  # read back
+    higher = at(51.0, -1.3, feet=9000)
+    assert engine.tick(departure, ISSUE, higher) is None
+    newer = Issue("D", Weather(wind_dir_true=270, wind_kt=10, qnh_hpa=1009.0), 12 * 3600 + 900)
+    assert engine.tick(departure, newer, higher) is None
+
+
+def test_an_aircraft_level_at_its_cruise_checks_in_level_and_is_told_to_maintain(world):
+    """From a flight: the app was started again in the cruise, so no level had been given. The call offered was
+    "passing flight level two five zero", and the centre answered "climb and maintain flight level two five zero"."""
+    db, engine, centers = world
+    west = centers.on_frequency(127500, 51.0, 0.0)
+    cruising = at(51.0, 0.0, feet=36000, heading=90)
+    engine.flight.has_been_airborne = True
+    offered = {item["label"]: item["text"] for item in engine.suggestions(west, None, cruising)}
+    assert offered["Check in"].endswith("level flight level three six zero")
+    told = engine.handle(Intent("check_in"), west, None, cruising)
+    assert told.text == f"{CALLSIGN}, Westland Control, identified, maintain flight level three six zero"
+    assert told.expect == {"altitude": 36000} and engine.flight.cleared_ft == 36000
+
+
+def test_an_aircraft_still_climbing_checks_in_passing_its_level_and_is_given_the_climb(world):
+    db, engine, centers = world
+    west = centers.on_frequency(127500, 51.0, 0.0)
+    climbing = {**at(51.0, 0.0, feet=31400, heading=90), "vs_fpm": 1800.0}
+    engine.flight.has_been_airborne = True
+    offered = {item["label"]: item["text"] for item in engine.suggestions(west, None, climbing)}
+    assert offered["Check in"].endswith("passing flight level three one four")
+    told = engine.handle(Intent("check_in"), west, None, climbing)
+    assert told.text == f"{CALLSIGN}, Westland Control, identified, climb flight level three six zero"
+
+
 def test_tower_clears_to_land_on_first_contact_inside_ten_miles(world):
     db, engine, _ = world
     engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.rules = True, "EGXX", "IFR"

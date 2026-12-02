@@ -1662,7 +1662,17 @@ class Engine:
                 busy = flight.phase == Phase.TAKEOFF_CLEARED or (
                     flight.phase == Phase.LANDING_CLEARED and not flight.touch_and_go
                 )
-                if heard and heard != issue.letter and key in flight.contacted and not busy:
+                # Nor to one that has taken off from here and is on its way: this airport's weather is behind it.
+                gone = (
+                    station.kind in ifr.RADAR_KINDS
+                    and not bool(raw.get("on_ground", True))
+                    and flight.has_been_airborne
+                    and flight.origin_ident == airport.ident
+                    and not flight.circuits
+                    and not (flight.arrival and flight.arrival.airport == airport.ident)
+                    and not (flight.plan and flight.plan.destination == airport.ident)
+                )
+                if heard and heard != issue.letter and key in flight.contacted and not busy and not gone:
                     pressure = self._pressure(issue, uses_faa_style(airport.ident))[0]
                     return Reply(f"{callsign}, information {say.letter(issue.letter)} is now current, {pressure}")
             # An instruction nobody read back is said once more.
