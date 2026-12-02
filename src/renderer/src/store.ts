@@ -6,6 +6,8 @@ import type {
   EngineMessage,
   EngineState,
   FlightReview,
+  MapLines,
+  MapTile,
   SoundCheckEvent,
   Suggestion
 } from '../../shared/protocol'
@@ -34,6 +36,9 @@ export interface Store {
   phrase: { id: number; text: string; intent: Record<string, unknown> | null } | null
   /** The map of the airport the aircraft is at, once the engine has sent it. */
   chart: Chart | null
+  /** What the traffic map draws under the aircraft, as the engine has sent it: tiles by 'lat,lon', and the lines. */
+  mapTiles: Record<string, KeptTile>
+  mapLines: MapLines | null
   /** A browser on another device: 'ask' for the pairing code, 'wrong' when the engine refused it. */
   pairing: 'no' | 'ask' | 'wrong'
   /** The sound check while it runs, and its outcome until it is closed. */
@@ -60,6 +65,8 @@ export const initialStore: Store = {
   savedLog: null,
   debrief: null,
   chart: null,
+  mapTiles: {},
+  mapLines: null,
   phrase: null,
   pairing: 'no',
   soundCheck: null,
@@ -67,6 +74,36 @@ export const initialStore: Store = {
   review: null,
   shared: null,
   nextId: 1
+}
+
+/** Tiles of the traffic map's background kept at once: the ones sent longest ago go first. */
+export const MAX_MAP_TILES = 160
+
+/** One degree by one degree of the traffic map's background, as kept: each part with the size it was made for. */
+export interface KeptTile {
+  lat: number
+  lon: number
+  /** The picture of the ground; `image` is null where X-Plane has no scenery (open sea). Null: not asked for yet. */
+  ground: { size: number; image: string | null } | null
+  /** The water: polygons, each a list of rings of latitudes and longitudes in turn, or all of the tile. */
+  water: { size: number; shapes: number[][][] | 'sea' } | null
+}
+
+/**
+ * The tiles with one more from the engine. An answer holds only what was asked for: the ground, the water or
+ * both, so what the tile already had of the other is kept.
+ */
+export function withTile(tiles: Record<string, KeptTile>, tile: MapTile): Record<string, KeptTile> {
+  const key = `${tile.lat},${tile.lon}`
+  const before = tiles[key]
+  const merged: KeptTile = {
+    lat: tile.lat,
+    lon: tile.lon,
+    ground: tile.terrain ? { size: tile.size, image: tile.image } : (before?.ground ?? null),
+    water: tile.water !== null ? { size: tile.size, shapes: tile.water } : (before?.water ?? null)
+  }
+  const rest = Object.entries(tiles).filter(([name]) => name !== key)
+  return Object.fromEntries([...rest.slice(Math.max(rest.length - (MAX_MAP_TILES - 1), 0)), [key, merged]])
 }
 
 export type Action =
@@ -165,6 +202,10 @@ export function reduce(store: Store, action: Action): Store {
       return { ...store, debrief: message }
     case 'chart':
       return { ...store, chart: message }
+    case 'map_tile':
+      return { ...store, mapTiles: withTile(store.mapTiles, message) }
+    case 'map_lines':
+      return { ...store, mapLines: message }
     case 'capture':
       return store
     case 'sound_check':

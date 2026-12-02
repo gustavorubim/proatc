@@ -109,6 +109,40 @@ export interface TrafficView {
     lon: number
     runways: [[string, number, number], [string, number, number]][]
   }[]
+  /** What this X-Plane's own files can put under the aircraft: the map offers a switch for each (mapdata.py). */
+  layers?: Partial<Record<'terrain' | 'water' | 'borders' | 'airspace', boolean>>
+}
+
+/**
+ * One degree by one degree of the traffic map's background, named by its south-west corner: the ground as a
+ * picture, the water as polygons. Sent only to the window that asked (`map_tiles`).
+ */
+export interface MapTile {
+  type: 'map_tile'
+  lat: number
+  lon: number
+  /** Pixels along each side of the picture. */
+  size: number
+  /** Whether the ground was asked for. */
+  terrain: boolean
+  /** A PNG in a data URL, clear where there is water; null where X-Plane has no heights (open sea, or no scenery). */
+  image: string | null
+  /**
+   * Each polygon a list of rings, each ring latitudes and longitudes in turn; a ring inside another is an island.
+   * 'sea': the whole tile is water. null: not asked for.
+   */
+  water: number[][][] | 'sea' | null
+}
+
+/** The borders and the airspace that reach into a box (`map_lines`). null: not asked for. */
+export interface MapLines {
+  type: 'map_lines'
+  /** South, west, north, east. */
+  box: [number, number, number, number]
+  /** Countries, states and provinces: latitudes and longitudes in turn. */
+  borders: { name: string; points: number[] }[] | null
+  /** Control zones and class B, C and D airspace, the largest first. `ceiling_ft` null: no upper limit. */
+  airspace: { kind: string; name: string; floor_ft: number; ceiling_ft: number | null; points: number[] }[] | null
 }
 
 /** One thing checked about this computer without the person (system_check.py). ok null: could not be told. */
@@ -332,6 +366,8 @@ export type EngineEvent =
   | { type: 'flight_shared'; path: string; issue: string }
   | Debrief
   | ({ type: 'chart' } & Chart)
+  | MapTile
+  | MapLines
   | SoundCheckEvent
   | { type: 'report_saved'; path: string; issue: string }
 
@@ -361,6 +397,10 @@ export type Command =
   | { cmd: 'share_flight'; journal?: string }
   | { cmd: 'new_flight' }
   | { cmd: 'chart'; ident: string }
+  /** The background of the traffic map, by tile: each [latitude, longitude] of a south-west corner, whole degrees. */
+  | { cmd: 'map_tiles'; tiles: [number, number][]; size: number; terrain: boolean; water: boolean }
+  /** The borders and the airspace in a box: south, west, north, east. */
+  | { cmd: 'map_lines'; box: [number, number, number, number]; borders: boolean; airspace: boolean }
   | { cmd: 'sound_check' }
   /** null stops the check. */
   | { cmd: 'sound_check_answer'; heard: boolean | null }

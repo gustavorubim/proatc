@@ -4,12 +4,19 @@ import {
   beyondEnd,
   centred,
   clampSpan,
+  degreesPath,
+  degreesTransform,
   finalLines,
   fitBox,
   fitPoints,
   labelled,
   levelText,
+  linesBox,
+  linesServe,
   longestRunway,
+  offeredLayers,
+  parsePlaces,
+  placesShown,
   polyline,
   project,
   rangeRings,
@@ -17,15 +24,21 @@ import {
   ringPath,
   ringStep,
   sameRunwayEnd,
+  savedLayers,
   screen,
   segmentsPath,
   showsIdent,
   targetLabel,
   targetName,
   targetTitle,
+  tilePlace,
+  tileSize,
+  tilesIn,
   trafficCaption,
   unproject,
+  viewBounds,
   waitingText,
+  waterPath,
   zoomBox,
   M_PER_NM,
   MAX_SPAN_M,
@@ -33,6 +46,7 @@ import {
   MIN_SPAN_M,
   MIN_TRAFFIC_SPAN_M
 } from './map'
+import { PLACES } from './places'
 import { initialStore, reduce } from './store'
 
 const chart: Chart = {
@@ -356,5 +370,168 @@ describe('traffic map geometry', () => {
       'Holding your base turn for real traffic, KTST 09/27: given anyway in 150 s'
     )
     expect(waitingText('something new', -3)).toBe('Holding for real traffic, something new: given anyway in 0 s')
+  })
+})
+
+describe('what the traffic map draws under the aircraft', () => {
+  const M_PER_DEGREE = 60 * M_PER_NM
+  const east = (lat: number): number => M_PER_DEGREE * Math.cos((lat * Math.PI) / 180)
+
+  it('starts with every layer but airspace, and keeps the switches as they were left', () => {
+    const start = { terrain: true, water: true, borders: true, airspace: false, cities: true }
+    expect(savedLayers(null)).toEqual(start)
+    expect(savedLayers('{"terrain":false,"airspace":true,"cities":"yes","extra":true}')).toEqual({
+      ...start,
+      terrain: false,
+      airspace: true
+    })
+    for (const junk of ['not json', '[false]', 'null', '7', '{"terrain":']) expect(savedLayers(junk)).toEqual(start)
+  })
+
+  it('offers only the layers this X-Plane has files for, and always the cities', () => {
+    expect(offeredLayers({ terrain: true, water: true, borders: true, airspace: true }).map((one) => one.name)).toEqual(
+      ['terrain', 'water', 'borders', 'airspace', 'cities']
+    )
+    expect(offeredLayers({ terrain: true, airspace: false }).map((one) => one.label)).toEqual(['Terrain', 'Cities'])
+    expect(offeredLayers(undefined).map((one) => one.name)).toEqual(['cities'])
+  })
+
+  it('knows the corners of what is in view', () => {
+    // Two degrees of latitude wide and one high, at 53 north: a degree of longitude is much shorter there.
+    const [south, west, north, eastern] = viewBounds(centred([0, 0], 2 * M_PER_DEGREE, 2), { lat: 53, lon: -2 })
+    expect([south, north]).toEqual([52.5, 53.5])
+    expect(west).toBeCloseTo(-2 - 1 / Math.cos((53 * Math.PI) / 180), 6)
+    expect(eastern).toBeCloseTo(-2 + 1 / Math.cos((53 * Math.PI) / 180), 6)
+    const over = viewBounds(centred([0, 0], 2 * M_PER_DEGREE, 2), { lat: 0, lon: 179.5 })
+    expect(over[1]).toBeCloseTo(178.5, 6)
+    expect(over[3]).toBeCloseTo(-179.5, 6) // over the date line: west is greater than east
+  })
+
+  it('asks for the tiles a view touches, nearest the middle first', () => {
+    const tiles = tilesIn([52.5, -3.66, 53.5, -0.34])
+    expect(tiles).toHaveLength(8)
+    expect(new Set(tiles.slice(0, 4).map(String))).toEqual(new Set(['52,-3', '52,-2', '53,-3', '53,-2']))
+    expect(new Set(tiles.slice(4).map(String))).toEqual(new Set(['52,-4', '52,-1', '53,-4', '53,-1']))
+    expect(tilesIn([53.2, -1.9, 53.8, -1.1])).toEqual([[53, -2]])
+    expect(tilesIn([-0.5, -0.5, 0.5, 0.5]).map(String).sort()).toEqual(['-1,-1', '-1,0', '0,-1', '0,0'])
+    expect(tilesIn([10.2, 179.2, 10.6, -179.5]).map(String).sort()).toEqual(['10,-180', '10,179']) // over the date line
+    expect(tilesIn([88.2, 0.1, 89, 0.9])).toHaveLength(2) // up to the last tile before the pole
+    expect(tilesIn([0, 0, 7.5, 9.5])).toHaveLength(80)
+    expect(tilesIn([0, 0, 8.5, 9.5])).toEqual([]) // too far out for the ground to say anything
+    expect(tilesIn([0, 0, 8.5, 9.5], 100)).toHaveLength(90)
+    expect(tilesIn([54, 0, 53, 1])).toEqual([])
+  })
+
+  it('asks for a picture as large as the tile is on screen, or a little smaller', () => {
+    const shownAt = (pixels: number): number => tileSize(M_PER_DEGREE / pixels)
+    expect([40, 85, 86, 170, 171, 341, 342, 682, 5000].map(shownAt)).toEqual([
+      64, 64, 128, 128, 256, 256, 512, 512, 512
+    ])
+  })
+
+  it('puts a tile, and lines given in degrees, where they belong on the map', () => {
+    const centre = { lat: 53.5, lon: -1.5 }
+    const place = tilePlace(53, -2, centre)
+    expect(place.x).toBeCloseTo(-0.5 * east(53.5), 3) // its north-west corner: half a degree west and north
+    expect(place.y).toBeCloseTo(-0.5 * M_PER_DEGREE, 3)
+    expect(place.w).toBeCloseTo(east(53.5), 3)
+    expect(place.h).toBe(M_PER_DEGREE)
+    // The tile to the east starts where this one ends: no gap and no overlap.
+    expect(tilePlace(53, -1, centre).x).toBeCloseTo(place.x + place.w, 3)
+    expect(tilePlace(52, -2, centre).y).toBeCloseTo(place.y + place.h, 3)
+    const transform = degreesTransform(53, -2, centre)
+    const [x, y, kx, ky] = (transform.match(/-?[\d.]+(?:e-?\d+)?/g) ?? []).map(Number)
+    expect(transform).toMatch(/^translate\(\S+ \S+\) scale\(\S+ \S+\)$/)
+    expect([x, y]).toEqual([place.x, place.y + place.h]) // the south-west corner
+    expect(kx).toBeCloseTo(east(53.5), 3)
+    expect(ky).toBe(M_PER_DEGREE)
+    // A point drawn through the path and the group lands where project() puts it.
+    const [px, py] = screen(project({ lat: 53.75, lon: -1.25 }, centre))
+    expect(x + 0.75 * kx).toBeCloseTo(px, 3)
+    expect(y + -0.75 * ky).toBeCloseTo(py, 3)
+  })
+
+  it('writes lines and water as paths in degrees east and south of a corner', () => {
+    const ring = [53.5, -1.5, 53.25, -1.25, 53.5, -1]
+    expect(degreesPath(ring, 53, -2, false)).toBe('M0.5 -0.5L0.75 -0.25L1 -0.5')
+    expect(degreesPath(ring, 53, -2, true)).toBe('M0.5 -0.5L0.75 -0.25L1 -0.5Z')
+    expect(degreesPath([], 53, -2, true)).toBe('')
+    expect(degreesPath([53.123456789, -1.987654321], 53, -2, false)).toBe('M0.01235 -0.12346') // a metre is enough
+    expect(degreesPath([10, 179.5, 10, -179.5], 10, 179, false)).toBe('M0.5 0L1.5 0') // the short way over the date line
+    expect(waterPath('sea', 53, -2)).toBe('M0 0H1V-1H0Z') // the whole tile
+    expect(waterPath([[ring, [53.4, -1.3, 53.4, -1.2, 53.45, -1.2]]], 53, -2)).toBe(
+      'M0.5 -0.5L0.75 -0.25L1 -0.5ZM0.7 -0.4L0.8 -0.4L0.8 -0.45Z'
+    )
+    expect(waterPath([], 53, -2)).toBe('')
+  })
+
+  it('asks for lines in a box on a grid, so the same box serves until the map has moved a good way', () => {
+    expect(linesBox([53.2, -2.9, 54.4, -0.4])).toEqual([52.5, -4, 55, 1])
+    expect(linesBox([53.25, -2.85, 54.45, -0.35])).toEqual([52.5, -4, 55, 1]) // a little further on: the same
+    expect(linesBox([53.6, -2.5, 54.8, 0])).toEqual([53, -4, 55.5, 2]) // a good way: the next
+    const close = linesBox([53.86, -1.7, 53.88, -1.62])
+    expect(close).toEqual([53.8515625, -1.75, 53.890625, -1.5625]) // at least a quarter of the view on every side
+    expect(linesBox([88.3, 0, 89, 2])?.[2]).toBe(89.5)
+    expect(linesBox([10, -40, 30, 10])).toBeNull() // too wide: near a pole there is nothing to outline
+    expect(linesBox([10, 179, 11, -179])).toBeNull() // over the date line
+    expect(linesBox([10, 178, 11, 179.9])).toBeNull() // or up against it
+    expect(linesBox([54, 0, 53, 1])).toBeNull()
+  })
+
+  it('knows when the lines it has still serve the view', () => {
+    const have = [52.5, -4, 55, 1]
+    expect(linesServe(have, [53.2, -2.9, 54.4, -0.4])).toBe(true)
+    expect(linesServe(have, [52.6, -3.9, 53.8, -1.4])).toBe(true)
+    expect(linesServe(have, [52.4, -2.9, 53.6, -0.4])).toBe(false) // moved out of it
+    expect(linesServe(have, [53.2, -2.9, 54.4, 1.2])).toBe(false)
+    expect(linesServe(have, [53.5, -2, 53.9, -1.2])).toBe(false) // zoomed in: thinned for a map further out
+    expect(linesServe(undefined, [53.2, -2.9, 54.4, -0.4])).toBe(false)
+    expect(linesServe([52.5, -4, 55], [53.2, -2.9, 54.4, -0.4])).toBe(false)
+  })
+
+  it('reads the list of places, and ships one with the largest first', () => {
+    expect(parsePlaces('Leeds\t53.8\t-1.55\t1500\nNowhere\tnorth\twest\t1\n\nHamlet\t1\t2\t\nNo Place\t\t\t5')).toEqual(
+      [
+        { name: 'Leeds', lat: 53.8, lon: -1.55, people: 1500 },
+        { name: 'Hamlet', lat: 1, lon: 2, people: 0 }
+      ]
+    )
+    const places = parsePlaces(PLACES)
+    expect(places.length).toBeGreaterThan(7000)
+    expect(places[0].name).toBe('Tokyo')
+    expect(places.every((place, index) => index === 0 || place.people <= places[index - 1].people)).toBe(true)
+    expect(places.every((place) => Math.abs(place.lat) <= 90 && Math.abs(place.lon) <= 180 && place.name.trim())).toBe(
+      true
+    )
+  })
+
+  it('names the largest places in view, and not one on top of another', () => {
+    const places = [
+      { name: 'Bigtown', lat: 53.5, lon: -1.5, people: 900 },
+      { name: 'Suburb', lat: 53.501, lon: -1.49, people: 500 }, // its name would be written over Bigtown
+      { name: 'Elsewhere', lat: 40, lon: 10, people: 400 },
+      { name: 'Northway', lat: 53.9, lon: -1.1, people: 300 },
+      { name: 'Westham', lat: 53.5, lon: -1.9, people: 200 }
+    ]
+    const centre = { lat: 53.5, lon: -1.5 }
+    const shown = placesShown(places, [53, -2, 54, -1], centre, 100)
+    expect(shown.map((place) => place.name)).toEqual(['Bigtown', 'Northway', 'Westham'])
+    expect(shown[0].at).toEqual([0, -0])
+    expect(shown[1].at[1]).toBeCloseTo(-0.4 * M_PER_DEGREE, 3) // north is up
+    expect(placesShown(places, [53, -2, 54, -1], centre, 100, 2).map((place) => place.name)).toEqual([
+      'Bigtown',
+      'Northway'
+    ])
+    // Closer in, a pixel is less ground, and there is room for both names.
+    expect(placesShown(places, [53, -2, 54, -1], centre, 5).map((place) => place.name)).toContain('Suburb')
+    const far = [
+      { name: 'Eastend', lat: 10, lon: 179.6, people: 5 },
+      { name: 'Westend', lat: 10.3, lon: -179.8, people: 4 },
+      { name: 'Meridian', lat: 10, lon: 0, people: 3 }
+    ]
+    expect(placesShown(far, [9, 179, 11, -179], { lat: 10, lon: 180 }, 100).map((place) => place.name)).toEqual([
+      'Eastend',
+      'Westend'
+    ])
   })
 })

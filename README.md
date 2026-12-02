@@ -41,6 +41,8 @@ Windows is the system Pro ATC is developed and flown on. The Mac and Linux versi
 
 Switch on "Real-world traffic" in Settings and the aircraft flying right now around where you are in the sim appear on a live map in the window. The controllers see them too: tower holds your departure for a real aircraft on final, tells you that you are number two, and radar calls the traffic that will pass close.
 
+Under the aircraft the map shows the terrain, the water, borders, airspace and the names of cities: each can be switched on and off under "Layers". Terrain, water, borders and airspace come from your own X-Plane, so nothing is downloaded for them.
+
 ![A real arrival on a two mile final holds the departure, with the time left to wait](docs/traffic-map-panel.png)
 
 - **You are fitted in, never stopped.** Real aircraft cannot give way to you, so every wait has an end (two minutes for a departure), a clearance once given stands, and a real aircraft never sends you around.
@@ -66,4 +68,4 @@ This is new. It has been run against recorded traffic, and not yet flown for a w
 - [Development](docs/development.md): build from source, releases.
 - [Verifying a change](docs/testing.md): tests, golden flights, log replay, benchmarks.
 
-Licence: [MIT](LICENSE). Not affiliated with Laminar Research, Navigraph, SimBrief or OpenRouter. For flight simulation only.
+Licence: [MIT](LICENSE). City names on the traffic map: [Natural Earth](https://www.naturalearthdata.com/) (public domain). Not affiliated with Laminar Research, Navigraph, SimBrief or OpenRouter. For flight simulation only.

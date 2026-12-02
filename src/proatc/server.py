@@ -45,6 +45,7 @@ from .atis import decoded, runways_in_use, uses_faa_style
 from .config import PROJECT_DIR, Config, editable_values, load_settings, private, save_settings
 from .flightplan import PlanError, fetch_simbrief, manual
 from .intents import Intent
+from .mapdata import MapData, MapWorker, line_jobs, tile_jobs
 from .navdata import AirportDB, distance_nm
 from .radio import current_station, monitored, observe
 from .traffic import sim_targets
@@ -68,7 +69,7 @@ CLOSE_WAIT_S = 5  # a connection being cut off that does not close by then is dr
 # What a paired device may do. Everything else is the computer's: the microphone, the settings that are not
 # about ATC or voices, the key and the model, files, the sound check.
 REMOTE_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief", "tune", "chart", "simbrief",
-                             "plan", "clear_plan", "new_flight", "settings"))  # fmt: skip
+                             "plan", "clear_plan", "new_flight", "settings", "map_tiles", "map_lines"))  # fmt: skip
 REMOTE_SETTINGS = frozenset(("atc", "tts", "radio"))
 # Calls that may cost the user's OpenRouter credit: a paired device makes no more than this many a minute.
 PAID_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief"))
@@ -245,12 +246,24 @@ def _airports_around(session: Session, db: AirportDB, lat: float, lon: float, ra
     return found
 
 
+def map_data(session) -> MapData | None:
+    """What the traffic map can draw under the aircraft, from this X-Plane's files. None until the session has
+    read the sim's data."""
+    if not getattr(session, "ready", False) or getattr(session, "db", None) is None:
+        return None
+    found = getattr(session, "map_data", None)
+    if found is None:
+        found = session.map_data = MapData(session.db.xplane_root, getattr(session.engine, "airspace", None))
+    return found
+
+
 def traffic_view(session: Session, db: AirportDB, raw: dict) -> dict | None:
     """The live traffic map: the user's aircraft, the real aircraft around it, the sim's own, the airports nearby,
     and which aircraft the controller is fitting the user in with. None while real traffic is switched off."""
     feed = session.real_traffic
     if feed is None or "lat" not in raw:
         return None
+    layers = map_data(session)
     with session.engine.lock:  # the radio's thread changes these as it decides
         against, waiting = session.engine.fit.against(), session.engine.fit.waiting()
     party = getattr(getattr(session, "broadcaster", None), "party", None)
@@ -311,6 +324,8 @@ def traffic_view(session: Session, db: AirportDB, raw: dict) -> dict | None:
             "on_ground": bool(raw.get("on_ground", True)),
         },
         "targets": shown[:TRAFFIC_SHOWN],
+        # What can be drawn under the aircraft from this X-Plane's own files: the map offers a switch for each.
+        "layers": layers.has() if layers is not None else {},
         "airports": _airports_around(session, db, raw["lat"], raw["lon"], feed.radius_nm),
     }
 
@@ -504,6 +519,7 @@ class AppServer:
         self._remote_slots = threading.BoundedSemaphore(MAX_REMOTE_CONNECTIONS)
         self._busy: dict[str, deque] = {}  # paired device -> when its busy commands came
         self._slow_work = threading.Lock()  # a download or a chart for another device, one at a time
+        self._map = MapWorker()  # the ground, water, borders and airspace under the traffic map, made off this thread
         self._bad_pairing = 0  # wrong codes from anywhere while the pairing window is open
         self._code = ""  # the pairing code while a pairing window is open
         self._pairing_until = 0.0
@@ -530,6 +546,13 @@ class AppServer:
         if event.get("type") in ("status", "error", "info"):
             print(event["text"].strip(), flush=True)  # also in the engine's own log
 
+    def _to(self, connection, event: dict) -> bool:
+        """An answer for one window only, and not kept for windows that open later. False when it has gone, or
+        is not reading."""
+        with self.lock:
+            outbox = self._outbox.get(connection)
+        return outbox is not None and bool(outbox.put(json.dumps(event)))
+
     def _broadcast(self, message: str, remote_message: str | None = None) -> None:
         """`message` to the computer's window, `remote_message` to paired devices (None: not to them)."""
         with self.lock:
@@ -548,6 +571,7 @@ class AppServer:
         """Nothing more is sent to a connection or taken from it as a paired device. Called with the lock held."""
         self.clients.discard(connection)
         self.remote_clients.discard(connection)
+        self._map.forget(connection)
         self._device_of.pop(connection, None)
         self._expires.pop(connection, None)
         outbox = self._outbox.pop(connection, None)
@@ -860,6 +884,11 @@ class AppServer:
             found = session.engine.chart(str(command.get("ident", "")).strip().upper()[:8])
             if found:
                 self.emit({"type": "chart", **found})
+        elif name in ("map_tiles", "map_lines"):
+            data = map_data(session)
+            if data is not None and connection is not None:
+                jobs = tile_jobs(command) if name == "map_tiles" else line_jobs(command)
+                self._map.ask(connection, name, jobs, data, lambda answer: self._to(connection, answer))
         elif name == "tune":
             session.tune(str(command.get("mhz", "")), other=command.get("radio") == "other")
         elif name == "capture_ptt":

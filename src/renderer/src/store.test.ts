@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import type { EngineMessage } from '../../shared/protocol'
-import { fillDestination, initialStore, MAX_LINES, reduce, stillOffered, type Store } from './store'
+import type { EngineMessage, MapTile } from '../../shared/protocol'
+import {
+  fillDestination,
+  initialStore,
+  MAX_LINES,
+  MAX_MAP_TILES,
+  reduce,
+  stillOffered,
+  withTile,
+  type Store
+} from './store'
 
 function feed(messages: EngineMessage[], start: Store = initialStore): Store {
   return messages.reduce((store, message) => reduce(store, { type: 'message', message }), start)
@@ -297,5 +306,71 @@ describe('store', () => {
       stillOffered(asked, [{ label: 'Request push and start', text: 'push', intent: { intent: 'request_pushback' } }])
     ).toBe(false)
     expect(stillOffered(asked, undefined)).toBe(true)
+  })
+})
+
+describe("the traffic map's background, as kept", () => {
+  const tile = (over: Partial<MapTile>): MapTile => ({
+    type: 'map_tile',
+    lat: 53,
+    lon: -2,
+    size: 256,
+    terrain: true,
+    image: 'data:image/png;base64,AAAA',
+    water: [[[53.2, -1.8, 53.2, -1.6, 53.4, -1.6]]],
+    ...over
+  })
+
+  it('keeps a tile by its corner, each part with the size it was made for', () => {
+    const store = feed([tile({}), tile({ lat: 40, lon: -30, image: null, water: 'sea' })])
+    expect(Object.keys(store.mapTiles)).toEqual(['53,-2', '40,-30'])
+    expect(store.mapTiles['53,-2']).toEqual({
+      lat: 53,
+      lon: -2,
+      ground: { size: 256, image: 'data:image/png;base64,AAAA' },
+      water: { size: 256, shapes: [[[53.2, -1.8, 53.2, -1.6, 53.4, -1.6]]] }
+    })
+    expect(store.mapTiles['40,-30']).toEqual({
+      lat: 40,
+      lon: -30,
+      ground: { size: 256, image: null }, // asked for, and there is none: open sea
+      water: { size: 256, shapes: 'sea' }
+    })
+    expect(store.log).toEqual([]) // nothing of it is said in the conversation
+  })
+
+  it('keeps what a tile had of the layer an answer does not hold', () => {
+    const first = feed([tile({})])
+    const water = feed([tile({ size: 512, terrain: false, image: null, water: [] })], first)
+    expect(water.mapTiles['53,-2'].ground).toEqual({ size: 256, image: 'data:image/png;base64,AAAA' })
+    expect(water.mapTiles['53,-2'].water).toEqual({ size: 512, shapes: [] })
+    const ground = feed([tile({ size: 64, image: 'data:image/png;base64,BBBB', water: null })], water)
+    expect(ground.mapTiles['53,-2'].ground).toEqual({ size: 64, image: 'data:image/png;base64,BBBB' })
+    expect(ground.mapTiles['53,-2'].water).toBe(water.mapTiles['53,-2'].water) // the same: its path is not made again
+    const only = feed([tile({ lat: 1, lon: 1, terrain: false, image: null })])
+    expect(only.mapTiles['1,1'].ground).toBeNull() // not asked for yet
+  })
+
+  it('keeps only so many tiles, the newest', () => {
+    let tiles = {}
+    for (let lon = 0; lon < MAX_MAP_TILES + 5; lon += 1) tiles = withTile(tiles, tile({ lat: 0, lon }))
+    expect(Object.keys(tiles)).toHaveLength(MAX_MAP_TILES)
+    expect(Object.keys(tiles)[0]).toBe('0,5')
+    expect(Object.keys(tiles).at(-1)).toBe(`0,${MAX_MAP_TILES + 4}`)
+    tiles = withTile(tiles, tile({ lat: 0, lon: 5, size: 512 })) // sent again: it is the newest now
+    expect(Object.keys(tiles)).toHaveLength(MAX_MAP_TILES)
+    expect(Object.keys(tiles).at(-1)).toBe('0,5')
+    expect(Object.keys(withTile(tiles, tile({ lat: 9, lon: 9 })))[0]).toBe('0,7')
+  })
+
+  it('keeps the borders and the airspace sent last', () => {
+    const lines = (south: number): EngineMessage => ({
+      type: 'map_lines',
+      box: [south, -4, south + 2, 1],
+      borders: [{ name: 'North Land', points: [54.5, -3, 54.5, -1.5] }],
+      airspace: null
+    })
+    expect(initialStore.mapLines).toBeNull()
+    expect(feed([lines(52), lines(53)]).mapLines).toEqual(lines(53))
   })
 })
