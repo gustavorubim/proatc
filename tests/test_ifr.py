@@ -403,6 +403,55 @@ def test_tower_clears_to_land_on_first_contact_inside_ten_miles(world):
     )
 
 
+def test_a_landing_clearance_stands_whatever_the_pilot_calls_next(world):
+    """From a flight: cleared to land eight miles out; on short final tower announced a new ATIS, the pilot answered
+    with the "inbound for landing" that was offered, and tower said "continue approach" and nothing after it."""
+    db, engine, _ = world
+    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.rules = True, "EGXX", "IFR"
+    approach, tower = db.station(124300, 51.0, 5.0), db.station(119100, 51.0, 5.3)
+    engine.handle(Intent("check_in"), approach, ISSUE, at(51.03, 5.75, feet=3000, heading=270))
+    engine.handle(Intent("established"), approach, ISSUE, at(51.0, 5.6, feet=2500, heading=270))
+    engine.handle(Intent("established"), tower, ISSUE, at(51.0, 5.6, feet=2500, heading=270))
+    assert engine.flight.phase.value == "cleared to land"
+    engine.flight.pending = None  # read back
+
+    short_final = at(51.0, 5.4, feet=500, heading=270)
+    assert engine.tick(tower, ISSUE, short_final) is None
+    # A new ATIS is not announced to an aircraft about to land, and the calls that ask to land are not offered again.
+    newer = Issue("D", Weather(wind_dir_true=270, wind_kt=10, qnh_hpa=1009.0), 12 * 3600 + 900)
+    assert engine.tick(tower, newer, short_final) is None
+    labels = [item["label"] for item in engine.suggestions(tower, ISSUE, short_final)]
+    assert not {"Inbound for landing", "Check in"} & set(labels) and {"Final", "Going around"} <= set(labels)
+
+    again = f"{CALLSIGN}, runway two seven, cleared to land, wind two seven zero degrees one zero knots"
+    for call in (Intent("inbound"), Intent("established"), Intent("check_in"), Intent("position_report", position="final")):
+        assert engine.handle(call, tower, ISSUE, short_final).text == again
+        assert engine.flight.phase.value == "cleared to land" and not engine.flight.awaiting_landing
+        engine.flight.pending = None
+
+
+def test_an_instrument_flight_that_calls_inbound_gets_its_landing_clearance_like_any_other(world):
+    db, engine, _ = world
+    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.rules = True, "EGXX", "IFR"
+    tower = db.station(119100, 51.0, 5.3)
+    # Eleven miles out: continue, and the clearance follows unasked. It used to wait for a call that was never asked for.
+    far = engine.handle(Intent("inbound"), tower, ISSUE, at(51.0, 5.66, feet=2500, heading=270))
+    assert far.text == f"{CALLSIGN}, Eastfield Tower, continue approach runway two seven, Q N H one zero one three"
+    engine.flight.pending = None
+    landing = engine.tick(tower, ISSUE, at(51.0, 5.6, feet=2500, heading=270))
+    assert landing.text == f"{CALLSIGN}, runway two seven, cleared to land, wind two seven zero degrees one zero knots"
+
+
+def test_an_instrument_flight_that_calls_inbound_close_in_is_cleared_to_land_at_once(world):
+    db, engine, _ = world
+    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.rules = True, "EGXX", "IFR"
+    tower = db.station(119100, 51.0, 5.3)
+    first = engine.handle(Intent("inbound"), tower, ISSUE, at(51.0, 5.45, feet=1200, heading=270))
+    assert first.text == (
+        f"{CALLSIGN}, Eastfield Tower, runway two seven, cleared to land, wind two seven zero degrees one zero knots"
+    )
+
+
 def test_speed_is_not_given_to_an_aircraft_already_slow(world):
     db, engine, _ = world
     engine.flight.has_been_airborne, engine.flight.origin_ident = True, "EGXX"

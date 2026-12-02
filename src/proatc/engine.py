@@ -1484,12 +1484,19 @@ class Engine:
             if flight.rules == "IFR" or flight.arrival:
                 return ifr.go_around(self, station, callsign)
             return Reply(f"{callsign}, roger, rejoin the circuit runway {spoken}, report downwind", {"runway": runway})
-        if intent.intent == "inbound" and intent.position != "final" and not flight.emergency:
+        # A landing clearance stands until tower takes it back: whatever the pilot calls next, it is said again.
+        # (Flying touch and goes, the flight stays "cleared" from one circuit to the next: there every call is new.)
+        cleared = flight.phase == Phase.LANDING_CLEARED and flight.runway == runway and not flight.touch_and_go
+        if intent.intent == "inbound" and intent.position != "final" and not flight.emergency and not cleared:
             flight.runway = runway
             visual = (intent.flight_rules or flight.rules) != "IFR"
             if visual:
                 return vfr.inbound(self, intent, station, issue, raw, callsign, hello, faa, runway, pressure_tail)
-            return Reply(f"{callsign}, {hello}continue approach runway {spoken}{pressure_tail}", {"runway": runway})
+            miles = distance_nm(raw["lat"], raw["lon"], *self._threshold(airport, runway)) if "lat" in raw else 0.0
+            if miles > CONTINUE_BEYOND_NM:
+                flight.awaiting_landing = True  # and the landing clearance follows unasked, as for any other call
+                return Reply(f"{callsign}, {hello}continue approach runway {spoken}{pressure_tail}", {"runway": runway})
+            # Nearer than that the call is answered as "final" is: cleared to land, or told what is in the way.
         if intent.intent == "position_report" and intent.position in ("downwind", "base"):
             flight.runway = runway
             ahead = self.fit.final(raw, airport, runway, traffic.FINAL_NM, fitting.INFO) if self.traffic_enabled else None
@@ -1508,7 +1515,7 @@ class Engine:
                 else None
             )
             far = miles > CONTINUE_BEYOND_NM and (flight.rules == "IFR" or flight.arrival) and not flight.touch_and_go
-            if (far and not flight.emergency) or occupied or ahead is not None:
+            if (far and not flight.emergency and not cleared) or occupied or ahead is not None:
                 flight.runway, flight.awaiting_landing = runway, True
                 number = "number two, " if ahead is not None else ""
                 reason = ", traffic on the runway" if occupied else wind_tail
@@ -1651,7 +1658,11 @@ class Engine:
             if airport is not None and issue is not None:
                 heard = flight.atis_seen.get(airport.ident)
                 flight.atis_seen[airport.ident] = issue.letter
-                if heard and heard != issue.letter and key in flight.contacted:
+                # Not to an aircraft cleared to land or to take off: nothing is said to it then that can wait.
+                busy = flight.phase == Phase.TAKEOFF_CLEARED or (
+                    flight.phase == Phase.LANDING_CLEARED and not flight.touch_and_go
+                )
+                if heard and heard != issue.letter and key in flight.contacted and not busy:
                     pressure = self._pressure(issue, uses_faa_style(airport.ident))[0]
                     return Reply(f"{callsign}, information {say.letter(issue.letter)} is now current, {pressure}")
             # An instruction nobody read back is said once more.
@@ -1917,9 +1928,12 @@ class Engine:
                         "request_return")  # fmt: skip
             elif station.kind == "tower":
                 runway = f" runway {say.runway(flight.runway)}" if flight.runway else ""
-                if flight.arrival and flight.arrival.stage == "tower":
+                # Cleared to land already: the calls that ask to land are not offered again.
+                cleared = flight.phase == Phase.LANDING_CLEARED and not flight.touch_and_go
+                if flight.arrival and flight.arrival.stage == "tower" and not cleared:
                     add("Check in", f"established {flight.arrival.named}{runway}", "established")
-                add("Inbound for landing", f"{information}inbound for landing", "inbound")
+                if not cleared:
+                    add("Inbound for landing", f"{information}inbound for landing", "inbound")
                 add("Downwind", f"downwind{runway}", "position_report", position="downwind")
                 add("Final", f"final{runway}", "position_report", position="final")
                 add("Touch and go", "request touch and go", "request_touch_and_go", touch_and_go=True)
