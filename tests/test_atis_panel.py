@@ -31,12 +31,14 @@ def test_a_fine_day_in_europe_and_in_the_united_states(tmp_path):
         "Visibility": "10 km or more",
         "Clouds": "FEW 3,000 ft",
         "Temperature": "15°C · dew point 9°C",
-        "QNH": "1013 hPa",
+        "QNH": "1013 hPa · 29.93 inHg",
     }
     assert not any(row.get("alert") for row in europe)
 
     states = decoded(replace(airport, ident="KXXX"), weather, "B", 0.0)
-    assert rows(states)["Altimeter"] == "29.93 inHg" and rows(states)["Visibility"] == "10 SM" and "QNH" not in rows(states)
+    # The pressure is written in both units everywhere, first the one the controllers there say.
+    assert rows(states)["Altimeter"] == "29.93 inHg · 1013 hPa" and rows(states)["Visibility"] == "10 SM"
+    assert "QNH" not in rows(states)
     assert rows(states)["Information"] == "B · 0000Z"
     clear = decoded(replace(airport, ident="KXXX"), replace(weather, clouds=[], wind_kt=0.4), "B", 0.0)
     assert rows(clear)["Clouds"] == "Sky clear" and rows(clear)["Wind"] == "Calm"
@@ -54,7 +56,7 @@ def test_bad_weather_is_marked(tmp_path):
     assert values["Information"] == "Z · 2359Z" and values["Wind"] == "090° / 18 kt, gusting 31"
     assert values["Visibility"] == "500 m" and values["Weather"] == "Thunderstorm, Rain, Fog"
     assert values["Clouds"] == "BKN 200 ft CB · OVC 4,200 ft" and values["Temperature"] == "-2°C · dew point -3°C"
-    assert values["QNH"] == "987 hPa" and values["Procedures"] == "Low visibility procedures in force"
+    assert values["QNH"] == "987 hPa · 29.17 inHg" and values["Procedures"] == "Low visibility procedures in force"
     assert {row["label"] for row in found if row.get("alert")} == {"Visibility", "Weather", "Clouds", "Procedures"}
     # A gust only a little above the wind is not reported, as in the recording.
     assert rows(decoded(airport, replace(weather, gust_kt=20), "Z", 0.0))["Wind"] == "090° / 18 kt"
@@ -92,5 +94,6 @@ def test_the_app_gets_the_written_atis_with_the_airport(tmp_path, monkeypatch):
     airport = build_state(session, db)["airport"]
     assert airport["ident"] == "EGXX" and airport["atis_letter"]
     written = rows(airport["atis"])
-    assert written["Information"].startswith(f"{airport['atis_letter']} · ") and written["QNH"] == "1013 hPa"
+    assert written["Information"].startswith(f"{airport['atis_letter']} · ") and written["QNH"] == "1013 hPa · 29.91 inHg"
+    assert airport["pressure"] == "QNH 1013 hPa · 29.91 inHg"  # the chip beside the wind says the same
     assert written["Wind"].endswith("/ 10 kt") and "Runways" in written
