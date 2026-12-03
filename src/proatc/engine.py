@@ -32,7 +32,17 @@ from .atis import (
     uses_faa_style,
 )
 from .intents import Intent
-from .navdata import Airport, AirportDB, Station, bearing, distance_nm, expect_station, forget_stations, prefer_airports
+from .navdata import (
+    GROUND_SIDE,
+    Airport,
+    AirportDB,
+    Station,
+    bearing,
+    distance_nm,
+    expect_station,
+    forget_stations,
+    prefer_airports,
+)
 from .taxi import (
     FULL_LENGTH_M,
     INTERSECTION_NEEDS_M,
@@ -70,6 +80,9 @@ READBACK_WORDS = {
     "hold_short": "the runway to hold short of",
     "crossing": "the runway to cross",
 }
+AT_AIRPORT_NM = 2.0  # on the ground this close to an airport's nearest runway is at that airport
+# Calls another airport's controller answers all the same.
+ANSWERED_ANYWHERE = ("radio_check", "request_information", "request_weather", "unable", "report_leaving")
 REPOSITION_NM = 2.0  # on the ground, then on the ground this far away at the next look: the aircraft was moved
 REPOSITION_AIRBORNE_NM = 10.0  # on the ground, then airborne this far away
 ON_RUNWAY_NM = 0.022  # this close to a runway's centreline is on it
@@ -222,6 +235,16 @@ def _taxiway_near(network: TaxiNetwork, taxi: set[int], runway) -> bool:
         if distance_nm(lat, lon, ay + along * dy, (ax + along * dx) / scale) * 1852 <= REACHED_WITHIN_M:
             return True
     return False
+
+
+def _runway_nm(airport: Airport, lat: float, lon: float) -> float:
+    """Distance to the airport's nearest runway: to its ends and its middle."""
+    points = [
+        point
+        for r in airport.runways
+        for point in ((r.lat1, r.lon1), (r.lat2, r.lon2), ((r.lat1 + r.lat2) / 2, (r.lon1 + r.lon2) / 2))
+    ]
+    return min((distance_nm(lat, lon, *point) for point in points), default=99.0)
 
 
 def _squawk(rng: random.Random) -> str:
@@ -911,6 +934,9 @@ class Engine:
     def _decide(
         self, intent: Intent, station: Station, issue: Issue | None, raw: dict, variation: float, callsign: str
     ) -> Reply | None:
+        redirected = self._wrong_airport(intent, station, raw, callsign)
+        if redirected is not None:
+            return redirected
         if station.airport is None or vfr.service(station) not in ("ctaf", "unicom"):
             common = self._common(intent, station, issue, raw, variation, callsign)
             if common is not None:
@@ -1988,6 +2014,36 @@ class Engine:
                 self._charts[ident] = chart.build_chart(airport, self.db.record_lines(airport), self.network(airport))
             return self._charts[ident]
 
+    def standing_at(self, raw: dict, tuned: Airport | None = None) -> Airport | None:
+        """The airport the aircraft is on the ground at, when it has frequencies. None in the air or away from one.
+        Where two lie side by side, or one field is listed twice, it is the one whose frequency is tuned."""
+        if "lat" not in raw or not raw.get("on_ground"):
+            return None
+        if tuned and _runway_nm(tuned, raw["lat"], raw["lon"]) <= AT_AIRPORT_NM:
+            return tuned
+        with self.lock:
+            airport = self._airport_under(raw["lat"], raw["lon"])
+        near = airport is not None and _runway_nm(airport, raw["lat"], raw["lon"]) <= AT_AIRPORT_NM
+        return airport if near and airport.freqs else None
+
+    def _wrong_airport(self, intent: Intent, station: Station, raw: dict, callsign: str) -> Reply | None:
+        """Another airport's delivery, ground or tower gives an aircraft on the ground nothing: it says who to call."""
+        if station.kind not in GROUND_SIDE or intent.intent in ANSWERED_ANYWHERE:
+            return None
+        here = self.standing_at(raw, station.airport)
+        if here is None or here.ident == station.airport.ident:
+            return None
+        wanted = answers.BELONGS.get(intent.intent, station.kind)
+        order = {"tower": ("tower", "ground"), "ground": ("ground", "tower")}.get(wanted, ("delivery", "ground", "tower"))
+        if wanted in ("clearance", "delivery") and self.on_runway(here, raw):
+            order = ("tower", "ground")  # started on the runway: the tower gives the clearance
+        target = next((found for kind in order if (found := self._handoff(here, kind, to_aircraft=True))), None)
+        if target is None:
+            return None  # nobody controls the airport it is at: the neighbour's controller may well help
+        hello = self._greeting(station)
+        text = f"{callsign}, {hello}you are at {here.spoken_name}, contact {target[0]} {target[1]}"
+        return Reply(text, {"frequency": target[2]})
+
     def _airport_under(self, lat: float, lon: float) -> Airport | None:
         """The airport the aircraft is standing on: the one whose runway is nearest, not whose reference point is."""
         cached = self._map_airport
@@ -1995,12 +2051,9 @@ class Engine:
             return cached[2]
         best, best_nm = None, 99.0
         for _, airport in self.db.nearest(lat, lon, 5, 6):
-            for runway in airport.runways:
-                middle = ((runway.lat1 + runway.lat2) / 2, (runway.lon1 + runway.lon2) / 2)
-                for point in ((runway.lat1, runway.lon1), (runway.lat2, runway.lon2), middle):
-                    gap = distance_nm(lat, lon, *point)
-                    if gap < best_nm:
-                        best, best_nm = airport, gap
+            gap = _runway_nm(airport, lat, lon)
+            if gap < best_nm:
+                best, best_nm = airport, gap
         self._map_airport = (lat, lon, best)
         return best
 

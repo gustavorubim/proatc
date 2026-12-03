@@ -412,7 +412,9 @@ def build_state(session: Session, db: AirportDB) -> dict:
             "station": listened.callsign if listened else None,
             "kind": listened.kind if listened else None,
         }
+    # On the ground: the airport the aircraft is at, whatever the radio was left on.
     airport = station.airport if station else None
+    airport = session.engine.standing_at(raw, airport) or airport
     if airport is None and "lat" in raw:
         airport = airport_to_list(session, db, raw)
     centre = getattr(db, "centers", None)
