@@ -251,7 +251,7 @@ Two things use it.
 uv run proatc verify-flights --flights 1000
 ```
 
-It prints the problems grouped by kind with example flights. To see one flight's radio work:
+Every 25 flights it says how far it is, how many had a problem, and how long is left. At the end it prints the problems grouped by kind with example flights. To see one flight's radio work:
 
 ```bash
 uv run proatc verify-flights --show KBOS-KIAD
