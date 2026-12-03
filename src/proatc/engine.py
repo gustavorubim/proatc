@@ -56,7 +56,7 @@ from .taxi import (
     route_to_runway,
     use_airport_runway_names,
 )
-from .vectors import locate
+from .vectors import established, locate
 
 READBACK_WAIT_S = 30  # how long an instruction waits for a readback before it is repeated
 # With nothing ahead and the runway clear a tower clears an arrival to land well out, often on first contact; with
@@ -94,6 +94,7 @@ HOLDING_SHORT_NM = 0.075  # stopped this close to a runway to be crossed: holdin
 CROSSING_FINAL_NM = 3.0  # an aircraft on final this close in keeps a crossing waiting
 ON_STAND_NM = 0.03  # this close to a stand (55 m) is on it
 REACHABLE_TRIES = 12  # stands tried for one the taxiways reach
+CLIMBING_FPM = 300  # faster up than this is climbing: not on final, nor coming back to land
 RELEASE_DEPARTURE_NM = 25  # the tower hands a departure on within this distance (its own range is 30)
 
 
@@ -122,6 +123,7 @@ class Reply:
 @dataclass
 class Flight:
     phase: Phase = Phase.PARKED
+    said_rules: str | None = None  # "VFR" or "IFR" as the pilot last said it, cleared or not
     rules: str | None = None
     destination: str | None = None
     squawk: str | None = None
@@ -874,8 +876,10 @@ class Engine:
         return False
 
     def _uncleared(self, airport: Airport) -> bool:
-        """Filed from this airport, and given no clearance yet, not even a V F R one."""
+        """Filed from this airport, and given no clearance yet, not even a V F R one. Not a pilot who said V F R."""
         flight, plan = self.flight, self.flight.plan
+        if flight.said_rules == "VFR":
+            return False
         if flight.rules is not None or plan is None or not plan.destination or plan.destination.upper() == airport.ident:
             return False
         return (plan.origin or airport.ident).upper() == airport.ident  # a plan typed in may have no origin
@@ -956,6 +960,7 @@ class Engine:
     def _decide(
         self, intent: Intent, station: Station, issue: Issue | None, raw: dict, variation: float, callsign: str
     ) -> Reply | None:
+        self.flight.said_rules = intent.flight_rules or self.flight.said_rules
         redirected = self._wrong_airport(intent, station, raw, callsign)
         if redirected is not None:
             return redirected
@@ -1596,20 +1601,48 @@ class Engine:
         return None
 
     def _not_this_towers(self, station: Station, raw: dict, callsign: str, hello: str) -> Reply | None:
-        """An instrument flight that checks in with a tower instead of the controller it was sent to, or with the tower
-        it took off from, is sent on: checking in is not asking to land there."""
+        """An instrument flight on its way somewhere else that checks in with a tower instead of the controller it was
+        sent to, or with the tower it took off from, is sent on: checking in is not asking to land there."""
+        from .radio import who_answers
+
         flight, airport = self.flight, station.airport
+        going = flight.plan.destination if flight.plan else None
+        if going == airport.ident or (flight.arrival and flight.arrival.airport == airport.ident) or self._on_final(airport, raw):
+            return None  # arriving here
         told = flight.next_contact
         if flight.next_frequency and told and not told[1].startswith(f"{station.callsign} "):
-            return Reply(f"{callsign}, {hello}contact {told[1]}", {"frequency": flight.next_frequency})
-        going = flight.plan.destination if flight.plan else None
-        if airport.ident != flight.origin_ident or going in (None, airport.ident) or flight.arrival or flight.diverting:
+            # Still the one to call only where it can be reached: a hand-off the pilot never made is not forgotten.
+            reached = who_answers(self.db, round(float(flight.next_frequency) * 1000), raw)
+            if reached is not None and told[1].startswith(f"{reached.callsign} "):
+                return Reply(f"{callsign}, {hello}contact {told[1]}", {"frequency": flight.next_frequency})
+        if airport.ident != flight.origin_ident or going is None or flight.arrival or flight.diverting:
+            return None
+        if not self._flying_out(airport, raw):
             return None
         target = ifr.after_takeoff(self, airport, raw)
         if target is None:
             return None
         flight.told_departure = True
         return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]}", {"frequency": target[2]})
+
+    def _on_final(self, airport: Airport, raw: dict) -> bool:
+        """On the extended centreline of one of the airport's runways or turning onto it, and not climbing away."""
+        if "lat" not in raw or raw.get("vs_fpm", 0.0) > CLIMBING_FPM:
+            return False
+        for runway in airport.runways:
+            for ident, course in runway.ends():
+                off = abs((raw.get("heading_true", course) - course + 180) % 360 - 180)
+                if off <= 90 and established(locate(raw["lat"], raw["lon"], self._threshold(airport, ident), course)):
+                    return True
+        return False
+
+    @staticmethod
+    def _flying_out(airport: Airport, raw: dict) -> bool:
+        """Climbing, or flying away from the airport: not coming back to it."""
+        if "lat" not in raw or "heading_true" not in raw or raw.get("vs_fpm", 0.0) > CLIMBING_FPM:
+            return True
+        back = bearing(raw["lat"], raw["lon"], airport.lat, airport.lon)
+        return abs((raw["heading_true"] - back + 180) % 360 - 180) > 90
 
     def _landing_runway(self, airport: Airport, issue: Issue | None, raw: dict, intent: Intent) -> str | None:
         """The runway the pilot asked for; the one the approach brought the flight to; the one already given or named;

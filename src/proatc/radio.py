@@ -7,7 +7,7 @@ import threading
 
 import numpy as np
 
-from . import chatter, navdata, partyline
+from . import centers, chatter, navdata, partyline
 from . import phraseology as say
 from .atis import AtisBook, runways_in_use, uses_faa_style
 from .clock import REAL, Clock
@@ -60,6 +60,20 @@ def station_on(db: AirportDB, khz: int, state: dict) -> Station | None:
     chosen = kept or planned or found[0]
     navdata.TALKING_TO[khz] = chosen.key
     return chosen
+
+
+def who_answers(db: AirportDB, khz: int, state: dict) -> Station | None:
+    """`station_on`, without the asking changing who answers there next."""
+    memories = (navdata.TALKING_TO, navdata._HELD, centers._HELD)
+    before = [memory.get(khz) for memory in memories]
+    try:
+        return station_on(db, khz, state)
+    finally:
+        for memory, kept in zip(memories, before, strict=True):
+            if kept is None:
+                memory.pop(khz, None)
+            else:
+                memory[khz] = kept
 
 
 def observe(db: AirportDB, airport, state: dict) -> Weather | None:

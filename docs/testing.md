@@ -405,7 +405,7 @@ Engine faults found and fixed, each with a test:
 - a flight with a filed plan and no clearance was cleared for takeoff; a controller who gives clearances now gives it first, any other says who to call, and after a taxi the clearance keeps the runway the flight taxied to;
 - on its stand, the same flight was given push or taxi by a controller who does not give clearances; it is now told who to call for its clearance;
 - the tower cleared an aircraft on its stand for takeoff; it now sends it to ground for taxi, or gives the taxi itself where there is no ground controller;
-- a departure that checked in again with the tower it had left, or with a tower it had not been sent to, was cleared to land; it is now sent on to the right controller;
+- a departure that checked in again with the tower it had left, or with a tower it had not been sent to, was cleared to land; it is now sent on to the right controller, unless it is arriving there or on final, or that controller can no longer be reached;
 - a controller asked for a clearance or a taxi at an airport with no delivery or no ground controller did not say who to call.
 
 | `verify-flights --mistakes --flights 300`, real X-Plane data | Before the fixes | After |

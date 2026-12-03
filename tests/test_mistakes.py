@@ -218,6 +218,61 @@ def test_a_departure_that_checks_in_with_the_tower_again_is_not_cleared_to_land(
     assert "two seven" in call(home, TOWER, "inbound", (51.0, -0.9), **flying)
 
 
+FINAL = {"on_ground": 0, "agl_m": 300.0, "elevation_m": 330.0, "groundspeed_ms": 70.0, "heading_true": 270.0, "vs_fpm": -700.0}
+CLIMBING = {"on_ground": 0, "agl_m": 600.0, "elevation_m": 630.0, "groundspeed_ms": 90.0, "heading_true": 270.0, "vs_fpm": 1800.0}
+
+
+def sent_to_departure(home):
+    """Cleared, in the air, and told to contact departure, which the pilot does not do."""
+    call(home, DELIVERY, "request_clearance")
+    assert "contact Home Departure" in call(home, TOWER, "check_in", (51.0, -1.06), **CLIMBING)
+
+
+def test_an_arrival_that_never_called_departure_is_answered_by_its_destinations_tower(home):
+    sent_to_departure(home)
+    assert "runway two seven, cleared to land" in call(home, 118900, "check_in", (55.0, -0.89), **FINAL)
+
+
+def test_another_tower_far_from_the_controller_it_was_sent_to_does_not_send_a_flight_back_there(home):
+    sent_to_departure(home)
+    text = call(home, 118300, "check_in", (53.1, -1.2), **FINAL)  # 130 miles on: departure is out of range
+    assert "Home Departure" not in text
+
+
+def test_back_on_final_where_it_took_off_a_flight_is_answered_by_the_tower(home):
+    sent_to_departure(home)
+    assert "runway two seven, cleared to land" in call(home, TOWER, "check_in", (51.0, -0.89), **FINAL)
+
+
+def test_back_on_final_without_a_hand_off_a_flight_is_answered_by_the_tower(home):
+    call(home, DELIVERY, "request_clearance")
+    assert "runway two seven, cleared to land" in call(home, TOWER, "check_in", (51.0, -0.89), **FINAL)
+
+
+@pytest.mark.parametrize("plain_after", [False, True])
+def test_a_pilot_who_says_visual_gets_no_instrument_clearance(home, plain_after):
+    departing(home, "EGTT")
+    stand, holding = (52.9905, -1.001), (53.0005, -0.98)
+    db, engine = home
+
+    def said(name, where, **rules):
+        raw = {**taxiing(*where), "groundspeed_ms": 0.0, "com1_khz": 118300}
+        reply = engine.handle(Intent(name, **rules), current_station(db, raw)[1], ISSUE, raw)
+        engine.flight.pending = None  # read back
+        return reply.text
+
+    assert "push back" in said("request_pushback", stand, flight_rules="VFR")
+    assert "taxi to holding point" in said("request_taxi", stand, flight_rules="VFR")
+    assert "cleared for takeoff" in said("ready_for_departure", holding, **({} if plain_after else {"flight_rules": "VFR"}))
+
+
+def test_visual_at_a_ground_controller_that_does_not_give_clearances(home):
+    db, engine = home
+    for name, wanted in (("request_pushback", "push back"), ("request_taxi", "taxi to holding point")):
+        raw = {**taxiing(*STAND), "groundspeed_ms": 0.0, "com1_khz": GROUND}
+        assert wanted in engine.handle(Intent(name, flight_rules="VFR"), current_station(db, raw)[1], ISSUE, raw).text
+
+
 def test_an_approach_controller_asked_for_taxi_sends_the_flight_to_the_tower_where_there_is_no_ground(home):
     home[1].set_plan(None)
     for khz in (126500, 127300):

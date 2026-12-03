@@ -14,9 +14,8 @@ from __future__ import annotations
 
 import re
 
-from . import navdata
 from . import phraseology as say
-from .radio import current_station
+from .radio import who_answers
 
 DIGIT = "(?:zero|one|two|three|four|five|six|seven|eight|niner)"
 FREQUENCY = rf"({DIGIT}(?: {DIGIT})* decimal {DIGIT}(?: {DIGIT})*)"
@@ -116,14 +115,7 @@ class ReplyWatch:
                 self.problem("a frequency given is not answered by that controller", f"{who} answers: {text}")
 
     def answering(self, raw: dict, khz: int):
-        """Who answers on a frequency where the aircraft is, without the asking changing who does."""
-        talking, held = dict(navdata.TALKING_TO), dict(navdata._HELD)
-        try:
-            return current_station(self.engine.db, {**raw, "com1_khz": khz})[1]
-        finally:
-            for kept, before in ((navdata.TALKING_TO, talking), (navdata._HELD, held)):
-                kept.clear()
-                kept.update(before)
+        return who_answers(self.engine.db, khz, raw)
 
     def _repeated(self, station, text: str) -> None:
         now = self.engine.now()
