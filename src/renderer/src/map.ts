@@ -2,7 +2,7 @@
 // The engine sends metres east and north; on screen, y runs down, so north is negated here and nowhere else.
 // The traffic map gets latitudes and longitudes: project() turns them into the same metres east and north.
 
-import type { Chart, TaxiView, TrafficTarget, TrafficView } from '../../shared/protocol'
+import type { Chart, RoutePoint, RouteProgress, TaxiView, TrafficTarget, TrafficView } from '../../shared/protocol'
 
 export interface Box {
   x: number
@@ -310,8 +310,13 @@ export function seenRunwaysText(airport: string, seen: TrafficView['status']['ru
   return `${airport} real traffic: ${parts.join(', ')} (${count})`
 }
 
+/** What the map says in place of the feed's state while real-world traffic is switched off. */
+export const TRAFFIC_OFF =
+  'Real-world traffic is off: no real aircraft are shown. To switch it on: Settings, Controllers'
+
 /** The traffic map's caption: where the aircraft come from and how fresh they are, then anything worth a line. */
 export function trafficCaption(status: TrafficView['status']): CaptionLine[] {
+  if (status.off) return [{ text: TRAFFIC_OFF, tone: 'plain' }]
   const first = [status.recorded ? 'Saved feed' : 'Real traffic']
   if (status.age_s === null) {
     if (!status.error) first.push('waiting for the first answer')
@@ -334,11 +339,17 @@ export function trafficCaption(status: TrafficView['status']): CaptionLine[] {
 
 // ---- what the traffic map draws under the aircraft ----
 
-export type LayerName = 'terrain' | 'water' | 'borders' | 'airspace' | 'cities'
+export type LayerName = 'route' | 'terrain' | 'water' | 'borders' | 'airspace' | 'cities'
 export type Layers = Record<LayerName, boolean>
 
 /** In the order of the switches. Airspace starts off: around a large city its outlines are many. */
 export const LAYERS: { name: LayerName; label: string; title: string; on: boolean }[] = [
+  {
+    name: 'route',
+    label: 'Route',
+    title: 'Your flight plan, waypoint by waypoint, and how you are following it',
+    on: true
+  },
   { name: 'terrain', label: 'Terrain', title: 'The ground, from the scenery of your X-Plane', on: true },
   { name: 'water', label: 'Water', title: 'The sea, lakes and wide rivers', on: true },
   { name: 'borders', label: 'Borders', title: 'Countries, states and provinces', on: true },
@@ -346,7 +357,10 @@ export const LAYERS: { name: LayerName; label: string; title: string; on: boolea
   { name: 'cities', label: 'Cities', title: 'The names of cities and towns (Natural Earth)', on: true }
 ]
 
-/** The switches the map shows: a layer this X-Plane has no files for is not offered. The cities come with the app. */
+/**
+ * The switches the map shows: a layer this X-Plane has no files for is not offered, nor the route while there is
+ * no flight plan. The cities come with the app.
+ */
 export function offeredLayers(has: TrafficView['layers']): typeof LAYERS {
   return LAYERS.filter(({ name }) => name === 'cities' || has?.[name] === true)
 }
@@ -528,4 +542,148 @@ export function placesShown(
     if (!crowded) shown.push({ ...place, at })
   }
   return shown
+}
+
+// ---- the flight plan on the traffic map ----
+
+/**
+ * The points to ask the engine for: the id of the route the engine says is flown, when the points here are not
+ * that route's; nothing when they are, or when there is no route. The engine sends the points only when asked.
+ */
+export function routeWanted(following: RouteProgress | null | undefined, have: { id: string } | null): string {
+  return following && following.id && have?.id !== following.id ? following.id : ''
+}
+
+/** A leg longer than this is drawn bent, as it is flown: the shortest way, which is no straight line on this map. */
+const STRAIGHT_NM = 60
+
+/** The places along the shortest way between two others, about every `STRAIGHT_NM`: not the two themselves. */
+export function between(from: LatLon, to: LatLon): LatLon[] {
+  const vector = ({ lat, lon }: LatLon): [number, number, number] => {
+    const [a, b] = [(lat * Math.PI) / 180, (lon * Math.PI) / 180]
+    return [Math.cos(a) * Math.cos(b), Math.cos(a) * Math.sin(b), Math.sin(a)]
+  }
+  const [a, b] = [vector(from), vector(to)]
+  const angle = Math.acos(Math.min(Math.max(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1), 1))
+  const parts = Math.ceil((angle * 180 * 60) / Math.PI / STRAIGHT_NM)
+  const found: LatLon[] = []
+  for (let part = 1; part < parts; part += 1) {
+    const [p, q] = [Math.sin((1 - part / parts) * angle), Math.sin((part / parts) * angle)]
+    const [x, y, z] = [p * a[0] + q * b[0], p * a[1] + q * b[1], p * a[2] + q * b[2]]
+    found.push({ lat: (Math.atan2(z, Math.hypot(x, y)) * 180) / Math.PI, lon: (Math.atan2(y, x) * 180) / Math.PI })
+  }
+  return found
+}
+
+/**
+ * The route as two lines on the map, in screen coordinates: the legs behind the aircraft, and the ones ahead,
+ * from the start of the leg being flown. `next`: which point is being flown to; null draws all of it as ahead.
+ */
+export function routeLines(points: RoutePoint[], next: number | null, centre: LatLon): { flown: XY[]; ahead: XY[] } {
+  const places = points.map(([, lat, lon]) => ({ lat, lon }))
+  const line = (part: LatLon[]): XY[] =>
+    part
+      .flatMap((place, index) => (index === 0 ? [place] : [...between(part[index - 1], place), place]))
+      .map((place) => screen(project(place, centre)))
+  const from = Math.min(Math.max((next ?? 0) - 1, 0), Math.max(points.length - 1, 0))
+  return { flown: from > 0 ? line(places.slice(0, from + 1)) : [], ahead: line(places.slice(from)) }
+}
+
+/** An SVG polyline through points already in screen coordinates. */
+export function screenLine(points: XY[]): string {
+  return points.map(([x, y]) => `${Math.round(x)},${Math.round(y)}`).join(' ')
+}
+
+export interface RouteMark {
+  /** Its place among the route's points. */
+  index: number
+  name: string
+  kind: RoutePoint[3]
+  at: XY
+  /** Behind the aircraft, the one being flown to, or further on. */
+  when: 'flown' | 'next' | 'ahead'
+  /** Whether its name is written. */
+  named: boolean
+}
+
+/**
+ * The waypoints in view, each with whether its name is written. Zoomed out, names would lie on top of each
+ * other: the waypoint being flown to is named first, then the ones ahead in the order they come, then the ones
+ * behind, the latest first; a name that would be written over one already chosen is left out, and no more than
+ * `most` are written. `written`: names the map already writes there (an airport's code). `unit`: metres in a pixel.
+ */
+export function routeMarks(
+  points: RoutePoint[],
+  next: number | null,
+  box: Box,
+  centre: LatLon,
+  unit: number,
+  written: ReadonlySet<string> = new Set(),
+  most = 40
+): RouteMark[] {
+  const marks: RouteMark[] = []
+  points.forEach(([name, lat, lon, kind], index) => {
+    const at = screen(project({ lat, lon }, centre))
+    if (!inBox(box, at)) return
+    const when = next === null || index > next ? 'ahead' : index === next ? 'next' : 'flown'
+    marks.push({ index, name, kind, at, when, named: false })
+  })
+  const rank = (mark: RouteMark): number =>
+    mark.when === 'next' ? -1 : mark.when === 'ahead' ? mark.index : 2 * points.length - mark.index
+  const wide = (name: string): number => (name.length * 6.5 + 12) * unit
+  const chosen: RouteMark[] = []
+  for (const mark of [...marks].sort((a, b) => rank(a) - rank(b))) {
+    if (chosen.length >= most) break
+    if (!mark.name || written.has(mark.name)) continue
+    const crowded = chosen.some(
+      (other) =>
+        Math.abs(other.at[1] - mark.at[1]) < 12 * unit &&
+        other.at[0] - 4 * unit < mark.at[0] + wide(mark.name) &&
+        mark.at[0] - 4 * unit < other.at[0] + wide(other.name)
+    )
+    if (crowded) continue
+    mark.named = true
+    chosen.push(mark)
+  }
+  return marks
+}
+
+/**
+ * Whether a name may be written at a place without covering the name of a waypoint. `from` and `to`: the corners of
+ * the name, in pixels right of and below the place; `unit`: metres in a pixel. The route is what the pilot is
+ * following, so the names of cities and of airports off it give way.
+ */
+export function clearOfRoute(marks: RouteMark[], at: XY, from: XY, to: XY, unit: number): boolean {
+  return !marks.some((mark) => {
+    if (!mark.named) return false
+    const right = (mark.at[0] - at[0]) / unit
+    const below = (mark.at[1] - at[1]) / unit
+    // A waypoint's mark and its name: from just left of it to the end of the name, the name above the line.
+    return (
+      from[0] < right + 9 + mark.name.length * 6.5 && to[0] > right - 5 && from[1] < below + 4 && to[1] > below - 14
+    )
+  })
+}
+
+/** A distance as the readout writes it: "3.8 nm" close in, "136 nm" further out. */
+function miles(nm: number): string {
+  return `${nm < 20 ? nm.toFixed(1) : Math.round(nm)} nm`
+}
+
+/**
+ * How the flight is following its plan, in a line or two: the waypoint being flown to and how far it is, then
+ * how far to which side of the track the aircraft is, or why that is not said.
+ */
+export function routeReadout(route: RouteProgress): string[] {
+  const lines: string[] = []
+  if (route.next !== null && route.to_next_nm !== null) {
+    lines.push(`Next ${route.to || 'waypoint'} · ${miles(route.to_next_nm)}`)
+  }
+  if (route.note === 'direct') lines.push(`Direct to ${route.to || 'it'}`)
+  else if (route.note === 'vectors') lines.push('On a heading from the controller')
+  else if (route.note === 'deviating') lines.push('Off the route around weather')
+  else if (route.off_nm !== null) {
+    lines.push(route.side ? `${route.off_nm.toFixed(1)} nm ${route.side} of track` : 'On track')
+  }
+  return lines
 }

@@ -9,6 +9,7 @@
   --tan: #eac6a5;
   --green: #7fd6a8;
   --red: #ff7a70;
+  --route: #e89bf0;
   --mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'SF Mono', monospace;
   --display: 'Nunito Variable', 'Segoe UI', system-ui, sans-serif;
   --sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
@@ -1302,6 +1303,58 @@ input[type='range'] {
   font-size: 10px;
   font-weight: 700;
   stroke-width: 3px;
+}
+
+/* The flight plan: the legs ahead bright, the ones behind faint; a small mark at each waypoint, the next one larger. */
+.tmap-route-ahead,
+.tmap-route-flown {
+  fill: none;
+  stroke: var(--route);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.tmap-route-flown {
+  stroke-width: 1.5px;
+  opacity: 0.35;
+}
+
+.tmap-waypoint-mark {
+  fill: #171a21;
+  stroke: var(--route);
+  stroke-width: 1.3px;
+  stroke-linejoin: round;
+}
+
+.tmap-waypoint-name {
+  fill: var(--route);
+}
+
+.tmap-waypoint-flown {
+  opacity: 0.45;
+}
+
+.tmap-waypoint-next .tmap-waypoint-mark {
+  fill: var(--route);
+}
+
+.tmap-waypoint-next .tmap-waypoint-name {
+  font-weight: 700;
+  font-size: 11px;
+}
+
+/* How the flight is following its plan: under the caption, in the route's colour. */
+.tmap-readout {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid var(--line);
+  color: var(--route);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  pointer-events: auto;
 }
 
 /* An aircraft: a real one filled, one of the sim's own hollow; the colour says what it is to the controller. */

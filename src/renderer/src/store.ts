@@ -7,6 +7,7 @@ import type {
   EngineState,
   FlightReview,
   MapLines,
+  MapRoute,
   MapTile,
   SoundCheckEvent,
   Suggestion
@@ -39,6 +40,8 @@ export interface Store {
   /** What the traffic map draws under the aircraft, as the engine has sent it: tiles by 'lat,lon', and the lines. */
   mapTiles: Record<string, KeptTile>
   mapLines: MapLines | null
+  /** The points of the flight plan, as the engine sent them last. */
+  mapRoute: MapRoute | null
   /** A browser on another device: 'ask' for the pairing code, 'wrong' when the engine refused it. */
   pairing: 'no' | 'ask' | 'wrong'
   /** The sound check while it runs, and its outcome until it is closed. */
@@ -67,6 +70,7 @@ export const initialStore: Store = {
   chart: null,
   mapTiles: {},
   mapLines: null,
+  mapRoute: null,
   phrase: null,
   pairing: 'no',
   soundCheck: null,
@@ -206,6 +210,8 @@ export function reduce(store: Store, action: Action): Store {
       return { ...store, mapTiles: withTile(store.mapTiles, message) }
     case 'map_lines':
       return { ...store, mapLines: message }
+    case 'map_route':
+      return { ...store, mapRoute: message }
     case 'capture':
       return store
     case 'sound_check':

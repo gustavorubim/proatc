@@ -40,10 +40,12 @@ def a_session(tmp_path, monkeypatch, feed=None):
     return session, db, state
 
 
-def test_the_window_gets_no_traffic_map_while_real_traffic_is_off(tmp_path, monkeypatch):
+def test_while_real_traffic_is_off_the_map_has_no_real_aircraft_and_says_so(tmp_path, monkeypatch):
     session, db, _ = a_session(tmp_path, monkeypatch)
     state = build_state(session, db)
-    assert state["traffic"] is None
+    assert state["traffic"]["status"]["off"] is True and state["traffic"]["status"]["attribution"] == ""
+    assert [target["id"] for target in state["traffic"]["targets"]] == ["sim1"]  # the sim's own, as before
+    assert session.real_traffic is None  # drawing the map does not switch the feed on (tests/test_route_map.py)
     assert state["settings"]["values"]["atc"]["real_traffic"] is False  # off unless switched on
 
 

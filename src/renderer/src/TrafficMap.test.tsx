@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { MapLines, TrafficTarget, TrafficView } from '../../shared/protocol'
+import type { MapLines, MapRoute, RouteProgress, TrafficTarget, TrafficView } from '../../shared/protocol'
+import { TRAFFIC_OFF } from './map'
 import type { KeptTile } from './store'
 import { TrafficMap } from './TrafficMap'
 
@@ -259,5 +260,142 @@ describe('what the traffic map draws under the aircraft', () => {
     const markup = renderToStaticMarkup(<TrafficMap view={everything} />)
     for (const gone of ['tmap-ground', 'tmap-water', 'tmap-border', 'tmap-airspace']) expect(markup).not.toContain(gone)
     expect(markup.match(/class="tmap-target /g)).toHaveLength(8)
+  })
+})
+
+describe('the flight plan on the traffic map', () => {
+  // From Testfield out to the west by three waypoints to a runway; the aircraft is past the first of them.
+  const route: MapRoute = {
+    type: 'map_route',
+    id: 'abc',
+    points: [
+      ['KTST', 47.45, -122.31, 'airport'],
+      ['ALFAX', 47.48, -122.45, 'sid'],
+      ['BRAVO', 47.52, -122.6, 'route'],
+      ['CHARL', 47.56, -122.75, 'star'],
+      ['RW07', 47.58, -122.85, 'runway'],
+      ['FARWY', 55, -110, 'route'] // not in view
+    ]
+  }
+  const following: RouteProgress = {
+    id: 'abc',
+    next: 2,
+    to: 'BRAVO',
+    to_next_nm: 4.2,
+    off_nm: 0.6,
+    side: 'right',
+    note: ''
+  }
+  const planned: TrafficView = { ...view, layers: { route: true }, route: following }
+  const left = (layers: Record<string, boolean>): void => {
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(layers), setItem: () => undefined })
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('draws the route through its waypoints, the part flown fainter than the part ahead', () => {
+    const markup = renderToStaticMarkup(<TrafficMap view={planned} route={route} airport="KTST" />)
+    expect(markup.match(/<polyline class="tmap-route-flown"/g)).toHaveLength(1)
+    expect(markup.match(/<polyline class="tmap-route-ahead"/g)).toHaveLength(1)
+    const points = (name: string): number =>
+      (markup.match(new RegExp(`class="${name}" points="([^"]*)"`))?.[1] ?? '').split(' ').length
+    expect(points('tmap-route-flown')).toBe(2) // the airport and the first waypoint
+    expect(points('tmap-route-ahead')).toBeGreaterThan(5) // the leg being flown and the rest, the long one bent
+    // Under the aircraft, over the ground: after the rings, before the first aircraft.
+    expect(markup.indexOf('tmap-route-ahead')).toBeGreaterThan(markup.indexOf('tmap-ring'))
+    expect(markup.indexOf('tmap-route-ahead')).toBeLessThan(markup.indexOf('class="tmap-target '))
+    expect(markup).toContain('>Route</span>') // and in the legend
+  })
+
+  it('marks each waypoint in view with its name, and the one being flown to as the next', () => {
+    const markup = renderToStaticMarkup(<TrafficMap view={planned} route={route} airport="KTST" />)
+    expect(markup.match(/class="tmap-waypoint tmap-waypoint-/g)).toHaveLength(5) // the far one is out of view
+    expect(markup.match(/class="tmap-waypoint tmap-waypoint-flown"/g)).toHaveLength(2)
+    expect(markup.match(/class="tmap-waypoint tmap-waypoint-next"/g)).toHaveLength(1)
+    expect(markup.match(/class="tmap-waypoint tmap-waypoint-ahead"/g)).toHaveLength(2)
+    expect(markup).toContain('<title>BRAVO: your next waypoint</title>')
+    for (const name of ['ALFAX', 'BRAVO', 'CHARL', 'RW07']) {
+      expect(markup).toContain(`class="tmap-text tmap-waypoint-name" x="7" y="-4">${name}</text>`)
+    }
+    expect(markup).not.toContain('FARWY')
+    // The airport writes its own code: the route does not write it a second time.
+    expect(markup.match(/>KTST<\/text>/g)).toHaveLength(1)
+  })
+
+  it('reads out the next waypoint, its distance and the distance off the track', () => {
+    const markup = renderToStaticMarkup(<TrafficMap view={planned} route={route} />)
+    expect(markup).toContain('class="tmap-readout"')
+    expect(markup).toContain('<div>Next BRAVO · 4.2 nm</div>')
+    expect(markup).toContain('<div>0.6 nm right of track</div>')
+    const direct = { ...planned, route: { ...following, off_nm: null, side: '' as const, note: 'direct' as const } }
+    expect(renderToStaticMarkup(<TrafficMap view={direct} route={route} />)).toContain('<div>Direct to BRAVO</div>')
+  })
+
+  it('draws nothing of the route until its points are here, and nothing of another route', () => {
+    const waiting = renderToStaticMarkup(<TrafficMap view={planned} />)
+    expect(waiting).not.toContain('tmap-route-ahead')
+    expect(waiting).not.toContain('tmap-waypoint')
+    expect(waiting).toContain('Next BRAVO · 4.2 nm') // the readout does not wait for them
+    const stale = renderToStaticMarkup(<TrafficMap view={planned} route={{ ...route, id: 'older' }} />)
+    expect(stale).not.toContain('tmap-route-ahead') // the plan changed: the old line is not drawn under the new numbers
+  })
+
+  it('draws no route when the switch is off, and none without a flight plan', () => {
+    left({ route: false })
+    const off = renderToStaticMarkup(<TrafficMap view={planned} route={route} />)
+    for (const gone of ['tmap-route', 'tmap-waypoint', 'tmap-readout', '>Route</span>']) expect(off).not.toContain(gone)
+    expect(off.match(/class="tmap-target /g)).toHaveLength(8)
+    vi.unstubAllGlobals()
+    for (const none of [view, { ...view, layers: { route: false }, route: null }]) {
+      const markup = renderToStaticMarkup(<TrafficMap view={none} route={route} />)
+      for (const gone of ['tmap-route', 'tmap-waypoint', 'tmap-readout']) expect(markup).not.toContain(gone)
+    }
+  })
+})
+
+describe('the map while real-world traffic is switched off', () => {
+  const off: TrafficView = {
+    ...view,
+    status: {
+      off: true,
+      source: '',
+      attribution: '',
+      recorded: false,
+      count: 0,
+      age_s: null,
+      error: '',
+      radius_nm: 40,
+      requests_left: null,
+      waiting: {},
+      runways: {}
+    },
+    targets: view.targets.filter((one) => one.sim)
+  }
+  const markup = renderToStaticMarkup(<TrafficMap view={off} airport="KTST" runways={['34']} />)
+
+  it('says that it is off and where to switch it on, and waits for no answer', () => {
+    expect(markup).toContain(TRAFFIC_OFF)
+    expect(markup).not.toContain('Real traffic ·')
+    expect(markup).not.toContain('waiting for the first answer')
+    expect(markup).not.toContain('requests left')
+  })
+
+  it('still shows the aircraft, the airports, the sim’s own aircraft and the finals', () => {
+    expect(markup).toContain('class="map-aircraft"')
+    expect(markup.match(/class="tmap-target /g)).toHaveLength(1)
+    expect(markup).toContain('tmap-sim')
+    expect(markup).toContain('>KTST</text>')
+    expect(markup.match(/class="tmap-final"/g)).toHaveLength(1)
+    expect(markup).toContain('>Layers</button>')
+  })
+
+  it('has no real aircraft in its legend, and credits no feed', () => {
+    expect(markup).toContain('One of X-Plane&#x27;s own aircraft')
+    expect(markup).not.toContain('A real aircraft, from the live feed')
+    expect(markup).not.toContain('Left out')
+    expect(markup).not.toContain('tmap-credit')
+    expect(markup).not.toContain('adsb.lol')
   })
 })
