@@ -1,5 +1,5 @@
 import { type PointerEvent, type WheelEvent, useEffect, useRef, useState } from 'react'
-import type { Command, MapLines, TrafficTarget, TrafficView } from '../../shared/protocol'
+import type { Command, MapLines, MapRoute, TrafficTarget, TrafficView } from '../../shared/protocol'
 import {
   type LatLon,
   type LayerName,
@@ -11,6 +11,7 @@ import {
   MIN_TRAFFIC_SPAN_M,
   centred,
   clampSpan,
+  clearOfRoute,
   degreesPath,
   degreesTransform,
   finalLines,
@@ -26,8 +27,13 @@ import {
   rangeRings,
   reach,
   ringStep,
+  routeLines,
+  routeMarks,
+  routeReadout,
+  routeWanted,
   savedLayers,
   screen,
+  screenLine,
   showsIdent,
   targetLabel,
   targetTitle,
@@ -67,6 +73,7 @@ const ASK_AGAIN_MS = 15000
 
 type TilesCommand = Extract<Command, { cmd: 'map_tiles' }>
 type LinesCommand = Extract<Command, { cmd: 'map_lines' }>
+type RouteCommand = Extract<Command, { cmd: 'map_route' }>
 
 function layersAsLeft(): Layers {
   try {
@@ -119,8 +126,9 @@ function Swatch({ look }: { look: string }) {
 
 /**
  * The aircraft around the user's, from above, north up: real ones from the feed and the sim's own, with the
- * airports nearby and the finals of the runways in use. Under them, each with a switch: the ground, the water,
- * borders and airspace from X-Plane's own files, and the names of cities.
+ * airports nearby and the finals of the runways in use. Under them, each with a switch: the flight plan, the
+ * ground, the water, borders and airspace from X-Plane's own files, and the names of cities. With real-world
+ * traffic off it is the same map without the real aircraft, and says so.
  */
 export function TrafficMap({
   view,
@@ -129,6 +137,7 @@ export function TrafficMap({
   onAirport,
   tiles = NO_TILES,
   lines = null,
+  route = null,
   onAsk
 }: {
   view: TrafficView
@@ -142,8 +151,10 @@ export function TrafficMap({
   tiles?: Record<string, KeptTile>
   /** The borders and the airspace the engine sent last. */
   lines?: MapLines | null
-  /** Asks the engine for tiles and lines. Without it the map draws only what it was given. */
-  onAsk?: (command: TilesCommand | LinesCommand) => void
+  /** The points of the flight plan the engine sent last. */
+  route?: MapRoute | null
+  /** Asks the engine for tiles, lines and the route's points. Without it the map draws only what it was given. */
+  onAsk?: (command: TilesCommand | LinesCommand | RouteCommand) => void
 }) {
   const frame = useRef<HTMLDivElement | null>(null)
   const [size, setSize] = useState({ w: 800, h: 320 })
@@ -288,7 +299,18 @@ export function TrafficMap({
     return () => clearTimeout(timer)
   }, [linesAsk, beat, onAsk])
 
-  const waiting = Boolean(tilesAsk || linesAsk)
+  // The flight plan: its points are asked for once, and again when the engine says they have changed (a new plan,
+  // the departure as cleared, an approach). Until the new ones are here nothing of it is drawn.
+  const following = on('route') ? (view.route ?? null) : null
+  const routeAsk = onAsk ? routeWanted(following, route) : ''
+  useEffect(() => {
+    if (!onAsk || !routeAsk) return
+    const timer = setTimeout(() => onAsk({ cmd: 'map_route' }), ASK_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [routeAsk, beat, onAsk])
+  const waypoints = following && route?.id === following.id ? route.points : null
+
+  const waiting = Boolean(tilesAsk || linesAsk || routeAsk)
   useEffect(() => {
     if (!waiting) return
     const timer = setInterval(() => setBeat((count) => count + 1), ASK_AGAIN_MS)
@@ -297,7 +319,6 @@ export function TrafficMap({
 
   const shown = inView.map(([lat, lon]) => tiles[`${lat},${lon}`]).filter((tile): tile is KeptTile => Boolean(tile))
   const corner = lines ? { lat: lines.box[0], lon: lines.box[1] } : null
-  const cities = on('cities') ? placesShown(allPlaces(), bounds, centre, unit) : []
 
   const targets = view.targets
     .map((target) => ({ ...target, at: at(target.lat, target.lon) }))
@@ -305,6 +326,16 @@ export function TrafficMap({
   const named = labelled(targets, box)
   const here = view.airports.find((one) => one.ident === airport)
   const finals = here ? finalLines(here.runways, runways, centre) : []
+  // An airport of the flight plan has its code written with the airport, however small it is or far out the map.
+  const planned = new Set((waypoints ?? []).filter((point) => point[3] === 'airport').map((point) => point[0]))
+  const drawnAirports = new Set(view.airports.map((one) => one.ident))
+  const path = waypoints ? routeLines(waypoints, following?.next ?? null, centre) : null
+  const marks = waypoints ? routeMarks(waypoints, following?.next ?? null, box, centre, unit, drawnAirports) : []
+  const cities = (on('cities') ? placesShown(allPlaces(), bounds, centre, unit) : []).filter((place) =>
+    clearOfRoute(marks, place.at, [-3, -7], [5 + place.name.length * 6.5, 7], unit)
+  )
+  const readout = following ? routeReadout(following) : []
+  const off = view.status.off === true
 
   return (
     <div className="map tmap" ref={frame}>
@@ -413,8 +444,19 @@ export function TrafficMap({
           )
         })}
 
+        {path && (
+          <g className="tmap-route">
+            {path.flown.length > 1 && <polyline className="tmap-route-flown" points={screenLine(path.flown)} />}
+            {path.ahead.length > 1 && <polyline className="tmap-route-ahead" points={screenLine(path.ahead)} />}
+          </g>
+        )}
+
         {view.airports.map((one) => {
           const current = one.ident === airport
+          const ours = current || planned.has(one.ident)
+          const place = at(one.lat, one.lon)
+          const half = one.ident.length * 3
+          const room = ours || clearOfRoute(marks, place, [-half, 8], [half, 19], unit)
           return (
             <g key={one.ident} className={current ? 'tmap-airport tmap-here' : 'tmap-airport'}>
               <title>{`${one.ident} ${one.name}`}</title>
@@ -432,8 +474,8 @@ export function TrafficMap({
                   />
                 )
               })}
-              {showsIdent(longestRunway(one.runways), span, current) && (
-                <text className="map-label tmap-ident" y={17} transform={pixels(at(one.lat, one.lon))}>
+              {room && showsIdent(longestRunway(one.runways), span, ours) && (
+                <text className="map-label tmap-ident" y={17} transform={pixels(place)}>
                   {one.ident}
                 </text>
               )}
@@ -447,6 +489,26 @@ export function TrafficMap({
             <text className="map-label" x={5} y={3.5}>
               {place.name}
             </text>
+          </g>
+        ))}
+
+        {marks.map((mark) => (
+          <g key={mark.index} className={`tmap-waypoint tmap-waypoint-${mark.when}`} transform={pixels(mark.at)}>
+            <title>{mark.when === 'next' ? `${mark.name}: your next waypoint` : mark.name}</title>
+            <circle className="tmap-hit" r={7} />
+            {mark.kind === 'airport' || mark.kind === 'runway' || mark.kind === 'start' ? (
+              <circle className="tmap-waypoint-mark" r={mark.when === 'next' ? 4 : 2.5} />
+            ) : (
+              <polygon
+                className="tmap-waypoint-mark"
+                points={mark.when === 'next' ? '0,-6 5.2,3.6 -5.2,3.6' : '0,-4 3.5,2.4 -3.5,2.4'}
+              />
+            )}
+            {mark.named && (
+              <text className="tmap-text tmap-waypoint-name" x={7} y={-4}>
+                {mark.name}
+              </text>
+            )}
           </g>
         ))}
 
@@ -502,6 +564,16 @@ export function TrafficMap({
             {line.text}
           </div>
         ))}
+        {readout.length > 0 && (
+          <div
+            className="tmap-readout"
+            title="Your flight plan: the waypoint you are flying to, and how far you are from the line between waypoints"
+          >
+            {readout.map((line, index) => (
+              <div key={index}>{line}</div>
+            ))}
+          </div>
+        )}
       </div>
       <div className="map-tools">
         {onAirport && (
@@ -546,24 +618,36 @@ export function TrafficMap({
       )}
       <div className="tmap-foot">
         <div className="tmap-legend">
-          <span title="A real aircraft, from the live feed">
-            <Swatch look="tmap-real" />
-            Real
-          </span>
+          {!off && (
+            <span title="A real aircraft, from the live feed">
+              <Swatch look="tmap-real" />
+              Real
+            </span>
+          )}
           <span title="One of X-Plane's own aircraft">
             <Swatch look="tmap-sim" />
             Sim
           </span>
           <span title="The controller is fitting you in with this aircraft: holding you for it, or putting you behind it">
-            <Swatch look="tmap-real tmap-acting" />
+            <Swatch look={off ? 'tmap-sim tmap-acting' : 'tmap-real tmap-acting'} />
             Affects you
           </span>
-          <span title="Shown, but left out by the controllers: point at one to see why">
-            <Swatch look="tmap-real tmap-ignored" />
-            Left out
-          </span>
+          {!off && (
+            <span title="Shown, but left out by the controllers: point at one to see why">
+              <Swatch look="tmap-real tmap-ignored" />
+              Left out
+            </span>
+          )}
+          {waypoints && (
+            <span title="Your flight plan: the part ahead of you, and fainter, the part behind">
+              <svg className="tmap-swatch tmap-route" viewBox="-9 -9 18 18" aria-hidden="true">
+                <line className="tmap-route-ahead" x1={-8} y1={0} x2={8} y2={0} />
+              </svg>
+              Route
+            </span>
+          )}
         </div>
-        <div className="tmap-credit">{view.status.attribution}</div>
+        {view.status.attribution && <div className="tmap-credit">{view.status.attribution}</div>}
       </div>
     </div>
   )

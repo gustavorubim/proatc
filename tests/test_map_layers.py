@@ -666,10 +666,12 @@ def test_the_traffic_map_is_told_which_layers_there_are(tmp_path, monkeypatch):
         "water": False,
         "borders": False,
         "airspace": False,
+        "route": False,  # no flight plan: tests/test_route_map.py
     }
     root = an_xplane(tmp_path)
     session.map_data = MapData(
         root, AirspaceIndex([zone("TESTFIELD CTR", "CTR", 53.5, -1.5)]), terrain.Terrain(root, tmp_path / "kept")
     )
-    assert build_state(session, db)["traffic"]["layers"] == {"terrain": True, "water": True, "borders": True, "airspace": True}
+    files = {"terrain": True, "water": True, "borders": True, "airspace": True}
+    assert build_state(session, db)["traffic"]["layers"] == {**files, "route": False}
     assert json.dumps(build_state(session, db)["traffic"]["layers"])

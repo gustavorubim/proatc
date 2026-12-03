@@ -762,7 +762,8 @@ export function App() {
     }
   }, [mapIdent, chartIdent, link, send])
   const map = engine?.map && store.chart?.ident === engine.map.ident ? engine.map : null
-  // With real-world traffic on there is a map of the aircraft around too: the only one in the air, a choice on the ground.
+  // The map of what is around the aircraft, with the flight plan: the only one in the air, a choice on the ground.
+  // With real-world traffic off it has no real aircraft on it, and says so.
   const traffic = engine?.traffic ?? null
   const shownMap: MapKind | null = map && traffic ? mapKind : map ? 'airport' : traffic ? 'traffic' : null
   const chooseMap = (kind: MapKind): void => {
@@ -961,6 +962,7 @@ export function App() {
               onAirport={map ? () => chooseMap('airport') : undefined}
               tiles={store.mapTiles}
               lines={store.mapLines}
+              route={store.mapRoute}
               onAsk={send}
             />
           )}

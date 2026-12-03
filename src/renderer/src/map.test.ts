@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { Chart, TaxiView, TrafficTarget, TrafficView } from '../../shared/protocol'
+import type { Chart, RoutePoint, RouteProgress, TaxiView, TrafficTarget, TrafficView } from '../../shared/protocol'
 import {
+  between,
   beyondEnd,
   centred,
   clampSpan,
+  clearOfRoute,
   degreesPath,
   degreesTransform,
   finalLines,
@@ -23,9 +25,14 @@ import {
   reach,
   ringPath,
   ringStep,
+  routeLines,
+  routeMarks,
+  routeReadout,
+  routeWanted,
   sameRunwayEnd,
   savedLayers,
   screen,
+  screenLine,
   segmentsPath,
   showsIdent,
   targetLabel,
@@ -44,7 +51,8 @@ import {
   MAX_SPAN_M,
   MAX_TRAFFIC_SPAN_M,
   MIN_SPAN_M,
-  MIN_TRAFFIC_SPAN_M
+  MIN_TRAFFIC_SPAN_M,
+  TRAFFIC_OFF
 } from './map'
 import { PLACES } from './places'
 import { initialStore, reduce } from './store'
@@ -371,6 +379,14 @@ describe('traffic map geometry', () => {
     )
     expect(waitingText('something new', -3)).toBe('Holding for real traffic, something new: given anyway in 0 s')
   })
+
+  it('says that real-world traffic is off, and where to switch it on, in place of the state of a feed', () => {
+    const off = trafficCaption(status({ off: true, source: '', attribution: '', count: 0, age_s: null }))
+    expect(off).toEqual([{ text: TRAFFIC_OFF, tone: 'plain' }])
+    expect(TRAFFIC_OFF).toContain('Real-world traffic is off')
+    expect(TRAFFIC_OFF).toContain('Settings, Controllers')
+    expect(off[0].text).not.toContain('waiting for the first answer') // nothing was asked: nothing is awaited
+  })
 })
 
 describe('what the traffic map draws under the aircraft', () => {
@@ -378,7 +394,13 @@ describe('what the traffic map draws under the aircraft', () => {
   const east = (lat: number): number => M_PER_DEGREE * Math.cos((lat * Math.PI) / 180)
 
   it('starts with every layer but airspace, and keeps the switches as they were left', () => {
-    const start = { terrain: true, water: true, borders: true, airspace: false, cities: true }
+    const start = { route: true, terrain: true, water: true, borders: true, airspace: false, cities: true }
+    // Switches left by a version that had no route: the route starts on, the others stay as they were.
+    expect(savedLayers('{"terrain":false,"water":true,"borders":true,"airspace":false,"cities":true}')).toEqual({
+      ...start,
+      terrain: false
+    })
+    expect(savedLayers('{"route":false}')).toEqual({ ...start, route: false })
     expect(savedLayers(null)).toEqual(start)
     expect(savedLayers('{"terrain":false,"airspace":true,"cities":"yes","extra":true}')).toEqual({
       ...start,
@@ -394,6 +416,15 @@ describe('what the traffic map draws under the aircraft', () => {
     )
     expect(offeredLayers({ terrain: true, airspace: false }).map((one) => one.label)).toEqual(['Terrain', 'Cities'])
     expect(offeredLayers(undefined).map((one) => one.name)).toEqual(['cities'])
+  })
+
+  it('offers the route only while there is a flight plan, first of the switches', () => {
+    expect(offeredLayers({ route: true, terrain: true }).map((one) => one.label)).toEqual([
+      'Route',
+      'Terrain',
+      'Cities'
+    ])
+    expect(offeredLayers({ route: false, terrain: true }).map((one) => one.name)).toEqual(['terrain', 'cities'])
   })
 
   it('knows the corners of what is in view', () => {
@@ -533,5 +564,172 @@ describe('what the traffic map draws under the aircraft', () => {
       'Eastend',
       'Westend'
     ])
+  })
+})
+
+describe('the flight plan on the traffic map', () => {
+  // Westfield to Eastfield along 51 north: out on a SID, two waypoints, in on a STAR.
+  const points: RoutePoint[] = [
+    ['EGXX', 51, -1, 'airport'],
+    ['WMID', 51, -1.3, 'sid'],
+    ['ALFAX', 51, -2, 'route'],
+    ['BRAVO', 51.5, 2.5, 'route'],
+    ['DELTA', 51, 7.6, 'star'],
+    ['E27', 51, 6, 'star'],
+    ['RW27', 51, 5.37, 'runway']
+  ]
+  const centre = { lat: 51, lon: -1.3 }
+  const progress = (over: Partial<RouteProgress> = {}): RouteProgress => ({
+    id: 'abc',
+    next: 2,
+    to: 'ALFAX',
+    to_next_nm: 12.4,
+    off_nm: 0.8,
+    side: 'left',
+    note: '',
+    ...over
+  })
+
+  it('draws the legs behind the aircraft apart from the ones ahead, which begin with the leg being flown', () => {
+    const near: RoutePoint[] = [
+      ['EGXX', 51, -1, 'airport'],
+      ['WMID', 51, -1.3, 'sid'],
+      ['ALFAX', 51, -2, 'route'],
+      ['BRAVO', 51.5, -2.5, 'route']
+    ]
+    const { flown, ahead } = routeLines(near, 2, centre)
+    expect(flown).toHaveLength(2) // Westfield to Wmid
+    expect(ahead).toHaveLength(3) // from Wmid on: the leg to Alfax is the one being flown
+    expect(flown[1]).toEqual(ahead[0])
+    expect(ahead[0][0]).toBeCloseTo(0)
+    expect(flown[0][0]).toBeGreaterThan(0) // the airport is east of Wmid
+    expect(ahead[2][1]).toBeLessThan(0) // Bravo is to the north: up the screen
+    // All of it is ahead before the first waypoint, and with none named as next.
+    for (const next of [0, 1, null]) expect(routeLines(near, next, centre)).toMatchObject({ flown: [] })
+    expect(routeLines(near, null, centre).ahead).toHaveLength(4)
+    expect(routeLines(near, 99, centre).ahead).toHaveLength(1) // nonsense from the engine draws nothing odd
+    expect(routeLines([], 3, centre)).toEqual({ flown: [], ahead: [] })
+  })
+
+  it('bends a long leg the way it is flown, over the date line too', () => {
+    expect(between({ lat: 51, lon: 0 }, { lat: 51, lon: 1 })).toEqual([]) // 38 miles: straight is right
+    expect(between({ lat: 51, lon: 0 }, { lat: 51, lon: 0 })).toEqual([])
+    const ocean = between({ lat: 40.6, lon: -73.8 }, { lat: 51.5, lon: -0.5 }) // New York to London
+    expect(ocean.length).toBeGreaterThan(40)
+    expect(Math.max(...ocean.map((place) => place.lat))).toBeGreaterThan(52) // north of both
+    const pacific = between({ lat: 50, lon: 175 }, { lat: 50, lon: -175 })
+    expect(pacific.every((place) => Math.abs(place.lon) >= 175)).toBe(true) // not the long way round
+    const { ahead } = routeLines(
+      [
+        ['A', 50, 175, 'route'],
+        ['B', 50, -175, 'route']
+      ],
+      1,
+      { lat: 50, lon: 180 }
+    )
+    expect(Math.max(...ahead.map(([x]) => Math.abs(x)))).toBeLessThan(250 * M_PER_NM)
+  })
+
+  it('writes a line as whole metres on the screen', () => {
+    expect(
+      screenLine([
+        [0.4, -10.6],
+        [1200.2, 35]
+      ])
+    ).toBe('0,-11 1200,35')
+  })
+
+  it('marks every waypoint in view, and says which is behind, which is next and which are ahead', () => {
+    const box = centred([0, 0], 300 * M_PER_NM, 2)
+    const marks = routeMarks(points, 2, box, centre, box.w / 800)
+    expect(marks.map((mark) => mark.name)).toEqual(['EGXX', 'WMID', 'ALFAX', 'BRAVO']) // the rest are out of view
+    expect(marks.map((mark) => mark.when)).toEqual(['flown', 'flown', 'next', 'ahead'])
+    expect(marks.map((mark) => mark.kind)).toEqual(['airport', 'sid', 'route', 'route'])
+    expect(routeMarks(points, null, box, centre, box.w / 800).every((mark) => mark.when === 'ahead')).toBe(true)
+  })
+
+  it('thins the names out when the map is zoomed far out, the next waypoint and those ahead first', () => {
+    // Twelve waypoints two miles apart along a parallel, then one well clear of them.
+    const row: RoutePoint[] = Array.from({ length: 12 }, (_, index) => [`WPT${index}`, 51, index / 19, 'route'])
+    row.push(['CLEAR', 51.6, 0.3, 'route'])
+    const middle = { lat: 51, lon: 0.3 }
+    const far = centred([0, 0], 300 * M_PER_NM, 2)
+    const wide = routeMarks(row, 5, far, middle, far.w / 800)
+    expect(wide).toHaveLength(13) // every one is marked
+    const named = wide.filter((mark) => mark.named).map((mark) => mark.name)
+    expect(named).toContain('WPT5') // the one being flown to, whatever else is dropped
+    expect(named).toContain('CLEAR')
+    expect(named.length).toBeLessThan(6)
+    expect(named).not.toContain('WPT4') // behind, and under the name of the next one
+    const near = centred([0, 0], 30 * M_PER_NM, 2)
+    const close = routeMarks(row, 5, near, middle, near.w / 800)
+    expect(close.length).toBeGreaterThan(5)
+    expect(close.every((mark) => mark.named)).toBe(true) // room for all of them
+    expect(routeMarks(row, 5, near, middle, near.w / 800, new Set(), 2).filter((mark) => mark.named)).toHaveLength(2)
+  })
+
+  it('leaves a name to the airport that already writes it, and writes none for a point without one', () => {
+    const box = centred([0, 0], 60 * M_PER_NM, 2)
+    const unit = box.w / 800
+    const here = routeMarks(points, 1, box, { lat: 51, lon: -1 }, unit, new Set(['EGXX']))
+    expect(here.find((mark) => mark.name === 'EGXX')?.named).toBe(false)
+    expect(here.find((mark) => mark.name === 'WMID')?.named).toBe(true)
+    const start: RoutePoint[] = [
+      ['', 51, -1, 'start'],
+      ['EGYY', 51.2, -1, 'airport']
+    ]
+    expect(routeMarks(start, 1, box, { lat: 51, lon: -1 }, unit).map((mark) => mark.named)).toEqual([false, true])
+  })
+
+  it('lets the names of cities and airports give way to the names of waypoints', () => {
+    const box = centred([0, 0], 60 * M_PER_NM, 2)
+    const unit = box.w / 800
+    const marks = routeMarks([['ALFAX', 51, -1, 'route']], 0, box, { lat: 51, lon: -1 }, unit)
+    const city = (right: number, below: number): boolean =>
+      clearOfRoute(marks, [right * unit, below * unit], [-3, -7], [50, 7], unit)
+    expect(city(-30, 0)).toBe(false) // its name runs into the waypoint
+    expect(city(20, -6)).toBe(false) // under the waypoint's name
+    expect(city(60, 0)).toBe(true)
+    expect(city(0, 30)).toBe(true)
+    expect(clearOfRoute([{ ...marks[0], named: false }], [0, 0], [-3, -7], [50, 7], unit)).toBe(true)
+    expect(clearOfRoute([], [0, 0], [-3, -7], [50, 7], unit)).toBe(true)
+  })
+
+  it('reads out the next waypoint, how far it is, and how far to which side of the track the aircraft is', () => {
+    expect(routeReadout(progress())).toEqual(['Next ALFAX · 12.4 nm', '0.8 nm left of track'])
+    expect(routeReadout(progress({ off_nm: 3, side: 'right', to_next_nm: 136 }))).toEqual([
+      'Next ALFAX · 136 nm',
+      '3.0 nm right of track'
+    ])
+    expect(routeReadout(progress({ off_nm: 0, side: '' }))[1]).toBe('On track')
+    expect(routeReadout(progress({ to_next_nm: 3.8, off_nm: null, side: '' }))).toEqual(['Next ALFAX · 3.8 nm'])
+  })
+
+  it('says why no distance off the track is given, when there is a reason', () => {
+    expect(routeReadout(progress({ off_nm: null, side: '', note: 'direct' }))[1]).toBe('Direct to ALFAX')
+    expect(routeReadout(progress({ off_nm: null, side: '', note: 'vectors' }))[1]).toBe(
+      'On a heading from the controller'
+    )
+    expect(routeReadout(progress({ off_nm: null, side: '', note: 'deviating' }))[1]).toBe(
+      'Off the route around weather'
+    )
+    expect(routeReadout(progress({ next: null, to: '', to_next_nm: null, off_nm: null, side: '' }))).toEqual([])
+    expect(routeReadout(progress({ to: '', off_nm: null, side: '' }))).toEqual(['Next waypoint · 12.4 nm'])
+  })
+
+  it('asks for the points once for each route, and not with every position', () => {
+    expect(routeWanted(progress(), null)).toBe('abc')
+    expect(routeWanted(progress(), { id: 'abc' })).toBe('') // already here
+    expect(routeWanted(progress({ id: 'def' }), { id: 'abc' })).toBe('def') // the SID as cleared, an approach
+    expect(routeWanted(null, { id: 'abc' })).toBe('') // no plan, or the switch is off
+    expect(routeWanted(undefined, null)).toBe('')
+  })
+
+  it('keeps the points the engine sent last', () => {
+    expect(initialStore.mapRoute).toBeNull()
+    const kept = reduce(initialStore, { type: 'message', message: { type: 'map_route', id: 'abc', points } })
+    expect(kept.mapRoute?.points).toHaveLength(7)
+    const again = reduce(kept, { type: 'message', message: { type: 'map_route', id: 'def', points: [] } })
+    expect(again.mapRoute).toEqual({ type: 'map_route', id: 'def', points: [] })
   })
 })

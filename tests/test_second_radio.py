@@ -147,6 +147,7 @@ def test_a_player_alongside_another_does_not_cut_it_off(monkeypatch):
 def test_the_app_shows_and_tunes_the_second_radio(tmp_path, monkeypatch):
     monkeypatch.setattr(config_module, "PROJECT_DIR", tmp_path)
     monkeypatch.setattr("proatc.server.PROJECT_DIR", tmp_path)
+    monkeypatch.setattr("proatc.server.traffic_view", lambda *args: None)  # the engine below is no more than the radios need
     assert validate({"atc": {"second_radio": False}}) == {"atc": {"second_radio": False}}
     db = make_db(tmp_path)
     db.centers = None

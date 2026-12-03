@@ -48,6 +48,7 @@ from .intents import Intent
 from .mapdata import MapData, MapWorker, line_jobs, tile_jobs
 from .navdata import AirportDB, distance_nm
 from .radio import current_station, monitored, observe
+from .routemap import RouteMap
 from .traffic import sim_targets
 from .voice_loop import Session
 from .xpbridge import SimUnavailable, describe, magnetic_variation, same_channel
@@ -69,7 +70,7 @@ CLOSE_WAIT_S = 5  # a connection being cut off that does not close by then is dr
 # What a paired device may do. Everything else is the computer's: the microphone, the settings that are not
 # about ATC or voices, the key and the model, files, the sound check.
 REMOTE_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief", "tune", "chart", "simbrief",
-                             "plan", "clear_plan", "new_flight", "settings", "map_tiles", "map_lines"))  # fmt: skip
+                             "plan", "clear_plan", "new_flight", "settings", "map_tiles", "map_lines", "map_route"))  # fmt: skip
 REMOTE_SETTINGS = frozenset(("atc", "tts", "radio"))
 # Calls that may cost the user's OpenRouter credit: a paired device makes no more than this many a minute.
 PAID_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief"))
@@ -257,18 +258,34 @@ def map_data(session) -> MapData | None:
     return found
 
 
+def route_map(session) -> RouteMap:
+    """The flight plan as the traffic map draws it, kept with the session: which leg the aircraft was last on."""
+    found = getattr(session, "route_map", None)
+    if found is None:
+        found = session.route_map = RouteMap()
+    return found
+
+
+# What the map is told of the feed while real-world traffic is switched off: nothing is asked of anyone.
+NO_FEED = {"source": "", "attribution": "", "recorded": False, "count": 0, "age_s": None, "error": "", "requests_left": None}
+
+
 def traffic_view(session: Session, db: AirportDB, raw: dict) -> dict | None:
-    """The live traffic map: the user's aircraft, the real aircraft around it, the sim's own, the airports nearby,
-    and which aircraft the controller is fitting the user in with. None while real traffic is switched off."""
-    feed = session.real_traffic
-    if feed is None or "lat" not in raw:
+    """The map of what is around the user's aircraft: the airports nearby, the sim's own aircraft, the flight plan
+    and how it is being followed, and, while real-world traffic is on, the real aircraft and which of them the
+    controller is fitting the user in with. With it off the map is drawn all the same, from what is on this
+    computer: nothing here starts the feed or asks anything of the network. None until the sim gives a position."""
+    if "lat" not in raw:
         return None
+    feed = session.real_traffic
+    radius_nm = feed.radius_nm if feed is not None else session.config.atc.real_traffic_radius_nm
     layers = map_data(session)
     with session.engine.lock:  # the radio's thread changes these as it decides
         against, waiting = session.engine.fit.against(), session.engine.fit.waiting()
     party = getattr(getattr(session, "broadcaster", None), "party", None)
     talking = party.speaking() if party is not None else set()  # the aircraft just heard on the frequency
     here = (raw["lat"], raw["lon"])
+    route = route_map(session).progress(session.engine, raw)
     shown = []
     for entry in raw.get("real_traffic") or []:
         shown.append(
@@ -309,13 +326,17 @@ def traffic_view(session: Session, db: AirportDB, raw: dict) -> dict | None:
             }
         )
     shown.sort(key=lambda one: one["nm"] if one["nm"] is not None else 1e9)
-    return {
-        "status": {
+    if feed is not None:
+        status = {
             **feed.status(),
             "waiting": waiting,
             # The runways real aircraft are seen using, while the controllers read them (realrunways.py).
             "runways": feed.runways.summary() if session.engine.runway_watch is not None else {},
-        },
+        }
+    else:
+        status = {**NO_FEED, "radius_nm": round(radius_nm), "waiting": waiting, "runways": {}, "off": True}
+    return {
+        "status": status,
         "own": {
             "lat": round(raw["lat"], 5),
             "lon": round(raw["lon"], 5),
@@ -325,8 +346,12 @@ def traffic_view(session: Session, db: AirportDB, raw: dict) -> dict | None:
         },
         "targets": shown[:TRAFFIC_SHOWN],
         # What can be drawn under the aircraft from this X-Plane's own files: the map offers a switch for each.
-        "layers": layers.has() if layers is not None else {},
-        "airports": _airports_around(session, db, raw["lat"], raw["lon"], feed.radius_nm),
+        # The flight plan is one of them, offered while there is one.
+        "layers": {**(layers.has() if layers is not None else {}), "route": route is not None},
+        "airports": _airports_around(session, db, raw["lat"], raw["lon"], radius_nm),
+        # Which waypoint is next and how far off the track the aircraft is. The points themselves are sent once,
+        # when the window asks for them (`map_route`), and asked for again when `id` changes.
+        "route": route,
     }
 
 
@@ -889,6 +914,9 @@ class AppServer:
             if data is not None and connection is not None:
                 jobs = tile_jobs(command) if name == "map_tiles" else line_jobs(command)
                 self._map.ask(connection, name, jobs, data, lambda answer: self._to(connection, answer))
+        elif name == "map_route":
+            if connection is not None:
+                self._to(connection, route_map(session).message(session.engine, session.bridge.snapshot()))
         elif name == "tune":
             session.tune(str(command.get("mhz", "")), other=command.get("radio") == "other")
         elif name == "capture_ptt":

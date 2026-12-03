@@ -1033,26 +1033,35 @@ def arrival_fixes(engine, airport) -> set[str]:
     return set(star.fixes()) if star else set()
 
 
-def procedure_points(engine, approach, fix: str, airport) -> list[tuple[float, float]]:
-    """Where the published legs from the initial approach fix `fix` go, to the last fix before the runway: the
-    transition, then the final segment. Curved legs are taken as straight lines between their fixes."""
-    legs = next((legs for legs in approach.transitions.values() if next((leg.fix for leg in legs if leg.fix), None) == fix), None)
+def procedure_fixes(engine, approach, fix: str | None, airport) -> list[tuple[str, float, float]]:
+    """The fixes of the published legs from the initial approach fix `fix` to the last fix before the runway, as
+    (name, lat, lon): the transition, then the final segment. Without `fix`, the final segment alone."""
+    legs: list = []
+    if fix is not None:
+        ways = approach.transitions.values()
+        legs = next((legs for legs in ways if next((leg.fix for leg in legs if leg.fix), None) == fix), None)
     if legs is None or not engine.navfix:
         return []
-    points: list[tuple[float, float]] = []
+    points: list[tuple[str, float, float]] = []
     for leg in (*legs, *approach.final):
         if leg.fix.startswith("RW"):
             break  # the runway: what follows is the missed approach
         if not leg.fix:
             continue
         where = engine.navfix.position(leg.fix, airport.lat, airport.lon, 80)
-        if where and where in points[:-1]:
+        if where and where in [point[1:] for point in points[:-1]]:
             break  # back to a fix already passed: the missed approach, where the data has no runway fix to end on
-        if where and (not points or where != points[-1]):
-            points.append(where)
+        if where and (not points or where != points[-1][1:]):
+            points.append((leg.fix, *where))
         if leg.role == "M":
             break  # the missed approach point ends the final segment
     return points
+
+
+def procedure_points(engine, approach, fix: str, airport) -> list[tuple[float, float]]:
+    """Where the published legs from the initial approach fix `fix` go, to the last fix before the runway: the
+    transition, then the final segment. Curved legs are taken as straight lines between their fixes."""
+    return [(lat, lon) for _, lat, lon in procedure_fixes(engine, approach, fix, airport)]
 
 
 def _track_nm(points: list[tuple[float, float]], threshold: tuple[float, float]) -> float:

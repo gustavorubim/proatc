@@ -10,6 +10,7 @@ to the plain step descent in ifr.py.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from .navdata import Airport, distance_nm
@@ -17,6 +18,7 @@ from .procedures import Procedure
 
 PASSING_NM = 5  # this close to a waypoint counts as crossing it
 LATE_FT = 700  # how far above the restriction at the waypoint before the controller says so
+EARTH_NM = 3440.065  # the radius of the earth
 RUN_IN_NM = 10  # level this far before the waypoint
 
 
@@ -129,23 +131,53 @@ def build_sid(engine, sid: Procedure, airport: Airport, runway: str | None = Non
     return sorted(found.values(), key=lambda c: distance_nm(c.lat, c.lon, airport.lat, airport.lon))
 
 
+@dataclass
+class LegGap:
+    """Where the aircraft is against one leg of a track."""
+
+    index: int  # the leg from points[index] to points[index + 1]
+    along: float  # how far along it the aircraft is abeam: 0 at its start, 1 at its end, outside those beyond it
+    gap_nm: float  # how far to the side of its line
+    right: bool  # to the right of it, looking along it
+    away_nm: float  # how far from the nearest point of the leg itself
+
+
+def _vector(lat: float, lon: float) -> tuple[float, float, float]:
+    """A place on the earth as a direction from its middle."""
+    lat, lon = math.radians(lat), math.radians(lon)
+    return math.cos(lat) * math.cos(lon), math.cos(lat) * math.sin(lon), math.sin(lat)
+
+
+def leg_gaps(points: list[tuple[float, float]], lat: float, lon: float) -> list[LegGap]:
+    """The aircraft against every leg of a track, each leg the shortest way between its ends, as it is flown. (A
+    straight line on a flat map is four miles from that in the middle of a 300 mile leg.) The one measure of how far
+    off a track an aircraft is: the controller's watch (`off_track_nm`) and the map's readout both read it."""
+    here = _vector(lat, lon)
+    found = []
+    for index, (start, end) in enumerate(zip(points, points[1:])):
+        a, b = _vector(*start), _vector(*end)
+        # The leg's plane through the middle of the earth: an aircraft off the leg is off the plane.
+        nx, ny, nz = a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]
+        size = math.sqrt(nx * nx + ny * ny + nz * nz)
+        to_start, to_end = distance_nm(lat, lon, *start), distance_nm(lat, lon, *end)
+        if size < 1e-9:  # two waypoints at one place
+            found.append(LegGap(index, 0.0, to_start, False, to_start))
+            continue
+        nx, ny, nz = nx / size, ny / size, nz / size
+        side = here[0] * nx + here[1] * ny + here[2] * nz  # above the plane is to the left, looking along the leg
+        gap = abs(math.asin(max(-1.0, min(1.0, side)))) * EARTH_NM
+        ahead = (ny * a[2] - nz * a[1], nz * a[0] - nx * a[2], nx * a[1] - ny * a[0])  # along the leg, at its start
+        turned = math.atan2(sum(p * q for p, q in zip(here, ahead)), sum(p * q for p, q in zip(here, a)))
+        along = turned / math.atan2(size, sum(p * q for p, q in zip(a, b)))
+        away = gap if 0.0 <= along <= 1.0 else min(to_start, to_end)
+        found.append(LegGap(index, along, gap, side < 0, away))
+    return found
+
+
 def off_track_nm(points: list[tuple[float, float]], lat: float, lon: float) -> float | None:
     """How far the aircraft is from the nearest part of a track, or None beyond its ends."""
-    if len(points) < 2:
-        return None
-    import math
-
-    scale = math.cos(math.radians(lat)) * 60
-    px, py = lon * scale, lat * 60
-    best = None
-    for (lat1, lon1), (lat2, lon2) in zip(points, points[1:]):
-        ax, ay, bx, by = lon1 * scale, lat1 * 60, lon2 * scale, lat2 * 60
-        length = (bx - ax) ** 2 + (by - ay) ** 2
-        along = ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / length if length else 0.0
-        if 0.0 <= along <= 1.0:
-            gap = math.hypot(px - (ax + along * (bx - ax)), py - (ay + along * (by - ay)))
-            best = gap if best is None else min(best, gap)
-    return best
+    abeam = [leg.gap_nm for leg in leg_gaps(points, lat, lon) if 0.0 <= leg.along <= 1.0]
+    return min(abeam) if abeam else None
 
 
 def update_passed(constraints: list[Constraint], raw: dict, destination: Airport) -> Constraint | None:

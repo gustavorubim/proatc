@@ -75,9 +75,51 @@ export interface TrafficTarget {
   sim?: boolean
 }
 
-/** The live traffic map (server.py, traffic_view): sent while real-world traffic is on and the sim is connected. */
+/**
+ * How the aircraft is following its flight plan (routemap.py): sent with every position. The points themselves
+ * are a `MapRoute`, asked for with `map_route` when `id` is not the one the window has.
+ */
+export interface RouteProgress {
+  /** Changes when the points do: a new plan, the SID as cleared, an approach. */
+  id: string
+  /** Which of the points is being flown to; the ones before it are behind. */
+  next: number | null
+  /** Its name; empty when it has none. */
+  to: string
+  to_next_nm: number | null
+  /** How far to the side of the leg being flown. null: on the ground, or there is no track to be on. */
+  off_nm: number | null
+  side: 'left' | 'right' | ''
+  /** Why the distance off the track is not given: cleared direct, flown on headings, or round weather. */
+  note: 'direct' | 'vectors' | 'deviating' | ''
+}
+
+/** A waypoint of the flight plan: its name, latitude, longitude, and the part of the route it belongs to. */
+export type RoutePoint = [
+  string,
+  number,
+  number,
+  'airport' | 'sid' | 'route' | 'star' | 'approach' | 'runway' | 'start'
+]
+
+/**
+ * The flight plan from the departure airport to the destination, in the order flown: the SID, the route with
+ * its airways, the STAR and the approach. Sent only to the window that asked (`map_route`).
+ */
+export interface MapRoute {
+  type: 'map_route'
+  id: string
+  points: RoutePoint[]
+}
+
+/**
+ * The map of what is around the aircraft (server.py, traffic_view): sent while the sim is connected. With
+ * real-world traffic off it has the sim's own aircraft only, and `status.off`.
+ */
 export interface TrafficView {
   status: {
+    /** Real-world traffic is switched off: nothing below was asked of anyone. */
+    off?: boolean
     /** "adsb.lol", or "recording" for a saved feed. */
     source: string
     /** Who the data is from and its licence: shown on the map. */
@@ -109,8 +151,13 @@ export interface TrafficView {
     lon: number
     runways: [[string, number, number], [string, number, number]][]
   }[]
-  /** What this X-Plane's own files can put under the aircraft: the map offers a switch for each (mapdata.py). */
-  layers?: Partial<Record<'terrain' | 'water' | 'borders' | 'airspace', boolean>>
+  /**
+   * What the map can draw besides the aircraft, and offers a switch for: from this X-Plane's own files
+   * (mapdata.py), and `route` while there is a flight plan.
+   */
+  layers?: Partial<Record<'terrain' | 'water' | 'borders' | 'airspace' | 'route', boolean>>
+  /** null: no flight plan. */
+  route?: RouteProgress | null
 }
 
 /**
@@ -368,6 +415,7 @@ export type EngineEvent =
   | ({ type: 'chart' } & Chart)
   | MapTile
   | MapLines
+  | MapRoute
   | SoundCheckEvent
   | { type: 'report_saved'; path: string; issue: string }
 
@@ -401,6 +449,8 @@ export type Command =
   | { cmd: 'map_tiles'; tiles: [number, number][]; size: number; terrain: boolean; water: boolean }
   /** The borders and the airspace in a box: south, west, north, east. */
   | { cmd: 'map_lines'; box: [number, number, number, number]; borders: boolean; airspace: boolean }
+  /** The points of the flight plan, for the map. */
+  | { cmd: 'map_route' }
   | { cmd: 'sound_check' }
   /** null stops the check. */
   | { cmd: 'sound_check_answer'; heard: boolean | null }
