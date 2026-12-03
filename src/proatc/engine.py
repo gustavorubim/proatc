@@ -92,6 +92,7 @@ REACHED_WITHIN_M = 150
 RUNWAY_END_NM = 0.008  # 15 m: a taxiway passing further beyond a runway's end does not cross it
 HOLDING_SHORT_NM = 0.075  # stopped this close to a runway to be crossed: holding short of it
 CROSSING_FINAL_NM = 3.0  # an aircraft on final this close in keeps a crossing waiting
+ON_STAND_NM = 0.03  # this close to a stand (55 m) is on it
 REACHABLE_TRIES = 12  # stands tried for one the taxiways reach
 RELEASE_DEPARTURE_NM = 25  # the tower hands a departure on within this distance (its own range is 30)
 
@@ -870,6 +871,21 @@ class Engine:
             return not kinds & {"delivery", "ground"} or self.on_runway(station.airport, raw)
         return False
 
+    def _uncleared(self, airport: Airport) -> bool:
+        """Filed from this airport, and given no clearance yet, not even a V F R one."""
+        flight, plan = self.flight, self.flight.plan
+        filed = plan is not None and bool(plan.destination) and (plan.origin or "").upper() == airport.ident
+        return filed and flight.rules is None
+
+    def _at_stand(self, airport: Airport, raw: dict) -> bool:
+        """On the stand where it was first seen parked, with no taxi clearance yet."""
+        flight = self.flight
+        if flight.phase != Phase.PARKED or flight.has_been_airborne or flight.origin is None or "lat" not in raw:
+            return False
+        stand = nearest_parking(self.network(airport), raw["lat"], raw["lon"])
+        near = lambda lat, lon: distance_nm(raw["lat"], raw["lon"], lat, lon) < ON_STAND_NM  # noqa: E731
+        return stand is not None and near(stand.lat, stand.lon) and near(*flight.origin) and not self.on_runway(airport, raw)
+
     def _emergency(self, intent: Intent, station: Station, callsign: str) -> Reply | None:
         """Mayday and pan-pan: acknowledged at once, on any frequency, and the flight gets priority."""
         flight = self.flight
@@ -971,6 +987,10 @@ class Engine:
 
         # Clearance: delivery, or the next station down when the airport has no delivery.
         gives_clearance = self._gives_clearance(station, kinds, raw)
+        early = intent.intent in ("request_pushback", "request_taxi", "ready_for_departure") and not gives_clearance
+        if early and on_ground and self._uncleared(airport) and self._at_stand(airport, raw):
+            # The clearance comes first: "contact ... for clearance".
+            intent = replace(intent, intent="request_clearance", flight_rules="IFR")
         if intent.intent == "request_clearance" and on_ground and flight.has_been_airborne and raw.get("groundspeed_ms", 0.0) < 1:
             # Landed, parked, and asking for a clearance: this is the next leg.
             self.reset()
@@ -1445,6 +1465,12 @@ class Engine:
             if intent.intent == "request_taxi":
                 return self._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
             if intent.intent == "ready_for_departure":
+                if self._at_stand(airport, raw):
+                    # Ready on the stand: the taxi comes first.
+                    target = self._handoff(airport, "ground", to_aircraft=True)
+                    if target:
+                        return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]} for taxi", {"frequency": target[2]})
+                    return self._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
                 runway = flight.runway or self._departure_runway(airport, issue, raw)
                 if not runway:
                     return None
@@ -1495,6 +1521,10 @@ class Engine:
                     flight.told_departure = True
                     return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]}", {"frequency": target[2]})
             return answers.leave_frequency(self, station, raw, callsign, hello, faa)
+        if intent.intent == "check_in" and flight.rules == "IFR" and not flight.emergency:
+            elsewhere = self._not_this_towers(station, raw, callsign, hello)
+            if elsewhere is not None:
+                return elsewhere
         runway = self._landing_runway(airport, issue, raw, intent)
         if not runway:
             return None
@@ -1556,6 +1586,22 @@ class Engine:
                 flight.services_told, services = True, ", emergency services standing by"
             return Reply(f"{callsign}, {hello}runway {spoken}, {cleared}{wind_tail}{services}", {"runway": runway})
         return None
+
+    def _not_this_towers(self, station: Station, raw: dict, callsign: str, hello: str) -> Reply | None:
+        """An instrument flight that checks in with a tower instead of the controller it was sent to, or with the tower
+        it took off from, is sent on: checking in is not asking to land there."""
+        flight, airport = self.flight, station.airport
+        told = flight.next_contact
+        if flight.next_frequency and told and not told[1].startswith(f"{station.callsign} "):
+            return Reply(f"{callsign}, {hello}contact {told[1]}", {"frequency": flight.next_frequency})
+        going = flight.plan.destination if flight.plan else None
+        if airport.ident != flight.origin_ident or going in (None, airport.ident) or flight.arrival or flight.diverting:
+            return None
+        target = ifr.after_takeoff(self, airport, raw)
+        if target is None:
+            return None
+        flight.told_departure = True
+        return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]}", {"frequency": target[2]})
 
     def _landing_runway(self, airport: Airport, issue: Issue | None, raw: dict, intent: Intent) -> str | None:
         """The runway the pilot asked for; the one the approach brought the flight to; the one already given or named;
