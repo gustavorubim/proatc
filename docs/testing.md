@@ -402,28 +402,25 @@ Every reply is also checked, in these flights and in the ordinary gate-to-gate o
 
 Engine faults found and fixed, each with a test:
 
-- a flight with a filed plan, on its stand with no clearance, was given push, taxi or takeoff by a controller who does not give clearances; it is now told who to call for its clearance;
+- a flight with a filed plan and no clearance was cleared for takeoff; a controller who gives clearances now gives it first, any other says who to call, and after a taxi the clearance keeps the runway the flight taxied to;
+- on its stand, the same flight was given push or taxi by a controller who does not give clearances; it is now told who to call for its clearance;
 - the tower cleared an aircraft on its stand for takeoff; it now sends it to ground for taxi, or gives the taxi itself where there is no ground controller;
 - a departure that checked in again with the tower it had left, or with a tower it had not been sent to, was cleared to land; it is now sent on to the right controller;
 - a controller asked for a clearance or a taxi at an airport with no delivery or no ground controller did not say who to call.
 
 | `verify-flights --mistakes --flights 300`, real X-Plane data | Before the fixes | After |
 |---|---|---|
-| Flights with a problem | 130 | 86 |
-| Cleared for takeoff without an IFR clearance | 104 | 74 |
-| Cleared for takeoff away from the runway | 25 | 3 |
+| Flights with a problem | 130 | 15 |
+| Cleared for takeoff without an IFR clearance | 104 | 0 |
+| Cleared for takeoff away from the runway | 25 | 0 |
 | No way forward | 8 | 0 |
 | The wrong controller does not say who to call | 8 | 0 |
 
-With seed 2, after the fixes, it is 62 flights, 49 of them cleared for takeoff without an IFR clearance.
+The 15 left are faults of flights without mistakes too. With seed 2, after the fixes, it is 16 flights; the one that is not among the 15 asks for taxi on the runway and is told to report ready for departure, which gets it its clearance (VYKT-VTW5).
 
 Flights without mistakes are as before: 52 of 1,000 with a problem gate to gate (`--full`), 2 of 1,000 from the climb on.
 
-Not fixed:
-
-- **Cleared for takeoff without an IFR clearance**: where the controller called gives the clearances itself, the scenery has no stands, or the flight starts on the runway (SBCO-SAMQ, LRTM-LBWN, OIFK-LLRD). A clearance first for every departure changes flights that are accepted as they are, such as the golden ones.
-- **Cleared for takeoff away from the runway**: the scenery has no usable stands, so the tower cannot tell that the aircraft is parked (FZSA-HUEN, LTBF-LIPZ, VYNP-VTUO).
-- **Also without any mistake**: no taxi route (CYUL-KFAR, SIAQ-SBPJ), no way to land (SAVS-SCEL, ZWTC-VNDH), a taxi route that does not reach its stand (ZLHZ-RCPO, WBMU-VTBU), a hand-off to a frequency nobody answers on (PAGX-UHPX), a crossing not given (UKKT-XED08), an intercept too high (TKPK-SKGB), and a correct readback of a UHF frequency refused (LIED-EGNJ).
+Not fixed, with or without mistakes: no taxi route (CYUL-KFAR, SIAQ-SBPJ), no way to land (SAVS-SCEL, ZWTC-VNDH), a taxi route that does not reach its stand (ZLHZ-RCPO, WBMU-VTBU), a hand-off to a frequency nobody answers on (PAGX-UHPX), a crossing not given (UKKT-XED08), an intercept too high (TKPK-SKGB), and a correct readback of a UHF frequency refused (LIED-EGNJ).
 
 ## Real-world traffic
 

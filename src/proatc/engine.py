@@ -532,6 +532,8 @@ class Engine:
         standing = self._standing_on(airport, raw)
         if standing:
             return standing  # started lined up on a runway: that is the one it leaves from
+        if self._taxiing_out(airport) and self.flight.runway:
+            return self.flight.runway  # given its clearance after its taxi: not another runway
         # Runways no taxiway reaches (a grass strip beside the main runway, a closed one) are already left out.
         active = self.active_runways(airport, issue)
         planned = self._planned_runway(airport, "departure")
@@ -874,8 +876,12 @@ class Engine:
     def _uncleared(self, airport: Airport) -> bool:
         """Filed from this airport, and given no clearance yet, not even a V F R one."""
         flight, plan = self.flight, self.flight.plan
-        filed = plan is not None and bool(plan.destination) and (plan.origin or "").upper() == airport.ident
-        return filed and flight.rules is None
+        if flight.rules is not None or plan is None or not plan.destination or plan.destination.upper() == airport.ident:
+            return False
+        return (plan.origin or airport.ident).upper() == airport.ident  # a plan typed in may have no origin
+
+    def _taxiing_out(self, airport: Airport) -> bool:
+        return self.flight.phase == Phase.TAXI_OUT and self.flight.taxi_airport == airport.ident
 
     def _at_stand(self, airport: Airport, raw: dict) -> bool:
         """On the stand where it was first seen parked, with no taxi clearance yet."""
@@ -987,10 +993,12 @@ class Engine:
 
         # Clearance: delivery, or the next station down when the airport has no delivery.
         gives_clearance = self._gives_clearance(station, kinds, raw)
-        early = intent.intent in ("request_pushback", "request_taxi", "ready_for_departure") and not gives_clearance
-        if early and on_ground and self._uncleared(airport) and self._at_stand(airport, raw):
-            # The clearance comes first: "contact ... for clearance".
-            intent = replace(intent, intent="request_clearance", flight_rules="IFR")
+        if on_ground and station.kind in GROUND_SIDE and self._uncleared(airport):
+            # The clearance comes first: given here, or "contact ... for clearance". Takeoff always waits for it. Push
+            # and taxi wait only on the stand, when the controller called is not the one who gives it.
+            early = intent.intent in ("request_pushback", "request_taxi") and not gives_clearance
+            if intent.intent == "ready_for_departure" or (early and self._at_stand(airport, raw)):
+                intent = replace(intent, intent="request_clearance", flight_rules="IFR")
         if intent.intent == "request_clearance" and on_ground and flight.has_been_airborne and raw.get("groundspeed_ms", 0.0) < 1:
             # Landed, parked, and asking for a clearance: this is the next leg.
             self.reset()
@@ -1026,9 +1034,9 @@ class Engine:
             visual = intent.flight_rules == "VFR" or (intent.flight_rules is None and not intent.destination and not has_plan)
             flight.runway = runway
             next_station = self._handoff(airport, "ground", to_aircraft=True) if station.kind == "delivery" else None
-            # Started on the runway: nothing to push back from and nowhere to taxi, so the next call is the tower's.
-            lined_up = self._standing_on(airport, raw) is not None
-            tower = self._handoff(airport, "tower", to_aircraft=True) if lined_up and station.kind != "tower" else None
+            # Started on the runway, or given its taxi already: the next call is the tower's.
+            taxied = self._standing_on(airport, raw) is not None or self._taxiing_out(airport)
+            tower = self._handoff(airport, "tower", to_aircraft=True) if taxied and station.kind != "tower" else None
             on_correct = "readback correct" + (
                 f", contact {tower[0]} {tower[1]} when ready for departure"
                 if tower

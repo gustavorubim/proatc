@@ -20,9 +20,6 @@ from tests.test_realism import taxiing
 from tests.test_world_full import full_world, taxiways  # noqa: F401  (a fixture)
 
 FLIGHTS = 33
-# Not decided yet (docs/testing.md): a flight that never asks for its clearance is cleared for takeoff where the
-# scenery has no stands, or where the controller it calls is the one that gives clearances.
-KNOWN = "cleared for takeoff without an I F R clearance"
 
 
 def test_flights_with_mistakes_still_reach_their_stand(full_world):  # noqa: F811
@@ -33,7 +30,6 @@ def test_flights_with_mistakes_still_reach_their_stand(full_world):  # noqa: F81
         plan = {mistake: number // len(MISTAKES) % MISTAKES[mistake]}
         problems, said = fly_mistaken(db, shared, origin, destination, plan=plan)
         made |= {name for name in MISTAKES if any(f"mistake: {name}" in line for line in said)}
-        problems = [problem for problem in problems if problem[0] != KNOWN]
         if problems:
             failed.append(f"{origin}-{destination}: " + "\n    ".join(f"{kind}: {detail}" for kind, detail in problems[:3]))
     assert not failed, f"{len(failed)} flights had a problem:\n" + "\n".join(failed[:6])
@@ -49,9 +45,9 @@ def test_the_same_seed_makes_the_same_mistakes():
 # ---- the checks on every reply ------------------------------------------------------------------------------------
 
 
-def field(ident, name, lat, lon, *frequencies):
+def field(ident, name, lat, lon, *frequencies, stands=True):
     runway = f"100 45.00 1 1 0.25 1 3 0  09 {lat} {lon - 0.02:.4f} 0 0 3 2 1 0 27 {lat} {lon + 0.02:.4f} 0 0 3 2 1 0"
-    network = [row.replace("MAIN", "09/27") for row in taxiways(lat, lon - 0.02, lon + 0.02)]
+    network = [row.replace("MAIN", "09/27") for row in taxiways(lat, lon - 0.02, lon + 0.02)] if stands else []
     return [f"1    100 0 0 {ident} {name}", f"1302 icao_code {ident}", runway, *network, *frequencies, ""]
 
 
@@ -61,6 +57,7 @@ WORLD = [
            "1055 125700 APP"),
     *field("EGTT", "Towerfield", 53.0, -1.0, "1054 118300 TWR", "1055 126500 APP", "1056 127300 Towerfield Tower"),
     *field("EGFF", "Faraway", 55.0, -1.0, "1054 118900 TWR"),
+    *field("EGNN", "Bare", 57.0, -1.0, "1053 121800 GND", "1054 118700 TWR", stands=False),
 ]  # fmt: skip
 ISSUE = Issue("K", Weather(wind_dir_true=270, wind_kt=9, qnh_hpa=1009), 43200.0)
 STAND = (50.9905, -1.001)
@@ -150,6 +147,58 @@ def test_an_aircraft_on_its_stand_is_not_cleared_for_takeoff(home):
     assert call(home, TOWER, "ready_for_departure").endswith("contact Home Ground one two one decimal seven for taxi")
     assert "taxi to holding point" in call(home, GROUND, "request_taxi")
     assert "cleared for takeoff" in call(home, TOWER, "ready_for_departure", (51.0005, -0.98))
+
+
+def departing(home, ident):
+    home[1].set_plan(FlightPlan(ident, "EGFF" if ident != "EGFF" else "EGHH", [], 24000))
+
+
+def test_a_tower_that_gives_clearances_gives_it_before_the_takeoff_clearance(home):
+    departing(home, "EGTT")
+    holding = (53.0005, -0.98)
+    assert "cleared to Faraway" in call(home, 118300, "ready_for_departure", holding)
+    assert "runway two seven, cleared for takeoff" in call(home, 118300, "ready_for_departure", holding)
+
+
+def test_without_stands_in_the_scenery_a_flight_is_sent_for_its_clearance_before_takeoff(home):
+    departing(home, "EGNN")
+    apron = (56.995, -1.0)
+    assert "taxi to holding point runway two seven" in call(home, 121800, "request_taxi", apron)
+    holding = (57.0015, -0.98)
+    text = call(home, 118700, "ready_for_departure", holding)
+    assert text.endswith("contact Bare Ground one two one decimal eight for clearance")
+    assert "cleared to Faraway" in call(home, 121800, "request_clearance", holding)
+    assert "runway two seven, cleared for takeoff" in call(home, 118700, "ready_for_departure", holding)
+
+
+def test_started_on_the_runway_a_flight_gets_its_clearance_from_the_tower_and_then_its_takeoff(home):
+    lined_up = {"heading_true": 270.0, "heading_mag": 270.0}
+    on_runway = (51.0, -0.981)
+    assert "cleared to Faraway" in call(home, TOWER, "ready_for_departure", on_runway, **lined_up)
+    assert "runway two seven, cleared for takeoff" in call(home, TOWER, "ready_for_departure", on_runway, **lined_up)
+
+
+def test_a_clearance_after_the_taxi_keeps_its_runway_and_sends_the_flight_back_to_the_tower(home):
+    db, engine = home
+    departing(home, "EGNN")
+    call(home, 121800, "request_taxi", (56.995, -1.0))
+    engine.flight.runway = "09"  # not the one the wind would give now
+    raw = {**taxiing(57.0015, -1.02), "groundspeed_ms": 0.0, "com1_khz": 121800}
+    station = current_station(db, raw)[1]
+    reply = engine.handle(Intent("ready_for_departure"), station, ISSUE, raw)  # ground gives clearances here
+    assert "cleared to Faraway" in reply.text and "runway zero niner" in reply.text
+    read = engine.handle(Intent.from_dict(engine._readback_intent(reply.expect)), station, ISSUE, raw)
+    assert read.text.endswith("contact Bare Tower one one eight decimal seven when ready for departure")
+
+
+def test_a_visual_flight_with_a_plan_is_cleared_for_takeoff_as_before(home):
+    db, engine = home
+    departing(home, "EGTT")
+    raw = {**taxiing(53.0005, -0.98), "groundspeed_ms": 0.0, "com1_khz": 118300}
+    station = current_station(db, raw)[1]
+    reply = engine.handle(Intent("request_clearance", flight_rules="VFR"), station, ISSUE, raw)
+    engine.handle(Intent.from_dict(engine._readback_intent(reply.expect)), station, ISSUE, raw)
+    assert "cleared for takeoff" in engine.handle(Intent("ready_for_departure"), station, ISSUE, raw).text
 
 
 def test_a_tower_without_a_ground_controller_gives_the_taxi_to_an_aircraft_ready_on_its_stand(home):
