@@ -422,6 +422,20 @@ def significantly_different(airport: Airport, old: Weather, new: Weather) -> boo
     return _cloud_summary(old) != _cloud_summary(new) or (old.rain > 0.05) != (new.rain > 0.05)
 
 
+LETTER_S = 600  # a letter stands at least this long, unless the runway or the pressure changes
+PRESSING_HPA = 2
+DAY_S = 86400
+
+
+def _due(issue: Issue, weather: Weather, zulu_seconds: float) -> bool:
+    """True when a change of weather may bring a new letter. Showers and single clouds come and go within
+    minutes, most of all in the sim's weather around a moving aircraft: they do not each get a letter."""
+    if abs(issue.weather.qnh_hpa - weather.qnh_hpa) >= PRESSING_HPA:
+        return True
+    # (Threads read the sim at slightly different moments: one a little behind the issue is not a day later.)
+    return LETTER_S <= (zulu_seconds - issue.zulu_seconds) % DAY_S < DAY_S - 60
+
+
 class AtisBook:
     """The current ATIS per airport. Like a real one, it keeps broadcasting the weather
     as it was when issued and only moves to the next letter after a significant change."""
@@ -436,7 +450,9 @@ class AtisBook:
         if issue is None:
             # The first letter of a session follows the hour, like a real ATIS cycle.
             issue = Issue(chr(ord("A") + int(zulu_seconds // 3600) % 26), weather, zulu_seconds)
-        elif significantly_different(airport, issue.weather, weather) or runways != self._runways.get(airport.ident):
+        elif runways != self._runways.get(airport.ident) or (
+            _due(issue, weather, zulu_seconds) and significantly_different(airport, issue.weather, weather)
+        ):
             # A change of runway is a new letter, also when it comes from a flight plan loaded since, not the wind.
             issue = Issue(chr((ord(issue.letter) - ord("A") + 1) % 26 + ord("A")), weather, zulu_seconds)
         self._issues[airport.ident] = issue

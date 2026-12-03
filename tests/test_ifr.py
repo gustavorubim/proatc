@@ -481,7 +481,11 @@ def test_an_instrument_flight_that_calls_inbound_gets_its_landing_clearance_like
     far = engine.handle(Intent("inbound"), tower, ISSUE, at(51.0, 5.66, feet=2500, heading=270))
     assert far.text == f"{CALLSIGN}, Eastfield Tower, continue approach runway two seven, Q N H one zero one three"
     engine.flight.pending = None
-    landing = engine.tick(tower, ISSUE, at(51.0, 5.6, feet=2500, heading=270))
+    # A new ATIS does not come first: what it is waiting for on final is its landing clearance.
+    newer = Issue("D", ISSUE.weather, 12 * 3600 + 900)
+    assert engine.tick(tower, ISSUE, at(51.0, 5.66, feet=2500, heading=270)) is None
+    assert engine.tick(tower, newer, at(51.0, 5.65, feet=2500, heading=270)) is None
+    landing = engine.tick(tower, newer, at(51.0, 5.6, feet=2500, heading=270))
     assert landing.text == f"{CALLSIGN}, runway two seven, cleared to land, wind two seven zero degrees one zero knots"
 
 

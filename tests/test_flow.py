@@ -1,12 +1,14 @@
 """STAR level restrictions, holds, terrain and weather."""
 
+import os
+
 import pytest
 
 from proatc.atis import AtisBook, Issue, compose, low_visibility, significantly_different
 from proatc.centers import CenterIndex, parse_atc
 from proatc.engine import Engine
 from proatc.intents import Intent
-from proatc.metar import parse_metar
+from proatc.metar import FOLDER, MetarStore, parse_metar
 from proatc.navdata import AirportDB, build_index
 from proatc.navfix import Hold, NavFix, parse_fixes, parse_holds, parse_mora, parse_msa
 from proatc.procedures import parse_cifp
@@ -102,6 +104,33 @@ def test_metar_parsing():
     metres = parse_metar("LFPG 161200Z AUTO 24012KT 9000 -RA BKN018 11/09 Q1007 NOSIG")
     assert 5.5 < metres.visibility_sm < 5.7 and metres.rain == 0.2
     assert parse_metar("EGXX 161220Z /////KT //// Q////") is None and parse_metar("") is None
+
+
+def test_a_report_without_a_wind_takes_the_airports_last_one(tmp_path):
+    folder = tmp_path / FOLDER
+    folder.mkdir(parents=True)
+
+    def write(name, age_s, *lines):
+        file = folder / f"metar-2026-01-01-{name}.txt"
+        file.write_text("\n".join(lines), encoding="utf-8")
+        os.utime(file, (1_800_000_000 - age_s,) * 2)
+
+    write("08.00", 5 * 3600, "KZZZ 010753Z 18022KT 10SM CLR 20/10 A2990")  # too long ago to be believed
+    write("12.00", 3600, "KXXX 011153Z 09009KT 10SM FEW020 27/23 A3016", "KYYY 011153Z 10SM CLR 20/10 A3000")
+    write("12.45", 900, "KXXX 011253Z 10SM BKN025 28/23 A3017", "KYYY 011253Z 10SM CLR 20/10 A3000")
+    write(
+        "13.00",
+        0,
+        "KXXX 011253Z 10SM BKN025 28/23 A3017",
+        "KYYY 011253Z 10SM CLR 20/10 A3000",
+        "KZZZ 011253Z 10SM CLR 20/10 A3000",
+    )
+    store = MetarStore(tmp_path)
+    weather = store.weather("KXXX")
+    assert (weather.wind_dir_true, weather.wind_kt, weather.temperature_c) == (90.0, 9.0, 28.0)  # the rest is the newest
+    assert store.weather("KYYY") is None and store.weather("KZZZ") is None
+    write("13.15", -900, "KXXX 011353Z 12011KT 10SM CLR 28/23 A3017")
+    assert store.weather("KXXX").wind_kt == 11.0  # it reports a wind again
 
 
 def test_atis_mentions_gusts_storms_and_low_visibility(tmp_path):

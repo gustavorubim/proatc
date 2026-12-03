@@ -111,6 +111,27 @@ def test_atis_letter_advances_only_when_weather_changes():
     assert book.current(luton, Weather(wind_dir_true=70, wind_kt=15, qnh_hpa=1011), 15 * 3600 + 60).letter == "Q"
 
 
+def test_passing_showers_do_not_each_bring_a_new_atis_letter():
+    luton = airports()["EGGW"]
+    book, start = AtisBook(), 14 * 3600
+    dry = Weather(wind_dir_true=250, wind_kt=8)
+    shower = Weather(wind_dir_true=250, wind_kt=8, rain=0.4, clouds=[Cloud(0.3, 2400)])
+    letters = [book.current(luton, shower if i % 2 else dry, start + i * 10).letter for i in range(30)]  # five minutes
+    assert set(letters) == {"O"}
+    assert book.current(luton, shower, start + 600).letter == "P"  # still there ten minutes on
+    assert book.current(luton, dry, start + 599).letter == "P"  # another thread's slightly older look at the sim
+    # The runway and the pressure do not wait.
+    assert book.current(luton, Weather(wind_dir_true=70, wind_kt=15), start + 610).letter == "Q"
+    assert book.current(luton, Weather(wind_dir_true=70, wind_kt=15, qnh_hpa=1010), start + 620).letter == "R"
+
+
+def test_the_ten_minutes_run_across_midnight():
+    luton, book = airports()["EGGW"], AtisBook()
+    assert book.current(luton, Weather(wind_dir_true=250, wind_kt=8), 86000).letter == "X"
+    assert book.current(luton, Weather(wind_dir_true=250, wind_kt=8, rain=0.4), 100).letter == "X"
+    assert book.current(luton, Weather(wind_dir_true=250, wind_kt=8, rain=0.4), 300).letter == "Y"
+
+
 def test_weather_from_snapshot_picks_surface_layer_and_agl_bases():
     state = {
         "wx_qnh_pas": 101800.0,

@@ -25,6 +25,8 @@ WIND = re.compile(r"(VRB|\d{3})(\d{2,3})(?:G(\d{2,3}))?(KT|MPS)")
 VISIBILITY_SM = re.compile(r"(?:(\d+) )?(M)?(\d+(?:/\d+)?)SM")
 CLOUD = re.compile(r"(FEW|SCT|BKN|OVC|VV)(\d{3})(CB|TCU)?")
 PRESSURE = re.compile(r"([QA])(\d{4})")
+OLDER_FILES = 12  # X-Plane writes one every quarter of an hour: how far back a missing wind is looked for
+OLDER_S = 3 * 3600
 PHENOMENON = re.compile(r"(\+|-|VC)?(MI|BC|PR|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|PL|GR|GS|BR|FG|FU|HZ)+|(\+|-|VC)?TS")
 
 
@@ -32,11 +34,12 @@ def _signed(text: str) -> float:
     return -float(text[1:]) if text.startswith("M") else float(text)
 
 
-def parse_metar(report: str, field_elev_ft: float = 0.0) -> Weather | None:
-    """Surface weather from one METAR. None when it has no usable pressure or wind."""
+def parse_metar(report: str, field_elev_ft: float = 0.0, older_wind: str = "") -> Weather | None:
+    """Surface weather from one METAR. None when it has no usable pressure or wind.
+    `older_wind`: the wind of an earlier report, for one that gives none (a station whose sensor is out)."""
     body = report.split(" RMK")[0].split(" TEMPO")[0].split(" BECMG")[0]
     weather = Weather(wind_dir_true=0.0, wind_kt=0.0)
-    wind = WIND.search(body)
+    wind = WIND.search(body) or WIND.search(older_wind)
     pressure = PRESSURE.search(body)
     if not wind or not pressure:
         return None
@@ -88,6 +91,7 @@ class MetarStore:
         self.folder = xplane_root / FOLDER if xplane_root else None
         self._file: Path | None = None
         self._reports: dict[str, str] = {}
+        self._older_winds: dict[str, str] = {}  # for airports whose newest report has no wind
 
     def _refresh(self) -> None:
         if not self.folder or not self.folder.exists():
@@ -100,7 +104,7 @@ class MetarStore:
             ident, _, rest = line.partition(" ")
             if len(ident) == 4 and ident.isalnum() and rest[:6].isdigit():
                 reports[ident] = line
-        self._file, self._reports = newest, reports
+        self._file, self._reports, self._older_winds = newest, reports, {}
 
     def report(self, ident: str) -> str | None:
         self._refresh()
@@ -108,4 +112,27 @@ class MetarStore:
 
     def weather(self, ident: str, field_elev_ft: float = 0.0) -> Weather | None:
         report = self.report(ident)
-        return parse_metar(report, field_elev_ft) if report else None
+        if not report:
+            return None
+        older = "" if WIND.search(report.split(" RMK")[0]) else self._older_wind(ident.upper())
+        return parse_metar(report, field_elev_ft, older)
+
+    def _older_wind(self, ident: str) -> str:
+        """The last wind the airport reported, from the files before the newest; "" when there is none."""
+        winds, newest = self._older_winds, self._file
+        if ident not in winds and newest is not None:
+            winds[ident] = ""
+            try:
+                latest = newest.stat().st_mtime
+                dated = sorted(((p.stat().st_mtime, p.name, p) for p in self.folder.glob("metar-*.txt")), reverse=True)
+                for written, _, path in [entry for entry in dated if entry[2] != newest][:OLDER_FILES]:
+                    if latest - written > OLDER_S:
+                        break
+                    found = re.search(rf"^{re.escape(ident)} .*$", path.read_text("utf-8", "ignore"), re.MULTILINE)
+                    wind = WIND.search(found.group(0).split(" RMK")[0]) if found else None
+                    if wind:
+                        winds[ident] = wind.group(0)
+                        break
+            except OSError:
+                pass  # X-Plane clears the folder as it goes
+        return winds.get(ident, "")

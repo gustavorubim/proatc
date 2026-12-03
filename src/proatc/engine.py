@@ -1658,9 +1658,12 @@ class Engine:
             if airport is not None and issue is not None:
                 heard = flight.atis_seen.get(airport.ident)
                 flight.atis_seen[airport.ident] = issue.letter
-                # Not to an aircraft cleared to land or to take off: nothing is said to it then that can wait.
-                busy = flight.phase == Phase.TAKEOFF_CLEARED or (
-                    flight.phase == Phase.LANDING_CLEARED and not flight.touch_and_go
+                # Not to an aircraft cleared to land or to take off, or waiting on final for its landing clearance:
+                # nothing is said to it then that can wait.
+                busy = (
+                    flight.phase == Phase.TAKEOFF_CLEARED
+                    or flight.awaiting_landing
+                    or (flight.phase == Phase.LANDING_CLEARED and not flight.touch_and_go)
                 )
                 # Nor to one that has taken off from here and is on its way: this airport's weather is behind it.
                 gone = (
