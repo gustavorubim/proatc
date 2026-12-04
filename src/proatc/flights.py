@@ -39,6 +39,7 @@ from .navdata import AirportDB, bearing, distance_nm
 from .navfix import open_navfix
 from .procedures import NavaidNames
 from .radio import current_station
+from .replychecks import ReplyWatch
 from .vectors import locate
 from .verify import BAD_TEXT, Report
 from .vfr import INFORMATION
@@ -392,6 +393,7 @@ class GateToGate:
         self.stopped_at: float | None = None  # when the landing roll ended
         self.seen_kinds: set[tuple[str, str]] = set()
         self.plane = self._parked_at_origin()
+        self.watch = ReplyWatch(self.engine, self.problem, self._ground_airport)  # between the pilot and the controllers
 
     # ---- what went wrong ------------------------------------------------------------------------------------------
 
@@ -437,7 +439,7 @@ class GateToGate:
         if first is None:
             self.problem("no way forward", f"{self.origin.ident} has no delivery, ground or tower", stop=True)
             return
-        self.khz = first.khz
+        self.khz = self._starts_on(first)
         limit = (self.total / 250 + 2) * 3600
         while self.stage != "parked" and not self.stopped:
             if self.t > limit:
@@ -453,6 +455,10 @@ class GateToGate:
                 self._radio(self._raw())
         if self.stage == "parked":
             self._check_parked()
+
+    def _starts_on(self, first) -> int:
+        """The frequency the radio is on when the flight starts: the station that gives the clearance."""
+        return first.khz
 
     def _step_seconds(self) -> float:
         plane = self.plane
@@ -511,7 +517,7 @@ class GateToGate:
             return
         flight = self.engine.flight
         issue, tuned = self._issue(station), self.khz
-        reply = self.engine.tick(station, issue, raw)
+        reply = self.watch.tick(station, issue, raw)
         if reply is not None and reply.text:
             self._heard(station, issue, raw, reply)
         if self.stopped or self.khz != tuned or flight.pending is not None:
@@ -586,7 +592,7 @@ class GateToGate:
 
     def _transmit(self, station, issue, raw, call: dict) -> None:
         self.note("pilot", call["text"])
-        reply = self.engine.handle(Intent.from_dict(call["intent"]), station, issue, raw, 0.0)
+        reply = self.watch.handle(Intent.from_dict(call["intent"]), station, issue, raw)
         if reply is None:
             self.problem("a suggested call is not answered", f"'{call['label']}' to {station.callsign}", stop=True)
             return
@@ -606,18 +612,23 @@ class GateToGate:
             flight.pending = None
             return
         if reply.expect and flight.pending is reply:
-            readback = self._calls(station, issue, raw).get("Read back")
-            if readback is None:
-                self.problem("no way forward", f"no 'Read back' offered for: {reply.text}", stop=True)
+            self._read_back(station, issue, raw, reply)
+            if self.stopped:
                 return
-            self.note("pilot", readback["text"])
-            answer = self.engine.handle(Intent.from_dict(readback["intent"]), station, issue, raw, 0.0)
-            if answer is not None and answer.text:
-                self.note(station.callsign, answer.text)
-                if answer.correction:
-                    self.problem("a correct readback is refused", answer.text)
-                    flight.pending = None
         self._follow(station, reply)
+
+    def _read_back(self, station, issue, raw, reply) -> None:
+        readback = self._calls(station, issue, raw).get("Read back")
+        if readback is None:
+            self.problem("no way forward", f"no 'Read back' offered for: {reply.text}", stop=True)
+            return
+        self.note("pilot", readback["text"])
+        answer = self.watch.handle(Intent.from_dict(readback["intent"]), station, issue, raw)
+        if answer is not None and answer.text:
+            self.note(station.callsign, answer.text)
+            if answer.correction:
+                self.problem("a correct readback is refused", answer.text)
+                self.engine.flight.pending = None
 
     # ---- doing what was said --------------------------------------------------------------------------------------
 
@@ -628,7 +639,7 @@ class GateToGate:
         if "altitude" in expect:
             self._check_altitude(float(expect["altitude"]), text)
             self.cleared = float(expect["altitude"])
-        speed = re.search(rf"(?:reduce speed(?: to)?|speed) {SPOKEN_NUMBER}|maintain {SPOKEN_NUMBER}knots", text)
+        speed = re.search(rf"(?:reduce speed(?: to)?|\bspeed) {SPOKEN_NUMBER}|maintain {SPOKEN_NUMBER}knots", text)
         if speed and not plane.on_ground:
             self.speed_kt = float(_number(speed.group(1) or speed.group(2)))
         if "heading" in expect and not plane.on_ground:
@@ -742,7 +753,7 @@ class GateToGate:
             self.set_stage("push")
         elif self.stage == "push" and "push back" in text:
             self.set_stage("taxi request")
-        elif self.stage == "taxi request" and "taxi" in text:
+        elif self.stage == "taxi request" and re.search(r"(?<!unable )(?<!for )\btaxi\b", text):
             self.departure_runway = _runway_said(text, airport, "runway")
             self._start_taxi("runway")
         elif self.stage in ("ready", "taxi out") and "cleared for takeoff" in text:
@@ -784,7 +795,7 @@ class GateToGate:
                     self._tune_own("tower")  # "contact tower when ready for departure"
                     return None
                 wanted = "Ready for departure"
-            elif station.kind == "delivery":
+            elif station.kind == "delivery" or station.kind == "tower" and self.db.station_of(self.origin, "ground"):
                 self._tune_own("ground", "tower")  # "contact ground when ready for push and start"
                 return None
             else:
@@ -1269,8 +1280,11 @@ def fly_full(db: AirportDB, shared: dict, origin_ident: str, destination_ident: 
     return GateToGate(db, shared, origin_ident, destination_ident).run()
 
 
-def sweep_full(db: AirportDB, pairs: list[tuple[str, str]], progress=None) -> tuple[list[tuple[str, list, list]], float]:
-    """Fly each pair gate to gate. Returns ([(flight, problems, radio work)], seconds)."""
+def sweep_full(
+    db: AirportDB, pairs: list[tuple[str, str]], progress=None, fly=None
+) -> tuple[list[tuple[str, list, list]], float]:
+    """Fly each pair gate to gate. Returns ([(flight, problems, radio work)], seconds). `fly` flies one flight:
+    `fly_full`, or `mistakes.fly_mistaken` for a pilot who makes mistakes."""
     shared = shared_data(db)
     started = time.perf_counter()
     results = []
@@ -1278,7 +1292,7 @@ def sweep_full(db: AirportDB, pairs: list[tuple[str, str]], progress=None) -> tu
         if progress and number and number % PROGRESS_EVERY == 0:
             failed = sum(1 for _, problems, _ in results if problems)
             progress(how_far(number, len(pairs), failed, time.perf_counter() - started))
-        problems, said = fly_full(db, shared, origin, destination)
+        problems, said = (fly or fly_full)(db, shared, origin, destination)
         results.append((f"{origin}-{destination}", problems, said))
     return results, time.perf_counter() - started
 

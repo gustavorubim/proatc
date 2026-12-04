@@ -154,6 +154,7 @@ def test_unable_in_the_middle_of_a_climb_keeps_a_whole_thousand_feet(world):  # 
 
 def test_unable_during_the_takeoff_roll_does_not_cancel_the_takeoff(world):  # noqa: F811
     engine = flight(world)
+    engine.flight.rules = "IFR"
     tower = world.station("EGXX", "tower")
     engine.handle(Intent("ready_for_departure"), tower, ISSUE, at(51.0006, -0.979, 100, on_ground=True))
     rolling = {**at(51.0, -0.99, 100, on_ground=True), "groundspeed_ms": 20.0}
@@ -256,6 +257,7 @@ def test_a_frequency_change_is_refused_while_the_controller_is_working_the_fligh
     engine, approach, raw = vectored(world)
     assert said(engine, Intent("report_leaving"), approach, raw) == f"{CALLSIGN}, unable, remain this frequency"
     engine = flight(world)
+    engine.flight.rules = "IFR"
     tower = world.station("EGXX", "tower")
     engine.handle(Intent("ready_for_departure"), tower, ISSUE, at(51.0006, -0.979, 100, on_ground=True))
     rolling = {**at(51.0, -0.99, 100, on_ground=True), "groundspeed_ms": 20.0}

@@ -374,13 +374,13 @@ def cmd_verify_data(config, count: int) -> int:
     return 1 if report.failures else 0
 
 
-def cmd_verify_flights(config, count: int, show: str | None, full: bool = False) -> int:
+def cmd_verify_flights(config, count: int, show: str | None, full: bool = False, mistakes: int | None = None) -> int:
     from .flights import fly, pick_flights, shared_data, sweep_flights
     from .navdata import AirportDB
 
     db = AirportDB.open(config.sim.xplane_path)
-    if full:
-        return _verify_full(db, count, show)
+    if full or mistakes is not None:
+        return _verify_full(db, count, show, mistakes)
     if show:
         problems, said = fly(db, shared_data(db), *show.upper().split("-")[:2])
         print("\n".join(said))
@@ -391,21 +391,28 @@ def cmd_verify_flights(config, count: int, show: str | None, full: bool = False)
     return 1 if report.failures else 0
 
 
-def _verify_full(db, count: int, show: str | None) -> int:
-    """Gate to gate: clearance, taxi, takeoff, the climb, the cruise, the approach, landing and taxi to a stand."""
+def _verify_full(db, count: int, show: str | None, mistakes: int | None = None) -> int:
+    """Gate to gate: clearance, taxi, takeoff, the climb, the cruise, the approach, landing and taxi to a stand.
+    `mistakes`: by a pilot who makes one or two mistakes a flight, chosen from this seed."""
+    from functools import partial
+
     from .flights import fly_full, full_summary, pick_flights, shared_data, sweep_full
+    from .mistakes import fly_mistaken, mistakes_summary
 
     sys.stdout.reconfigure(errors="replace")  # station names in any language, to a console that may not have them
+    fly = fly_full if mistakes is None else partial(fly_mistaken, seed=mistakes)
     if show:
-        problems, said = fly_full(db, shared_data(db), *show.upper().split("-")[:2])
+        problems, said = fly(db, shared_data(db), *show.upper().split("-")[:2])
         print("\n".join(said))
         print("problems:" if problems else "problems: none")
         for kind, detail in problems:
             print(f"  {kind}: {detail}")
         return 1 if problems else 0
     # Both ends need a tower: the flight starts and ends on the ground, with someone to talk to there.
-    results, seconds = sweep_full(db, pick_flights(db, count, towered=True), progress=_say_now)
+    results, seconds = sweep_full(db, pick_flights(db, count, towered=True), progress=_say_now, fly=fly)
     print(full_summary(results, seconds))
+    if mistakes is not None:
+        print(mistakes_summary(results))
     return 1 if any(problems for _, problems, _ in results) else 0
 
 
@@ -561,6 +568,10 @@ def main() -> int:
     flights.add_argument(
         "--full", action="store_true", help="fly gate to gate: from a stand at the origin to a stand at the destination"
     )
+    flights.add_argument(
+        "--mistakes", type=int, nargs="?", const=1, metavar="SEED",
+        help="gate to gate, by a pilot who makes one or two mistakes a flight, the same ones for the same seed",
+    )  # fmt: skip
     real = sub.add_parser("traffic", help="real-world traffic: save a few minutes of it, or look at a saved feed")
     real_sub = real.add_subparsers(dest="action", required=True)
     record = real_sub.add_parser("record", help="save the real aircraft around an airport to a file (asks adsb.lol)")
@@ -629,7 +640,7 @@ def main() -> int:
             right, total, _ = bench_intents(Controller(config.llm, key))
             return 0 if right >= total * 0.9 else 1
         if args.command == "verify-flights":
-            return cmd_verify_flights(config, args.flights, args.show, args.full)
+            return cmd_verify_flights(config, args.flights, args.show, args.full, args.mistakes)
         if args.command == "verify-data":
             return cmd_verify_data(config, args.airports)
         if args.command == "airport":

@@ -86,9 +86,9 @@ def approaching(miles, threshold=EAST_27, elev_ft=300.0) -> dict:
 
 
 def departure(tmp_path):
-    """A flight at Westfield that has not flown yet, its tower, and the engine's clock."""
+    """A flight at Westfield with its clearance that has not flown yet, its tower, and the engine's clock."""
     db, engine, _, clock = make(tmp_path)
-    engine.flight.has_been_airborne = False
+    engine.flight.has_been_airborne, engine.flight.rules = False, "IFR"
     return engine, db.station(118100, 51.0, -1.0), clock
 
 
@@ -246,6 +246,7 @@ def test_a_new_flight_waits_for_real_aircraft_again(tmp_path):
     ready(engine, tower, busy)
     assert ticks(engine, tower, clock, busy, WAIT) == [(WAIT, CLEARED_FOR_TAKEOFF)]
     engine.reset()
+    engine.flight.rules = "IFR"
     assert engine.fit.waiting() == {} and engine.fit.against() == {}
     assert "hold short runway two seven, traffic on a two mile final" in ready(engine, tower, busy)
 
@@ -1049,7 +1050,7 @@ def test_a_recorded_feed_played_round_and_round_never_holds_a_departure_past_the
     for flight in range(12):  # twelve departures, each calling ready at another moment of the recording
         clock[0] += 20.0 + 13.0 * flight
         engine.reset()
-        engine.flight.has_been_airborne = False
+        engine.flight.has_been_airborne, engine.flight.rules = False, "IFR"
         feed.observe(HOLDING)
         feed.poll()
         called_at = clock[0]

@@ -366,6 +366,7 @@ def test_a_runway_is_declined_with_the_reason_when_the_wind_or_the_airport_rules
 
 def test_a_runway_the_wind_allows_is_given_with_a_new_taxi_route(world):
     engine = flight(world)
+    engine.flight.rules = "IFR"
     ground = world.station("EGXX", "ground")
     moving = {**at(51.003, -1.0, 100, on_ground=True), "groundspeed_ms": 5.0}
     engine.handle(Intent("request_taxi"), ground, LIGHT, moving)

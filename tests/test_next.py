@@ -407,7 +407,7 @@ def test_traffic_is_read_from_the_sim_and_called_once(tmp_path):
 
 def test_tower_holds_a_departure_for_traffic_on_final(tmp_path):
     db, engine, _, _ = make(tmp_path)
-    engine.flight.has_been_airborne = False
+    engine.flight.has_been_airborne, engine.flight.rules = False, "IFR"
     tower = db.station(118100, 51.0, -1.0)
     holding = at(51.001, -0.98, on_ground=True)
     with_arrival = with_traffic(holding, (51.0, -0.93, 800, 270, False))  # two miles out for runway 27
