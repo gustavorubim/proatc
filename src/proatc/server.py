@@ -380,6 +380,7 @@ def build_state(session: Session, db: AirportDB) -> dict:
         "centre": None,
         "map": None,
         "traffic": None,
+        "datalink": session.datalink.status() if session.datalink else None,
         "settings": {"values": editable_values(config), "options": session.options, "capturing": session.capturing},
         "cost": {**session.usage, "cost": round(session.usage["cost"], 5)},
         "computer": session.computer,
@@ -889,6 +890,10 @@ class AppServer:
             return
         if name == "sound_check":
             session.start_sound_check()
+        elif name == "lead_aircraft":
+            if command.get("aircraft") not in ("zibo", "toliss"):
+                raise ValueError("Unknown aircraft.")
+            session.lead_aircraft(command["aircraft"], command.get("on") is True)
         elif name == "sound_check_answer":
             heard = command.get("heard")
             session.answer_sound_check(heard if isinstance(heard, bool) else None)

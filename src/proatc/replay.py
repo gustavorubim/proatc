@@ -33,6 +33,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import datalink
 from .atis import AtisBook, forget_observed, observed_runways
 from .intents import Intent
 from .radio import current_station, observe
@@ -260,6 +261,11 @@ class _Replay:
         if not raw or "fields" not in event:
             self.result.skipped += 1
             return
+        if event.get("link"):  # asked by datalink: whoever is tuned has nothing to do with it
+            intent = Intent.from_dict(event["fields"])
+            reply, _ = datalink.answer(self.db, self.engine, self.book, intent, raw, event["link"] == "telex")
+            self.called(index, event, reply)
+            return
         station, issue = self.station_and_issue(raw)
         if station is None:
             self.result.skipped += 1
@@ -271,6 +277,9 @@ class _Replay:
             reply = self.engine.confirm_request(intent, station, raw)
         if reply is None and (not doubtful or intent.intent in HARMLESS):  # as voice_loop._second_reading
             reply = self.engine.handle(intent, station, issue, raw, magnetic_variation(raw))
+        self.called(index, event, reply)
+
+    def called(self, index: int, event: dict, reply) -> None:
         self.result.calls += 1
         now = reply.text if reply is not None else "(no rule: free-form reply)"
         logged = _answer_after(self.events, index)
@@ -308,6 +317,8 @@ class _Replay:
         if now is None:
             self.result.skipped += 1
             return
+        if event.get("link"):
+            datalink.link(self.engine, self.engine.flight.pending)
         self.result.unprompted += 1
         logged = event.get("text", "")
         if index in self.early and not now:

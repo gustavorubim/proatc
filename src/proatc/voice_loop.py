@@ -28,6 +28,8 @@ from .audio_io import MIC_RATE, Player, Recorder
 from .centers import CenterIndex
 from .clock import REAL, Clock
 from .config import PROJECT_DIR, Config, _apply, env_value, openrouter_key, save_overrides, validate
+from .datalink import Datalink
+from .datalink import Service as DatalinkService
 from .datis import RealAtis
 from .debrief import as_text, review
 from .engine import Engine
@@ -132,6 +134,7 @@ class Session:
         self._tx_timer: threading.Timer | None = None  # ends a transmission MAX_TRANSMISSION_S after key-down
         self._missed: tuple | None = None  # a readback of the copilot's that nobody heard, tried once more
         self.real_traffic: realtraffic.RealTraffic | None = None  # the real aircraft around, while switched on
+        self.datalink: DatalinkService | None = None  # CPDLC; answers only while it is switched on
         self._traced_runways: dict = {}  # the runways real aircraft were seen using, as last written to the journal
 
     # ---- events -------------------------------------------------------------
@@ -283,6 +286,12 @@ class Session:
             after=lambda: self.jobs.put(("after", None, None)), clock=self.clock,
         )  # fmt: skip
         self._share_feed()  # real-world traffic was switched on before the radio was made
+        link_db = AirportDB()  # the datalink's threads take turns on their own connection
+        link_db.centers, link_db.metars = self.centers, self.metars
+        link = Datalink(link_db, self.engine, self.book, self.bridge, emit, self.clock.monotonic,
+                        after=lambda: self.jobs.put(("after", None, None)))  # fmt: skip
+        self.datalink = DatalinkService(link, root, emit)
+        self.use_datalink(config.atc.datalink)
         self.broadcaster.start()
         second_db = AirportDB()  # each background thread has its own connection
         second_db.centers, second_db.metars = self.centers, self.metars
@@ -410,6 +419,23 @@ class Session:
             self.use_real_traffic(atc["real_traffic"])
         if "real_atis" in atc or "real_traffic" in atc:
             self.watch_runways()
+        if "datalink" in atc:
+            self.use_datalink(atc["datalink"])
+
+    def use_datalink(self, on: bool) -> None:
+        """Start or stop answering the aircraft's CPDLC. While it answers, the centre writes what it can."""
+        self.broadcaster.datalink = self.datalink.link if self.datalink.use(on) else None
+
+    def lead_aircraft(self, aircraft: str, on: bool) -> None:
+        """Lead an aircraft's datalink to Pro ATC, or let it go, without making the window wait."""
+
+        def work() -> None:
+            try:
+                self.datalink.lead(aircraft, on)
+            except (OSError, ValueError) as error:
+                self.emit({"type": "error", "text": f"Datalink: {error}"})
+
+        threading.Thread(target=work, name="lead-aircraft", daemon=True).start()
 
     def watch_runways(self) -> None:
         """Let the engine read the runways in use from the real aircraft, while real-world traffic and real-world
@@ -856,6 +882,7 @@ class Session:
             handoff, pending, given = flight.next_frequency, flight.pending, flight.handoffs
             # A hand-off the controller has decided and not said yet is not followed: nobody has heard it.
             waiting = (station is not None and self.engine.waiting_on(station, raw)) or self.engine.not_yet_said()
+            waiting = waiting or (pending is not None and pending is flight.linked)  # by datalink: not before the wilco
         if not handoff or _same_frequency(handoff, tuned_khz(raw)) or self._followed == (handoff, given):
             return
         if waiting or (pending is not None and mode != "full"):

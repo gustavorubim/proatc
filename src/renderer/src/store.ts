@@ -138,7 +138,13 @@ function annotate(store: Store, kind: LineKind, meta: string): Store {
   return store
 }
 
-const SOURCE_LABEL = { voice: 'voice', typed: 'typed', clicked: 'clicked', copilot: 'copilot' } as const
+const SOURCE_LABEL = {
+  voice: 'voice',
+  typed: 'typed',
+  clicked: 'clicked',
+  copilot: 'copilot',
+  datalink: 'datalink'
+} as const
 
 export function reduce(store: Store, action: Action): Store {
   if (action.type === 'link') return { ...store, link: action.link }
@@ -178,7 +184,13 @@ export function reduce(store: Store, action: Action): Store {
     case 'understood':
       return annotate(store, 'pilot', message.intent.replaceAll('_', ' '))
     case 'atc': {
-      const next = push(store, 'atc', message.station, message.text)
+      const next = push(
+        store,
+        'atc',
+        message.station,
+        message.shown ?? message.text,
+        message.shown ? 'datalink' : undefined
+      )
       return { ...next, lastInstruction: { station: message.station, text: message.text } }
     }
     case 'silent':
