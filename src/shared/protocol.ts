@@ -224,7 +224,23 @@ export interface SoundCheckEvent {
   steps?: SoundCheckStep[]
 }
 
+/** The aircraft's datalink (CPDLC), answered on this computer. */
+export interface Datalink {
+  on: boolean
+  /** An aircraft asked over a secure connection, which cannot be answered. */
+  secure: boolean
+  zibo: 'on' | 'off' | 'old' | 'clash' | 'no_xppython3' | 'no_xplane'
+  toliss: 'on' | 'off' | 'unavailable'
+  /** The codes an aircraft can log on to from where it is, the centre's first. */
+  codes: string[]
+  /** The code it is logged on to; empty when it is not. */
+  unit: string
+  /** An aircraft has asked for its messages in the last minutes. */
+  heard: boolean
+}
+
 export interface EngineState {
+  datalink?: Datalink | null
   type: 'state'
   ready: boolean
   status: {
@@ -319,6 +335,7 @@ export interface EngineState {
         second_radio: boolean
         real_atis: boolean
         real_traffic: boolean
+        datalink: boolean
       }
       sim: { allow_tuning: boolean; auto_tune: boolean }
       remote: { enabled: boolean }
@@ -396,13 +413,14 @@ export interface FlightReview {
 export type EngineEvent =
   | { type: 'info' | 'error' | 'status'; text: string }
   | { type: 'tx'; on: boolean }
-  | { type: 'pilot'; text: string; source: 'voice' | 'typed' | 'clicked' | 'copilot' }
+  | { type: 'pilot'; text: string; source: 'voice' | 'typed' | 'clicked' | 'copilot' | 'datalink' }
   | { type: 'coach'; text: string }
   | { type: 'phrase'; said: string; text: string; intent: Record<string, unknown> | null; note: string }
   | { type: 'capture'; active: boolean }
   | { type: 'log_saved'; path: string }
   | { type: 'understood'; intent: string }
-  | { type: 'atc'; station: string; text: string; unprompted: boolean }
+  /** `shown`: the message as the aircraft's datalink shows it, when it was written and not spoken. */
+  | { type: 'atc'; station: string; text: string; unprompted: boolean; shown?: string }
   | { type: 'silent'; text?: string }
   | { type: 'timings'; listen: number; think: number; voice: number; total: number }
   | { type: 'atis'; airport: string; mhz: string; text: string }
@@ -451,6 +469,8 @@ export type Command =
   | { cmd: 'map_lines'; box: [number, number, number, number]; borders: boolean; airspace: boolean }
   /** The points of the flight plan, for the map. */
   | { cmd: 'map_route' }
+  /** Lead an aircraft's datalink (CPDLC) to Pro ATC, or let it go. */
+  | { cmd: 'lead_aircraft'; aircraft: 'zibo' | 'toliss'; on: boolean }
   | { cmd: 'sound_check' }
   /** null stops the check. */
   | { cmd: 'sound_check_answer'; heard: boolean | null }

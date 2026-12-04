@@ -294,6 +294,7 @@ class AtisBroadcaster(threading.Thread):
         # With real-world traffic on, the other flights heard are the real aircraft around (partyline.py).
         self.party = partyline.PartyLine(clock.monotonic)
         self.traffic_feed = None  # realtraffic.RealTraffic, set by the session while it is on
+        self.datalink = None  # datalink.Datalink, set by the session while it is on
         self._tuned: int | None = None  # the frequency at the last tick
         self._unsaid: tuple | None = None  # (station key, reply) decided but not yet said: the frequency was taken
 
@@ -357,6 +358,10 @@ class AtisBroadcaster(threading.Thread):
         if not reply or not reply.text:
             return False
         self._chatter_until = 0.0
+        datalink = self.datalink
+        if datalink is not None and datalink.takes(station, reply):
+            datalink.tell(station, reply)  # written on the aircraft's own screen, not spoken
+            return True
         event = {"type": "atc", "station": station.callsign, "text": reply.text, "unprompted": True}
         if reply.event:
             event["event"] = reply.event

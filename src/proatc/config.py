@@ -109,6 +109,8 @@ class Atc:
     # A feed saved with `proatc traffic record`: played in a loop instead of asking the service. For trying real
     # traffic without the network, at any time of day.
     real_traffic_file: str = ""
+    # CPDLC: the same controllers by text, on the aircraft's own screens. Answered on this computer only.
+    datalink: bool = False
 
 
 @dataclass
@@ -155,6 +157,7 @@ EDITABLE: dict[str, dict[str, object]] = {
         "second_radio": bool,
         "real_atis": bool,
         "real_traffic": bool,
+        "datalink": bool,
     },  # fmt: skip
     "sim": {"allow_tuning": bool, "auto_tune": bool},
     "remote": {"enabled": bool},
@@ -301,7 +304,7 @@ def save_settings(changes: dict) -> None:
 # Settings a released version of the app does not know yet. A version that finds one key it does not know among
 # the remembered changes ignores all of them, and this data folder may be shared with an installed, older app
 # while a newer one is tried from source: these are remembered apart, where the older one does not look.
-NEWER: dict[str, tuple[str, ...]] = {"atc": ("real_traffic",)}
+NEWER: dict[str, tuple[str, ...]] = {"atc": ("real_traffic", "datalink")}
 
 
 def save_overrides(changes: dict) -> None:
