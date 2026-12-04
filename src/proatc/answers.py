@@ -652,12 +652,13 @@ def _owner(engine, intent, station, raw, gives_clearance: bool):
         return None
     if _airborne(raw) and wanted in ("clearance", "delivery", "ground"):
         return None  # in the air nobody is sent to a ground frequency: the controller says what it can do instead
-    if wanted == "clearance":
-        if gives_clearance:
-            return None
-        return engine._handoff(airport, "delivery") or engine._handoff(airport, "ground")
-    found = engine._handoff(airport, wanted)
-    return found if found and found[0] != station.callsign else None
+    if wanted == "clearance" and gives_clearance:
+        return None
+    # Where the airport has no such controller, the next one up does its work.
+    instead = {"clearance": ("delivery", "ground", "tower"), "ground": ("ground", "tower")}.get(wanted, (wanted,))
+    found = next((target for kind in instead if (target := engine._handoff(airport, kind))), None)
+    this_one = (station.callsign, f"{station.khz / 1000:.3f}")  # an approach frequency may be called "Tower" too
+    return found if found and (found[0], found[2]) != this_one else None
 
 
 # How a controller asks back about a call it is not sure of: "confirm you …".

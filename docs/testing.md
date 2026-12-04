@@ -38,6 +38,10 @@ uv run proatc verify-flights --flights 300
 uv run proatc verify-flights --full --flights 300
 ```
 
+```bash
+uv run proatc verify-flights --mistakes --flights 300
+```
+
 CI runs the first three on Windows, macOS and Linux, and the packaged-app self-test on all three.
 
 GitHub at times has no macOS runner to give. The job then waits 15 minutes and is cancelled without running a step, with the note "The job was not acquired by Runner of type hosted", and CI fails though nothing is wrong with the change. While that lasts, leave macOS out:
@@ -60,6 +64,7 @@ The "CI passed" job prints whether macOS was checked. Have it back as soon as th
 | Flights across a made-up world | `tests/test_world.py` | Whole flights are handed all the way to their destination, through zigzag boundaries, shared frequencies, cities with several airports, airports without approach, a coverage hole and an ocean | That the sim's real data has no surprise of another kind |
 | Real flights worldwide | `proatc verify-flights` | The same, between hundreds of real airport pairs on this machine's X-Plane data | Needs X-Plane; not in CI |
 | Gate to gate | `tests/test_world_full.py`, `proatc verify-flights --full` | Whole flights from stand to stand: clearance, taxi and crossings, takeoff, vectors to final, landing, the taxi in, every call from the suggested ones | That a person flies like the model pilot does |
+| A pilot who makes mistakes | `tests/test_mistakes.py`, `proatc verify-flights --mistakes` | A wrong frequency, a missed hand-off, a faulty readback or a call out of order is put right by what the controller says, and the flight still reaches its stand | Two people's mistakes are not alike: it makes eleven kinds |
 | Real-world traffic | `tests/test_real_traffic.py`, `tests/test_fitting.py`, `tests/test_traffic_view.py`, `proatc traffic show` | The feed is read, aged and rationed as written; each rule that fits the flight in among real aircraft; with it off, every answer is as before | A live feed over a whole flight; a plugin drawing the same aircraft in the sim |
 | Runways from real traffic | `tests/test_real_runways.py` | An aircraft is read as landing or leaving a runway only on its centreline, low and going the right way; two decide the runway against the wind, one only with it; the real ATIS comes first; the destination is asked about from far out and counted against the day's requests | Live aircraft over a whole flight. Compared once with the real ATIS at ten large US airports (70 aircraft, no runway misread) |
 | Real aircraft on the frequency | `tests/test_party_line.py` | Each call a station makes to a real aircraft, once, when it is seen to act; nothing on a frequency just tuned; the user's own flight never spoken to; a quiet sky is quiet | How it sounds over a whole flight; whether selected headings are a vector as often as assumed |
@@ -365,6 +370,57 @@ An independent review of the first version of these fixes found that some were u
 The first model pilot hid faults: it took the approach and the runway from the engine, tuned with the engine's own hand-off lookup, teleported to the threshold and from the runway, flew in one wind, and found its own way after a hand-off fault. The 5 of 300 it reported were not the truth.
 
 What was left before backtracks (on 300 flights, before the review fixes): 40 flights from or to an airport whose taxiways reach the runway in use only along a runway (cleared as a backtrack since 0.18); 14 arrivals over high ground (the Andes, the Himalaya, the Alps) where, with only the sector altitude to vector by, final is joined too high to land; 3 stands that no taxiway comes within 300 metres of. Not modelled by the pilot: holds, circling (it is put on the circling runway's threshold), missed approaches, STAR speed restrictions, wind drift and other traffic.
+
+### A pilot who makes mistakes
+
+`--mistakes` flies the same gate-to-gate flights with a pilot who makes one or two mistakes in each, then does what the controller says (`mistakes.MistakenPilot`). The flight must still reach its stand. The mistakes:
+
+- the flight starts on a neighbouring airport's delivery, ground or tower frequency;
+- the pilot calls the wrong controller of the right airport;
+- the pilot makes a hand-off late, does not hear it, or forgets it;
+- the pilot dials a wrong frequency, then the right one;
+- the pilot reads back a wrong item, or leaves one out;
+- the pilot makes a call twice, asks for taxi before the clearance, or says it is ready for departure before it has taxied.
+
+```bash
+uv run proatc verify-flights --mistakes --flights 300
+```
+
+```bash
+uv run proatc verify-flights --mistakes 2 --show KBOS-KIAD
+```
+
+The number after `--mistakes` is the seed (1 without it): the same seed makes the same mistakes. `tests/test_mistakes.py` flies 33 flights with mistakes in CI, each kind three times.
+
+Every reply is also checked, in these flights and in the ordinary gate-to-gate ones (`replychecks.ReplyWatch`):
+
+- a runway, taxi route or SID named to an aircraft on the ground is of the airport it is at;
+- nobody is cleared for takeoff away from the runway;
+- on the ground, a frequency given is answered there, by the controller it was said to be;
+- the squawk and the cleared level do not change without being said;
+- a controller does not say the same thing over and over by itself.
+
+Engine faults found and fixed, each with a test:
+
+- a flight with a filed plan and no clearance was cleared for takeoff; a controller who gives clearances now gives it first, any other says who to call, and after a taxi the clearance keeps the runway the flight taxied to;
+- on its stand, the same flight was given push or taxi by a controller who does not give clearances; it is now told who to call for its clearance;
+- the tower cleared an aircraft on its stand for takeoff; it now sends it to ground for taxi, or gives the taxi itself where there is no ground controller;
+- a departure that checked in again with the tower it had left, or with a tower it had not been sent to, was cleared to land; it is now sent on to the right controller, unless it is arriving there or on final, or that controller can no longer be reached;
+- a controller asked for a clearance or a taxi at an airport with no delivery or no ground controller did not say who to call.
+
+| `verify-flights --mistakes --flights 300`, real X-Plane data | Before the fixes | After |
+|---|---|---|
+| Flights with a problem | 130 | 15 |
+| Cleared for takeoff without an IFR clearance | 104 | 0 |
+| Cleared for takeoff away from the runway | 25 | 0 |
+| No way forward | 8 | 0 |
+| The wrong controller does not say who to call | 8 | 0 |
+
+The 15 left are faults of flights without mistakes too. With seed 2, after the fixes, it is 16 flights; the one that is not among the 15 asks for taxi on the runway and is told to report ready for departure, which gets it its clearance (VYKT-VTW5).
+
+Flights without mistakes are as before: 52 of 1,000 with a problem gate to gate (`--full`), 2 of 1,000 from the climb on.
+
+Not fixed, with or without mistakes: no taxi route (CYUL-KFAR, SIAQ-SBPJ), no way to land (SAVS-SCEL, ZWTC-VNDH), a taxi route that does not reach its stand (ZLHZ-RCPO, WBMU-VTBU), a hand-off to a frequency nobody answers on (PAGX-UHPX), a crossing not given (UKKT-XED08), an intercept too high (TKPK-SKGB), and a correct readback of a UHF frequency refused (LIED-EGNJ).
 
 ## Real-world traffic
 
