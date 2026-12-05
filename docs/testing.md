@@ -77,6 +77,7 @@ The "CI passed" job prints whether macOS was checked. Have it back as soon as th
 | Kept flights | `proatc journals check` | Real flights kept on this machine still go the way a person last accepted | Needs X-Plane and kept journals; not in CI |
 | Benchmarks | `proatc bench-speech`, `proatc bench-intents` | Numbers for hearing and understanding, to compare before and after a change | How well it hears a real person |
 | App tests | `npm run test` | The window's state for each engine message; launcher and updater decisions | The window itself |
+| Start-up bar | `tests/test_startup.py`, `src/renderer/src/loading.test.ts`, `StartupProgress.test.tsx` | The percentage follows the real steps of start-up and the bytes of each download within them (the first run's libraries, the airport index, both speech models), never goes back, and says nothing of what is loading; those lines go to the engine's log and the journal; a failed start is said in plain words | How smoothly a real first run moves on a slow line: the speech-to-text download was checked once against the hub with a small model |
 | Packaged self-test | `npm run smoke` | The built app sets up its engine, loads every library and connects its window | A microphone, a joystick, a running sim |
 
 Nothing here flies the sim. A change to behaviour in flight is not verified until someone has flown it; say so in the pull request.

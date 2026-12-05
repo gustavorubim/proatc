@@ -412,7 +412,10 @@ export interface FlightReview {
 }
 
 export type EngineEvent =
+  /** `status`: what start-up or the engine is doing, for the engine's log and the journal; the window does not show it. */
   | { type: 'info' | 'error' | 'status'; text: string }
+  /** How far the engine has got in starting, 0 to 100, from its real steps (startup.py). It never goes back. */
+  | { type: 'loading'; percent: number }
   | { type: 'tx'; on: boolean }
   | { type: 'pilot'; text: string; source: 'voice' | 'typed' | 'clicked' | 'copilot' | 'datalink' }
   | { type: 'coach'; text: string }

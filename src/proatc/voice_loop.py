@@ -47,7 +47,9 @@ from .ptt import PushToTalk
 from .radio import AtisBroadcaster, SecondRadio, SimClock, briefing, current_station, observe, station_voice, transmit
 from .replay import load as load_log
 from .replay import snapshot
+from .startup import Startup
 from .stt import SpeechToText
+from .stt import fetch as fetch_speech_model
 from .tts import TextToSpeech, download_models, models_present
 from .xpbridge import SimUnavailable, XPBridge, describe, magnetic_variation, same_channel, transmit_radio, tuned_khz
 
@@ -234,12 +236,19 @@ class Session:
 
     def load(self) -> None:
         config, emit = self.config, self.emit
+        # The window shows a loading bar from these steps; the status lines go to the engine's log and the journal.
+        startup = Startup(emit)
+        startup.step("airports")
         emit({"type": "status", "text": "Reading X-Plane airport data..."})
-        self.db = AirportDB.open(config.sim.xplane_path)
+        self.db = AirportDB.open(config.sim.xplane_path, progress=startup.part)
+        startup.step("speech_to_text")
         emit({"type": "status", "text": "Loading speech models (first run downloads the speech-to-text model)..."})
+        if self.download_models and fetch_speech_model(config.stt, lambda done: startup.part(0.9 * done)):
+            emit({"type": "status", "text": "Speech-to-text model downloaded."})
         self.stt = SpeechToText(config.stt)
+        startup.step("voice")
         if self.download_models and not models_present():
-            download_models(lambda text: emit({"type": "status", "text": text}))
+            download_models(lambda text: emit({"type": "status", "text": text}), lambda done: startup.part(0.8 * done))
         try:
             self.tts = TextToSpeech(config.tts)
         except Exception as error:
@@ -251,6 +260,7 @@ class Session:
             self.tts = TextToSpeech(config.tts)
         self.tts.speak("Radio check.")  # the first synthesis is several seconds slower than the rest
         emit({"type": "status", "text": f"Speech-to-text on {self.stt.device.upper()}."})
+        startup.step("sim")
 
         self.set_key(openrouter_key())
         if not self.controller:
@@ -264,6 +274,7 @@ class Session:
             emit({"type": "status", "text": "X-Plane not connected yet. I will connect when a flight is loaded; "
                                             "until then the controller talks freely."})  # fmt: skip
 
+        startup.step("navigation")
         self.player = Player(config.audio.output_device)
         self.book = AtisBook()
         root = self.db.xplane_root
@@ -279,6 +290,7 @@ class Session:
         )  # fmt: skip
         self.engine.clock = self.engine.now
         self.use_real_traffic(config.atc.real_traffic)
+        startup.step("radios")
         radio_db = AirportDB()  # the background thread's own connection
         radio_db.centers, radio_db.metars = self.centers, self.metars
         self.broadcaster = AtisBroadcaster(
@@ -314,6 +326,7 @@ class Session:
         except Exception:
             pass  # the settings screen then offers no choices; everything else works
         self.ready = True
+        startup.done()
         self._start_journal()
         emit({"type": "status", "text": f"\nReady. Hold [{config.ptt.key}] to talk, release to send. Ctrl+C to quit.\n"})
 

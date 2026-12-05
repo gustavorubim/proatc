@@ -35,6 +35,7 @@ SHA256 = {
     MODEL_FILE: "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
     VOICES_FILE: "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
 }
+SIZES = {MODEL_FILE: 325_532_387, VOICES_FILE: 28_214_398}  # for the share of the loading bar each file is
 
 ENGINES = ("kokoro", "phonon")
 # Apache 2.0 (the larger Phonon models are non-commercial). Pinned to the revision tested, which is also the one
@@ -199,10 +200,13 @@ def models_present() -> bool:
     return MODEL_FILE.exists() and VOICES_FILE.exists()
 
 
-def download_models(report=print) -> None:
-    """Fetch the Kokoro voice files that are missing. `report` receives progress lines."""
+def download_models(report=print, progress=None) -> None:
+    """Fetch the Kokoro voice files that are missing. `report` receives progress lines; `progress`, when given, how
+    much of the missing files is on disk (0 to 1) as they arrive."""
     import httpx
 
+    sizes = {path: SIZES.get(path, 0) for path in DOWNLOADS if not path.exists()}
+    whole, before = sum(sizes.values()), 0
     for path, url in DOWNLOADS.items():
         if path.exists():
             report(f"Already present: {path.name}")
@@ -224,8 +228,11 @@ def download_models(report=print) -> None:
                     if total and percent // 10 != last:
                         last = percent // 10
                         report(f"Downloading {path.name}: {percent}% of {total / 1e6:.0f} MB")
+                    if progress and whole:
+                        progress(min((before + done) / whole, 1.0))
         if digest.hexdigest() != SHA256[path]:
             partial.unlink(missing_ok=True)
             raise RuntimeError(f"{path.name} did not download as published (its checksum differs). Try again later.")
         partial.replace(path)
         report(f"Saved {path.name} ({path.stat().st_size / 1e6:.0f} MB)")
+        before += sizes[path]
