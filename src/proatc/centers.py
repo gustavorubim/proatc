@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import cache as cached
 from .config import PROJECT_DIR
-from .navdata import FREQ_TOLERANCE_KHZ
+from .navdata import FREQ_TOLERANCE_KHZ, wrap_lon
 
 ATC_FILES = (
     "Custom Data/1200 atc data/Earth nav data/atc.dat",
@@ -43,6 +43,7 @@ class Polygon:
     wraps: bool = False
 
     def contains(self, lat: float, lon: float) -> bool:
+        lon = wrap_lon(lon)  # a point looked ahead across the date line can be past 180
         if self.wraps and lon < 0:
             lon += 360.0
         if not (self.box[0] <= lat <= self.box[1] and self.box[2] <= lon <= self.box[3]):
@@ -95,9 +96,12 @@ class Center:
     def near(self, lat: float, lon: float, margin_deg: float) -> bool:
         """Roughly within `margin_deg` of the airspace: just across its boundary."""
         wide = margin_deg / max(math.cos(math.radians(lat)), 0.05)
+        lon = wrap_lon(lon)
+        # Across the date line from an airspace that ends at 180 (or one kept from 0 to 360), -179.9 is
+        # beside 180: it is looked for a turn either way as well.
         return any(
             p.box[0] - margin_deg <= lat <= p.box[1] + margin_deg
-            and p.box[2] - wide <= (lon + 360.0 if p.wraps and lon < 0 else lon) <= p.box[3] + wide
+            and any(p.box[2] - wide <= there <= p.box[3] + wide for there in (lon, lon + 360.0, lon - 360.0))
             for p in self.polygons
         )
 

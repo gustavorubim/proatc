@@ -273,6 +273,8 @@ When this was first run, 180 of 300 flights had a problem. The rules that fixed 
 
 The ones left: a route across the date line near the pole (Siberia to Alaska), and one where two entries for the same centre in the sim's data overlap. Both recover later in the flight.
 
+The date-line flight, Golovin to Anadyr (PAGL-UHMA), was the test's fault, not the engine's: `fly` moved the aircraft from -163 to +177 by adding 340 degrees of longitude, the long way round over Canada, Iceland and Norway, while its heading and its distance were the short way's. Heading west and moving east, it was never handed from Reykjavik to Bodo, because the next centre is looked for ahead of the heading; real flights from Iceland and Greenland to Norway are (to Bodo Radio, 123.170). It now flies the short way, and with that `verify-flights --flights 1000` has no problem at all. The gate-to-gate model aircraft had the same fault: across the date line it flew on to a longitude of -194, where no station is found. Two faults of the engine's own came with it, both for a real aircraft within a degree or two of the line: an airport across it was not found on its frequency, and a centre whose airspace ends at 180 stopped answering an aircraft just across it.
+
 ### Gate to gate
 
 `fly` starts in the climb and stops at the destination controller's first instruction. `flights.fly_full` flies the whole flight, from a stand at the origin to a stand at the destination, as a competent pilot with a copilot: the engine's suggested calls are the menu, every instruction is read back with the "Read back" call, every hand-off is tuned and checked in on, and the aircraft does what it is told. It asks for the IFR clearance, push and start, and taxi; taxis along the route the controller gave, stopping short of every runway on the way until it is cleared to cross; lines up at the end of the route and takes off when cleared; flies the SID's track, climbs to each cleared level, flies each heading and descent approach gives, intercepts final or flies an R NAV approach from its initial fix, contacts the tower, lands when cleared, vacates onto the taxiways, and taxis to the stand it is given. Without an approach controller it flies its own approach to the runway the tower gave and reports final. The aircraft is a simple model: it moves along its heading at a plausible speed, turns at rate one and climbs or descends toward its cleared level.
@@ -411,7 +413,7 @@ Engine faults found and fixed, each with a test:
 
 | `verify-flights --mistakes --flights 300`, real X-Plane data | Before the fixes | After |
 |---|---|---|
-| Flights with a problem | 130 | 15 |
+| Flights with a problem | 130 | 15 (13 after the date-line and UHF fixes) |
 | Cleared for takeoff without an IFR clearance | 104 | 0 |
 | Cleared for takeoff away from the runway | 25 | 0 |
 | No way forward | 8 | 0 |
@@ -421,7 +423,9 @@ The 15 left are faults of flights without mistakes too. With seed 2, after the f
 
 Flights without mistakes are as before: 52 of 1,000 with a problem gate to gate (`--full`), 2 of 1,000 from the climb on.
 
-Not fixed, with or without mistakes: no taxi route (CYUL-KFAR, SIAQ-SBPJ), no way to land (SAVS-SCEL, ZWTC-VNDH), a taxi route that does not reach its stand (ZLHZ-RCPO, WBMU-VTBU), a hand-off to a frequency nobody answers on (PAGX-UHPX), a crossing not given (UKKT-XED08), an intercept too high (TKPK-SKGB), and a correct readback of a UHF frequency refused (LIED-EGNJ).
+After the date-line and UHF fixes: 47 of 1,000 gate to gate, 0 of 1,000 from the climb on, and 13 of 300 with mistakes. The five gate-to-gate flights fixed, and no other changed: two across the date line, which were sent to a tower the model aircraft could not find (PAGX-UHPX, UHMK-PABV), and three handed to a military UHF frequency listed before the VHF one, whose readback was refused (LIED-EGNJ, Cagliari Approach 372.425; LFPO-EBCV, Brussels Approach 369.2; KBTV-KEGI, Burlington Departure 278.8). A civil aircraft is now sent only to the airband, 118.000 to 136.975.
+
+Not fixed, with or without mistakes: no taxi route (CYUL-KFAR, SIAQ-SBPJ), no way to land (SAVS-SCEL, ZWTC-VNDH), a taxi route that does not reach its stand (ZLHZ-RCPO, WBMU-VTBU), a crossing not given (UKKT-XED08), and an intercept too high (TKPK-SKGB).
 
 ## Real-world traffic
 

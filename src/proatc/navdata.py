@@ -56,6 +56,7 @@ STATION_WORD = {
     "departure": "Departure",
 }
 FREQ_TOLERANCE_KHZ = 5
+AIRBAND_KHZ = (118000, 136990)  # 118.000 to 136.975, and 136.990, the name of its last 8.33 kHz channel
 GROUND_SIDE = ("delivery", "ground", "tower")  # who an aircraft on the ground talks to
 INFORMATION_LABEL = re.compile(r"\bAFIS\b|\bInfo(rmation)?\b|\bRadio\b|\bFISO?\b", re.I)  # information, not control
 SECTOR = re.compile(r"\((\d{3})\s*-\s*(\d{3})\)")  # "APP (091-240)": the bearings from the airport a sector works
@@ -231,6 +232,30 @@ def distance_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     p1, p2 = math.radians(lat1), math.radians(lat2)
     a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
     return 2 * 3440.065 * math.asin(math.sqrt(a))
+
+
+def wrap_lon(lon: float) -> float:
+    """A longitude put back between -180 and 180: one worked out across the date line can be past either."""
+    return (lon + 180.0) % 360.0 - 180.0
+
+
+def lon_bands(lon: float, half_width: float) -> tuple[tuple[float, float], tuple[float, float]]:
+    """The longitudes within `half_width` of `lon`, as two ranges (the same one twice unless the date line
+    cuts it): a box that runs past 180 goes on from -180, and one past -180 from 180."""
+    lon = wrap_lon(lon)
+    if half_width >= 180:
+        return (-180.0, 180.0), (-180.0, 180.0)
+    west, east = lon - half_width, lon + half_width
+    if west < -180:
+        return (west + 360.0, 180.0), (-180.0, east)
+    if east > 180:
+        return (west, 180.0), (-180.0, east - 360.0)
+    return (west, east), (west, east)
+
+
+def airband(khz: int) -> bool:
+    """A civil VHF voice frequency, the only kind a civil aircraft is sent to: not a military UHF one."""
+    return AIRBAND_KHZ[0] <= khz <= AIRBAND_KHZ[1]
 
 
 def bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -497,7 +522,9 @@ class AirportDB:
     def station_of(self, airport: Airport, kind: str, bearing_from: float | None = None) -> Station | None:
         """The airport's own station of this kind, for hand-offs: the sector that works the bearing the
         aircraft is on when the frequencies are labelled by sector, otherwise the first listed."""
-        listed = [f for f in airport.freqs if f.kind == kind]
+        # A military airfield lists UHF frequencies beside VHF ones (Decimomannu's approach on 372.425 and
+        # 119.275): a civil aircraft is sent only to the VHF ones.
+        listed = [f for f in airport.freqs if f.kind == kind and airband(f.khz)]
         # An airport can list an information service as a tower ("BREMEN INFO") beside its real tower: the
         # flight is sent to the one that controls traffic.
         listed.sort(key=lambda f: bool(INFORMATION_LABEL.search(f.label or "")))
@@ -516,9 +543,10 @@ class AirportDB:
     def nearest(self, lat: float, lon: float, radius_nm: float = 30, limit: int = 5) -> list[tuple[float, Airport]]:
         dlat = radius_nm / 60
         dlon = dlat / max(math.cos(math.radians(lat)), 0.05)
+        west_side, east_side = lon_bands(lon, dlon)
         rows = self.db.execute(
-            "SELECT ident, lat, lon FROM airports WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
-            (lat - dlat, lat + dlat, lon - dlon, lon + dlon),
+            "SELECT ident, lat, lon FROM airports WHERE lat BETWEEN ? AND ? AND (lon BETWEEN ? AND ? OR lon BETWEEN ? AND ?)",
+            (lat - dlat, lat + dlat, *west_side, *east_side),
         ).fetchall()
         ranked = sorted((distance_nm(lat, lon, a_lat, a_lon), ident) for ident, a_lat, a_lon in rows)
         return [(dist, self.airport(ident)) for dist, ident in ranked[:limit] if dist <= radius_nm]
@@ -528,10 +556,11 @@ class AirportDB:
         aircraft's altitude is given, within its height above the airport."""
         dlat = 61 / 60
         dlon = dlat / max(math.cos(math.radians(lat)), 0.05)
+        west_side, east_side = lon_bands(lon, dlon)  # an airport across the date line is as near as any
         rows = self.db.execute(
             "SELECT a.ident, a.lat, a.lon, f.khz, f.kind, f.label, a.elev_ft FROM freqs f JOIN airports a ON a.ident = f.ident "
-            "WHERE f.khz BETWEEN ? AND ? AND a.lat BETWEEN ? AND ? AND a.lon BETWEEN ? AND ?",
-            (khz - FREQ_TOLERANCE_KHZ, khz + FREQ_TOLERANCE_KHZ, lat - dlat, lat + dlat, lon - dlon, lon + dlon),
+            "WHERE f.khz BETWEEN ? AND ? AND a.lat BETWEEN ? AND ? AND (a.lon BETWEEN ? AND ? OR a.lon BETWEEN ? AND ?)",
+            (khz - FREQ_TOLERANCE_KHZ, khz + FREQ_TOLERANCE_KHZ, lat - dlat, lat + dlat, *west_side, *east_side),
         ).fetchall()
         in_range = []
         for ident, a_lat, a_lon, f_khz, kind, label, elev_ft in rows:
