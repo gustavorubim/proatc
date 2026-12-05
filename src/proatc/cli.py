@@ -359,12 +359,17 @@ def _airport_locator(config):
     return locate
 
 
+def _say_now(line: str) -> None:
+    """Progress: written at once, also into a file, where it would otherwise only show at the end."""
+    print(line, flush=True)
+
+
 def cmd_verify_data(config, count: int) -> int:
     from .navdata import AirportDB
     from .verify import pick_airports, sweep
 
     db = AirportDB.open(config.sim.xplane_path)
-    report = sweep(db, pick_airports(db, count), progress=print)
+    report = sweep(db, pick_airports(db, count), progress=_say_now)
     print(report.summary())
     return 1 if report.failures else 0
 
@@ -381,7 +386,7 @@ def cmd_verify_flights(config, count: int, show: str | None, full: bool = False,
         print("\n".join(said))
         print("problems:", problems or "none")
         return 1 if problems else 0
-    report = sweep_flights(db, pick_flights(db, count), progress=print)
+    report = sweep_flights(db, pick_flights(db, count), progress=_say_now)
     print(report.summary().replace(" airports,", " flights,", 1))
     return 1 if report.failures else 0
 
@@ -404,7 +409,7 @@ def _verify_full(db, count: int, show: str | None, mistakes: int | None = None) 
             print(f"  {kind}: {detail}")
         return 1 if problems else 0
     # Both ends need a tower: the flight starts and ends on the ground, with someone to talk to there.
-    results, seconds = sweep_full(db, pick_flights(db, count, towered=True), progress=print, fly=fly)
+    results, seconds = sweep_full(db, pick_flights(db, count, towered=True), progress=_say_now, fly=fly)
     print(full_summary(results, seconds))
     if mistakes is not None:
         print(mistakes_summary(results))
