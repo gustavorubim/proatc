@@ -227,10 +227,11 @@ export interface SoundCheckEvent {
 /** The aircraft's datalink (CPDLC), answered on this computer. */
 export interface Datalink {
   on: boolean
-  /** An aircraft asked over a secure connection, which cannot be answered. */
+  /** An aircraft asked over a secure connection and was not answered: it does not trust the certificate, or there is none. */
   secure: boolean
   zibo: 'on' | 'off' | 'old' | 'clash' | 'no_xppython3' | 'no_xplane'
-  toliss: 'on' | 'off' | 'unavailable'
+  /** 'old': led here by an older Pro ATC, without the certificate the ToLiss needs. */
+  toliss: 'on' | 'off' | 'old' | 'unavailable'
   /** The codes an aircraft can log on to from where it is, the centre's first. */
   codes: string[]
   /** The code it is logged on to; empty when it is not. */

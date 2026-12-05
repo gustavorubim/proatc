@@ -134,7 +134,8 @@ const ZIBO: Record<Datalink['zibo'], string> = {
 
 const TOLISS: Record<Datalink['toliss'], string> = {
   on: 'Connected to Pro ATC: in its own settings (ISCS), enter any code as the Hoppie logon. Until you disconnect, no program on this computer reaches the real Hoppie network, even with Pro ATC closed: disconnect before you uninstall it',
-  off: "The ToLiss only knows Hoppie's server, so its address is led to this computer by a line in Windows' hosts file. Windows asks for an administrator's permission",
+  off: "The ToLiss only knows Hoppie's server, and asks it securely. Its address is led to this computer by a line in Windows' hosts file, and Windows is told to trust a certificate made on this computer for Hoppie's name only. Windows asks for an administrator's permission",
+  old: 'Connected by an older Pro ATC, which could not answer the ToLiss: connect again to add the certificate it needs',
   unavailable: 'Only on Windows'
 }
 
@@ -177,17 +178,18 @@ export function DatalinkAircraft({ datalink, send }: { datalink: Datalink; send:
         label="ToLiss Airbus"
         hint={
           datalink.secure
-            ? 'The aircraft asked over a secure connection, which Pro ATC cannot answer yet. Disconnect it for now'
+            ? 'The ToLiss asked securely and could not be answered: connect again. If it keeps happening, use Report a problem'
             : TOLISS[datalink.toliss]
         }
       >
-        {datalink.toliss === 'on' ? (
-          <button className="ghost" onClick={() => lead('toliss', false)}>
-            Disconnect
-          </button>
-        ) : (
+        {datalink.toliss !== 'on' && (
           <button disabled={datalink.toliss === 'unavailable'} onClick={() => lead('toliss', true)}>
             Connect
+          </button>
+        )}
+        {(datalink.toliss === 'on' || datalink.toliss === 'old') && (
+          <button className="ghost" onClick={() => lead('toliss', false)}>
+            Disconnect
           </button>
         )}
       </Row>

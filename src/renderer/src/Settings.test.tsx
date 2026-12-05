@@ -36,6 +36,13 @@ describe('the datalink in the settings', () => {
   })
 
   it('says when the ToLiss cannot be answered', () => {
-    expect(page({ toliss: 'on', secure: true })).toContain('secure connection')
+    expect(page({ toliss: 'on', secure: true })).toContain('could not be answered: connect again')
+  })
+
+  it('offers to connect again a ToLiss connected by an older Pro ATC, or to disconnect it', () => {
+    const old = page({ toliss: 'old' })
+    expect(old).toContain('connect again to add the certificate')
+    expect(old).toContain('>Disconnect<')
+    expect(old.match(/>Connect</g)).toHaveLength(2)
   })
 })

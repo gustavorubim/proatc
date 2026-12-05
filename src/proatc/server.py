@@ -1068,6 +1068,9 @@ class AppServer:
     def _selftest(self) -> None:
         """For the packaged-app test: prove every dependency is installed and loadable, without
         downloading speech models or needing a microphone, then stay up until the app has seen it."""
+        import tempfile
+
+        import cryptography
         import ctranslate2
         import faster_whisper
         import kokoro_onnx
@@ -1078,9 +1081,14 @@ class AppServer:
         import scipy
         import sounddevice
 
-        versions = {
-            m.__name__: getattr(m, "__version__", "ok") for m in (ctranslate2, faster_whisper, onnxruntime, scipy, sounddevice)
-        }
+        from proatc import certificate
+
+        with tempfile.TemporaryDirectory() as folder:  # the ToLiss's certificate is made, kept and read
+            certificate.keep(certificate.make(), Path(folder))
+            if certificate.context(Path(folder)) is None:
+                raise RuntimeError("the datalink's certificate could not be read")
+        loaded = (cryptography, ctranslate2, faster_whisper, onnxruntime, scipy, sounddevice)
+        versions = {m.__name__: getattr(m, "__version__", "ok") for m in loaded}
         del kokoro_onnx, pynput, pygame, ptts
         self.emit({"type": "status", "text": f"SELFTEST OK {json.dumps(versions)}"})
         threading.Event().wait(60)
