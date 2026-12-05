@@ -118,9 +118,10 @@ def read(text: str, feet_now: float = 0.0) -> Intent | None:
     line = " ".join(text.upper().replace("@", " ").replace("_", " ").split())
     clearance = re.search(r"\b(PREDEP|DEPARTURE|PDC|DCL|RCD|CLEARANCE)\b", line)
     # The ToLiss's clearance request (ATC OTHER REQ, CLEARANCE) names only the route: "REQUEST KMIA-KTPA".
-    route = re.search(r"\bREQUEST [A-Z0-9]{3,4} ?[-/] ?[A-Z0-9]{3,4}\b", line)
+    route = re.search(r"\bREQUEST [A-Z0-9]{3,4} ?[-/] ?([A-Z0-9]{3,4})\b", line)
     if (clearance or route) and not re.search(r"\bOCEANIC\b", line):
-        return Intent("request_clearance", flight_rules="IFR")
+        # Its destination stands for a flight plan when none is loaded in Pro ATC, as when it is said on the radio.
+        return Intent("request_clearance", flight_rules="IFR", destination=route[1] if route else None)
     found = re.search(r"\bDIRECT (?:TO )?([A-Z0-9]{2,7})\b", line)
     if found:
         return Intent("request_direct", fix=found[1])

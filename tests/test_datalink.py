@@ -208,6 +208,17 @@ def test_the_departure_clearance_comes_as_a_telex(link):
     assert link.engine.flight.pending is None and link.engine.flight.squawk  # nothing is left to read back
 
 
+def test_the_toliss_clearance_request_gives_its_destination_when_no_plan_is_loaded(link):
+    """Its ATC OTHER REQ, CLEARANCE: the route only. Found in the sim: without a plan, it was answered SAY DESTINATION."""
+    assert read("REQUEST KMIA-KTPA KMIA.WESTA.KTPA").destination == "KTPA"
+    airport = link.db.airport("EGXX")
+    link.bridge.raw = at(airport.lat, airport.lon, feet=0, on_ground=True, speed=0.0)
+    link.engine.flight.plan = None
+    send(link, "cpdlc", "EGXX", "/data2/1//Y/REQUEST EGXX-LFXX EGXX.WESTA.LFXX")
+    answer = send(link, "poll")
+    assert "CLEARED TO EASTFIELD" in answer and "SQUAWK" in answer, answer
+
+
 def test_a_message_cannot_end_another(link):
     plane = datalink.Aircraft(SHIP)
     link._send(plane, "EGXX", "a} {b")
