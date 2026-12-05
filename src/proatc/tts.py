@@ -23,7 +23,10 @@ from .voices import language, voice_for
 KOKORO_DIR = MODELS_DIR / "kokoro"
 MODEL_FILE = KOKORO_DIR / "kokoro-v1.0.onnx"
 VOICES_FILE = KOKORO_DIR / "voices-v1.0.bin"
-NOVELTY = ("am_santa",)  # installed, selectable by hand, but never picked for a controller
+# Installed, selectable by hand, but never picked for a controller. af_nicole whispers: through the radio she is
+# four decibels below every other voice, and the breathiest of them.
+NOVELTY = ("am_santa", "af_nicole")
+LEVEL_DB = -20.0  # how loud every voice's speech is made, before the radio effect (dBFS, over the speech only)
 RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
 DOWNLOADS = {MODEL_FILE: f"{RELEASE}/kokoro-v1.0.onnx", VOICES_FILE: f"{RELEASE}/voices-v1.0.bin"}
 # What each file must be. The release publishes no checksum: these are the files as that release serves them
@@ -118,6 +121,23 @@ def resolve(voice: str, available: list[str], engine: str) -> str:
     return wanted if wanted in available or not available else available[0]
 
 
+def level(samples: np.ndarray) -> np.ndarray:
+    """Every voice as loud as the others. Kokoro's differ by up to ten decibels (af_nova the quietest): the radio
+    effect evens most of that out, plain speech does not. Measured over the parts with speech, so that pauses do
+    not count, and kept below clipping."""
+    frame = 480
+    if samples.size < frame:
+        return samples
+    frames = samples[: samples.size // frame * frame].astype(np.float64).reshape(-1, frame)
+    rms = np.sqrt((frames**2).mean(axis=1))
+    if rms.max() <= 0:
+        return samples
+    speech = rms[rms > rms.max() * 0.1]
+    gain = 10 ** (LEVEL_DB / 20) / float(np.sqrt((speech**2).mean()))
+    gain = min(gain, 0.95 / float(np.max(np.abs(samples))))
+    return (samples * gain).astype(np.float32)
+
+
 class TextToSpeech:
     def __init__(self, settings: Tts, backend=None):
         self.settings = settings
@@ -159,7 +179,7 @@ class TextToSpeech:
         pieces, _ = self.stream(text, voice, speed)
         parts = list(pieces)
         samples = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
-        return samples, self.backend.sample_rate
+        return level(samples), self.backend.sample_rate
 
     def voices(self) -> list[str]:
         return self.backend.voices()

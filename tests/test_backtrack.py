@@ -223,3 +223,16 @@ def test_after_landing_the_backtrack_is_read_back_and_traffic_behind_is_said(tmp
     reply = engine.tick(tower, ISSUE, jet(51.0, -1.012, heading=270.0, speed=12.0, **THREE_MILE_FINAL))
     assert "vacate via Charlie, expedite, traffic on a three mile final" in reply.text
     assert reply.expect["runway"] == "27L"
+
+
+def test_ready_for_departure_is_answered_when_the_sim_sends_empty_traffic_slots(tmp_path):
+    """A report from a real flight: the sim sent null in its lists of traffic, every call to the tower when
+    ready for departure failed with 'bad operand type for abs(): NoneType', and the flight could not leave."""
+    db, engine = airport(tmp_path)
+    engine.traffic_enabled = True
+    engine.handle(Intent("request_taxi"), db.station(GROUND, *APRON), ISSUE, jet(*APRON))
+    tower = db.station(TOWER, *APRON)
+    nulls = {"tcas_lat": [0.0, None, None], "tcas_lon": [0.0, None, None], "tcas_ele_m": [0.0, None, None],
+             "tcas_heading": [0.0, None, None], "tcas_on_ground": [0, None, None]}  # fmt: skip
+    ready = engine.handle(Intent("ready_for_departure"), tower, ISSUE, jet(50.9993, -0.999, **nulls))
+    assert "runway two seven left" in ready.text
