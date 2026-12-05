@@ -188,14 +188,25 @@ def fly(db: AirportDB, shared: dict, origin_ident: str, destination_ident: str) 
     return problems, said
 
 
+PROGRESS_EVERY = 25  # flights
+
+
+def how_far(done: int, total: int, problems: int, seconds: float) -> str:
+    """'250 of 1000 flights (25%), 2 with a problem, about 6 min left'."""
+    left = seconds / done * (total - done)
+    ahead = "done" if done == total else f"about {math.ceil(left / 60)} min left" if left > 60 else "under a minute left"
+    return f"{done} of {total} flights ({100 * done // total}%), {problems} with a problem, {ahead}"
+
+
 def sweep_flights(db: AirportDB, pairs: list[tuple[str, str]], progress=None) -> Report:
     """Fly each pair and collect what broke, in the same shape of report as the airport sweep."""
     report = Report()
     shared = shared_data(db)
     started = time.perf_counter()
     for number, (origin, destination) in enumerate(pairs):
-        if progress and number % 50 == 0:
-            progress(f"{number}/{len(pairs)} {origin} to {destination}")
+        if progress and number and number % PROGRESS_EVERY == 0:
+            failed = len({name for name, _, _ in report.failures})
+            progress(how_far(number, len(pairs), failed, time.perf_counter() - started))
         report.airports += 1
         report.checks["flight"] += 1
         name = f"{origin}-{destination}"
@@ -1278,8 +1289,9 @@ def sweep_full(
     started = time.perf_counter()
     results = []
     for number, (origin, destination) in enumerate(pairs):
-        if progress and number % 25 == 0:
-            progress(f"{number}/{len(pairs)} {origin} to {destination}")
+        if progress and number and number % PROGRESS_EVERY == 0:
+            failed = sum(1 for _, problems, _ in results if problems)
+            progress(how_far(number, len(pairs), failed, time.perf_counter() - started))
         problems, said = (fly or fly_full)(db, shared, origin, destination)
         results.append((f"{origin}-{destination}", problems, said))
     return results, time.perf_counter() - started
