@@ -13,6 +13,7 @@ Pro ATC's controllers can answer you by text on the aircraft's own datalink scre
 | WILCO and UNABLE to what the centre writes | Traffic and alerts |
 | Level changes and hand-offs from the centre, while you are logged on | Ground, tower and approach controllers |
 | METAR and ATIS for an airport | |
+| MAYDAY, PAN PAN and CANCEL EMERGENCY: answered as on the radio | |
 
 ## Switch it on in Pro ATC
 
@@ -30,7 +31,7 @@ You connect an aircraft once: it stays connected until you press **Disconnect**,
 | On the ground in the United States | `KUSA` for the departure clearance | `KUSA` |
 | In the air | The centre you are in | `EGTT`, `KZMA` |
 
-Pro ATC's settings always show the right one for where you are.
+Pro ATC's settings always show the right one for where you are. An airport with no controller (only a common frequency) has no code: there is nobody to give a clearance, and you take off as you would without one.
 
 ---
 
@@ -98,7 +99,7 @@ The centre answers as it would on the radio: a clearance, "expect", or "unable".
 
 ### Log off
 
-**CONNECTION**, **CONNECTION STATUS**, **ALL ATC DISCONNECT**; or simply end the flight. An aircraft that has been silent for four minutes is treated as gone.
+**CONNECTION**, **CONNECTION STATUS**, **ALL ATC DISCONNECT**; or simply end the flight. An aircraft that has been silent for four minutes is treated as gone: it is logged off, and the controllers speak to it on the radio again. Log on again if you want them to write.
 
 ---
 
@@ -138,7 +139,7 @@ An ACARS weather request for an airport's **METAR** or **ATIS** is answered from
 | NOTIFICATION UNAVAILABLE (ToLiss) | Enter a code under Hoppie CPDLC logon in the ISCS (Account IDs), and a flight number and FROM/TO on the INIT page. |
 | The ATC CENTER boxes take no code (ToLiss) | The same as NOTIFICATION UNAVAILABLE. |
 | LOGON REJECTED | That controller does not cover where you are. Log on to the code shown in Pro ATC's settings. |
-| SERVICE UNAVAILABLE | You wrote to a controller you are not logged on to (for example after Pro ATC was restarted: log on again), or X-Plane is not connected to Pro ATC. |
+| SERVICE UNAVAILABLE | You wrote to a controller you are not logged on to (for example after Pro ATC was restarted, or after the aircraft had not reached Pro ATC for four minutes: log on again), or X-Plane is not connected to Pro ATC. |
 | SAY DESTINATION | Pro ATC has no flight plan and the request gave no destination: load your plan in Pro ATC and ask again. |
 | MESSAGE NOT SUPPORTED BY THIS ATC UNIT | Pro ATC does not handle that request by text. Ask on the radio. The message is kept in Pro ATC's journal, so "Report a problem" shows what was asked. |
 | "No aircraft has connected yet" (Pro ATC's settings) | The aircraft has not reached Pro ATC. Zibo: check XPPython3 is installed and X-Plane was restarted after Connect. ToLiss: check the setting says Connected, and that a Hoppie logon code is entered in the ISCS. |

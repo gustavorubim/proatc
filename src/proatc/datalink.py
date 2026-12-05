@@ -37,6 +37,7 @@ HERE = ("127.0.0.1", "localhost", "www.hoppie.nl", "hoppie.nl")  # the names thi
 GONE_S = 240.0  # an aircraft that has not asked for its messages this long is no longer on the datalink
 BY_DATALINK = {"altitude", "frequency"}  # unprompted instructions that are written when the aircraft is logged on
 US_CLEARANCE = "KUSA"  # where aircraft in the United States log on for a departure clearance
+NAME = re.compile(r"[A-Z0-9-]{2,12}")  # a callsign or a station: anything else would break the messages it is put in
 
 # ---- from the radio's words to a written message ------------------------------------------------------------------
 
@@ -106,7 +107,9 @@ def written(text: str) -> str:
 
 # ---- from the aircraft's message to a call ------------------------------------------------------------------------
 
-LEVEL = r"(?:TO |AT )?(FL ?(?P<fl>\d{2,3})|(?P<feet>\d{4,5}) ?(?:FT|FEET)?)"
+LEVEL = r"(?:TO |AT )?(FL ?(?P<fl>\d{2,3})\b|(?P<feet>\d{4,5})(?: ?(?:FT|FEET))?\b)"  # not "1230Z", a time
+AIRPORT = r"(?=[A-Z0-9]{0,3}[A-Z])[A-Z0-9]{3,4}"  # "KMIA", "1O2": never a number alone
+NOT_A_FIX = r"(?!(?:TO|DUE|VIA|AT|OF|FOR)\b)"  # "DIRECT DUE TO WEATHER" names no fix
 
 
 def _feet(found: re.Match) -> int:
@@ -116,13 +119,26 @@ def _feet(found: re.Match) -> int:
 def read(text: str, feet_now: float = 0.0) -> Intent | None:
     """What an aircraft's message asks for. None: nothing the controllers know by datalink."""
     line = " ".join(text.upper().replace("@", " ").replace("_", " ").split())
-    clearance = re.search(r"\b(PREDEP|DEPARTURE|PDC|DCL|RCD|CLEARANCE)\b", line)
+    if re.search(r"\bCANCEL EMERGENCY\b", line):
+        return Intent("cancel_emergency")
+    if re.search(r"\bMAYDAY\b", line):
+        return Intent("mayday")
+    if re.search(r"\bPAN ?PAN\b", line):
+        return Intent("pan_pan")
+    asks = re.search(r"\bREQ(UEST)?\b", line)
+    # "DEPARTURE DELAYED 20 MIN" is news for somebody, not a request: the words of a request are needed.
+    clearance = re.search(r"\b(PREDEP|PDC|DCL|RCD)\b", line) or (asks and re.search(r"\b(DEPARTURE|CLEARANCE|CLRNC)\b", line))
     # The ToLiss's clearance request (ATC OTHER REQ, CLEARANCE) names only the route: "REQUEST KMIA-KTPA".
-    route = re.search(r"\bREQUEST [A-Z0-9]{3,4} ?[-/] ?([A-Z0-9]{3,4})\b", line)
+    route = re.search(rf"\bREQUEST {AIRPORT} ?[-/] ?({AIRPORT})\b", line)
     if (clearance or route) and not re.search(r"\bOCEANIC\b", line):
         # Its destination stands for a flight plan when none is loaded in Pro ATC, as when it is said on the radio.
         return Intent("request_clearance", flight_rules="IFR", destination=route[1] if route else None)
-    found = re.search(r"\bDIRECT (?:TO )?([A-Z0-9]{2,7})\b", line)
+    if re.search(r"\bWHEN CAN WE EXPECT BACK ON ROUTE\b", line):
+        return None  # a question, not a report: answered on the radio
+    if re.search(r"\b(WEATHER DEVIATION|DEVIATE|DEVIATION|OFFSET)\b", line):
+        side = re.search(r"\b(LEFT|RIGHT)\b", line)
+        return Intent("request_deviation", direction=side[1].lower() if side else None)
+    found = re.search(rf"\bDIR(?:ECT)?(?: TO)? {NOT_A_FIX}([A-Z0-9]{{2,7}})\b", line)
     if found:
         return Intent("request_direct", fix=found[1])
     found = re.search(rf"\b(CLIMB|HIGHER|DESCENT|DESCEND|LOWER)\b.*?{LEVEL}", line) or re.search(rf"\bREQUEST {LEVEL}", line)
@@ -133,9 +149,6 @@ def read(text: str, feet_now: float = 0.0) -> Intent | None:
         return Intent("request_climb")
     if re.search(r"\b(DESCENT|DESCEND|LOWER)\b", line):
         return Intent("request_descent")
-    if re.search(r"\b(WEATHER DEVIATION|DEVIATE|DEVIATION|OFFSET)\b", line):
-        side = re.search(r"\b(LEFT|RIGHT)\b", line)
-        return Intent("request_deviation", direction=side[1].lower() if side else None)
     if re.search(r"\b(BACK ON ROUTE|CLEAR OF WEATHER)\b", line):
         return Intent("clear_of_weather")
     return None
@@ -228,6 +241,7 @@ class Datalink:
         self.db, self.engine, self.book, self.bridge, self.emit, self.now = db, engine, book, bridge, emit, now
         self.after = after  # called once a message is dealt with: the copilot may have a hand-off to follow
         self.aircraft: dict[str, Aircraft] = {}
+        self.numbered = 0  # the last message's number: never used twice, even for an aircraft forgotten and back
         self.lock = threading.RLock()  # taken before the engine's, never inside it
 
     # ---- the protocol ---------------------------------------------------------------------------------------------
@@ -236,10 +250,16 @@ class Datalink:
         """Answer one request of the aircraft's datalink. Its logon code is not looked at: there is no account here."""
         callsign, to = asked.get("from", "").strip().upper()[:12], asked.get("to", "").strip().upper()[:12]
         kind, packet = asked.get("type", "").strip().lower(), asked.get("packet", "").strip()[:2000]
-        if not re.fullmatch(r"[A-Z0-9-]{2,12}", callsign):
+        if not NAME.fullmatch(callsign):
             return "error {illegal callsign}"
+        if kind in ("telex", "cpdlc") and not NAME.fullmatch(to):
+            return "error {illegal recipient}"
         with self.lock:
             plane = self.aircraft.setdefault(callsign, Aircraft(callsign))
+            if plane.unit and self.now() - plane.asked_at > GONE_S:
+                # Silent this long, it may be another flight by now: what the controller wrote would not be seen.
+                plane.unit = ""
+                self.emit({"type": "info", "text": f"Datalink: {callsign} was silent for a while and is logged off."})
             plane.asked_at = self.now()
             for other in [one for one, seen in self.aircraft.items() if self.now() - seen.asked_at > GONE_S]:
                 del self.aircraft[other]
@@ -254,7 +274,7 @@ class Datalink:
                 wanted = packet.upper().split()
                 return f"ok {{{' '.join(codes if 'ALL-CALLSIGNS' in wanted else [c for c in wanted if c in codes])}}}"
             if kind == "inforeq":
-                return f"ok {{server info {{{self.information(packet)}}}}}"
+                return f"ok {{server info {{{re.sub(r'[{}]', '', self.information(packet))}}}}}"
             if kind == "telex":
                 self._telex(plane, to, packet)
                 return "ok"
@@ -270,7 +290,7 @@ class Datalink:
         raw = self.bridge.snapshot() if self.bridge.connected else {}
         center, airport = _center(self.db, raw), self.engine.standing_at(raw) if raw else None
         codes = [center.facility] if center else []
-        if airport:
+        if airport and station_for(self.db, self.engine, raw) is not None:  # not where nobody gives a clearance
             codes += [airport.ident] + ([US_CLEARANCE] if uses_faa_style(airport.ident) else [])
         return codes
 
@@ -279,7 +299,8 @@ class Datalink:
         if telex:
             plane.waiting.append(f"{{{unit} telex {{{text}}}}}")
             return
-        plane.number += 1
+        self.numbered += 1
+        plane.number = self.numbered
         plane.waiting.append(f"{{{unit} cpdlc {{/data2/{plane.number}/{to}/{answers}/{text}}}}}")
 
     # ---- messages from the aircraft -------------------------------------------------------------------------------
@@ -292,13 +313,16 @@ class Datalink:
         parts = packet.split("/", 5)
         if len(parts) < 6 or parts[1].lower() != "data2":
             return
-        number, text = parts[2], parts[5].strip()
+        number, text = parts[2] if re.fullmatch(r"[0-9]{1,9}", parts[2]) else "", parts[5].strip()
         said = " ".join(text.upper().replace("@", " ").split())
         if said.startswith("REQUEST LOGON"):
             self._logon(plane, unit, number)
         elif said.startswith("LOGOFF"):
             plane.unit = ""
             self.emit({"type": "info", "text": f"Datalink: {plane.callsign} logged off {unit}."})
+        elif said.startswith("ERROR"):
+            # The aircraft could not read what was sent: kept in the journal for a problem report, and not answered.
+            self.emit({"type": "error", "text": f"Datalink: {plane.callsign} could not read a message: {text}"})
         elif unit != plane.unit and not (unit in self.codes() and _asks_for_clearance(text)):
             self._send(plane, unit, "SERVICE UNAVAILABLE", to=number)
         elif re.match(r"(WILCO|ROGER|AFFIRM|ACCEPT)\b", said):

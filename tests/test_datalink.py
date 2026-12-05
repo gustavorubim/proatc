@@ -39,6 +39,11 @@ class Bridge:
 
 @pytest.fixture
 def link(tmp_path):
+    return made_link(tmp_path)
+
+
+def made_link(tmp_path):
+    """A datalink over the two-airport world of test_ifr.py, with a clock the test moves and what it emits kept."""
     apt = tmp_path / "apt.dat"
     apt.write_text("\n".join(APT), encoding="utf-8")
     build_index(apt, tmp_path / "a.sqlite")
