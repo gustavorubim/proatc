@@ -12,15 +12,17 @@ from __future__ import annotations
 
 import re
 import socketserver
+import ssl
 import sys
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from . import aircraftlink
+from . import aircraftlink, certificate
 from . import phraseology as say
 from .atis import uses_faa_style
 from .engine import Reply
@@ -416,7 +418,13 @@ class _Handler(BaseHTTPRequestHandler):
         asked = urlsplit(self.path)
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
         # Only the aircraft asks: a page open in a browser must not be able to speak for it.
-        if host not in HERE or self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site") or asked.path != PATH:
+        if host not in HERE or self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site"):
+            self.send_error(404)
+            return
+        if asked.path == certificate.REVOKED_PATH and self.command == "GET" and self.server.revoked:
+            self._send(self.server.revoked, "application/pkix-crl")  # Windows may ask while it checks the certificate
+            return
+        if asked.path != PATH:
             self.send_error(404)
             return
         pairs = parse_qsl(asked.query, keep_blank_values=True) + parse_qsl(body, keep_blank_values=True)
@@ -425,9 +433,11 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception as error:  # one bad message must not end the datalink
             self.server.datalink.emit({"type": "error", "text": f"Datalink: {type(error).__name__}: {error}"})
             text = "error {internal error}"
-        data = text.encode("utf-8", "replace")
+        self._send(text.encode("utf-8", "replace"), "text/html; charset=utf-8")
+
+    def _send(self, data: bytes, kind: str) -> None:
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -447,15 +457,50 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
-    """The datalink on this computer only."""
+    """The datalink on this computer only: plain, or secure with `context` (certificate.py). `revoked` is the
+    certificate authority's list of withdrawn certificates, given to whoever asks for it; `refused` is called when an
+    aircraft does not accept the certificate."""
 
     daemon_threads = True
     allow_reuse_address = sys.platform != "win32"  # on Windows it would let two programs share the port
 
-    def __init__(self, datalink: Datalink, address: str = "127.0.0.1", port: int = PORT):
+    def __init__(self, datalink: Datalink, address: str = "127.0.0.1", port: int = PORT,
+                 context: ssl.SSLContext | None = None, revoked: bytes | None = None, refused=None):  # fmt: skip
         super().__init__((address, port), _Handler)
-        self.datalink = datalink
+        self.datalink, self.context, self.revoked, self.refused = datalink, context, revoked, refused
         threading.Thread(target=self.serve_forever, name=f"datalink-{port}", daemon=True).start()
+
+    def get_request(self):
+        client, address = super().get_request()
+        if self.context is None:
+            return client, address
+        # The handshake is made on the request's own thread (finish_request), so that a slow one holds up nobody.
+        return self.context.wrap_socket(client, server_side=True, do_handshake_on_connect=False), address
+
+    def finish_request(self, request, client_address) -> None:
+        if self.context is None:
+            super().finish_request(request, client_address)
+            return
+        request.settimeout(_Handler.timeout)
+        try:
+            try:
+                request.do_handshake()
+            except ConnectionResetError:
+                # An aircraft that does not trust the certificate closes at once: on Windows its reset can arrive
+                # before the alert that says why.
+                refused = True
+            except ssl.SSLError as error:
+                refused = bool(re.search(r"CERTIFICATE|UNKNOWN_CA", error.reason or ""))
+            else:
+                super().finish_request(request, client_address)
+                return
+            if refused and self.refused:
+                self.refused()
+        except OSError:
+            pass  # it went away
+
+    def handle_error(self, request, client_address) -> None:
+        pass  # a connection that breaks off is no news, and must not print the request
 
     def server_bind(self) -> None:
         socketserver.TCPServer.server_bind(self)  # HTTPServer's own looks the address's name up, which can take seconds
@@ -470,16 +515,17 @@ class Server(ThreadingHTTPServer):
 
 
 class Service:
-    """The datalink as the app has it: switched on or off, with the aircraft led to it (aircraftlink.py)."""
+    """The datalink as the app has it: switched on or off, with the aircraft led to it (aircraftlink.py). `folder`
+    keeps the certificate the ToLiss is answered with (certificate.py)."""
 
     LOOK_EVERY_S = 5.0  # how often the files that lead an aircraft here are looked at for the app's window
 
-    def __init__(self, link: Datalink, root, emit):
-        self.link, self.root, self.emit = link, root, emit
+    def __init__(self, link: Datalink, root, emit, folder: Path):
+        self.link, self.root, self.emit, self.folder = link, root, emit, folder
         self.lock = threading.RLock()
         self.server: Server | None = None  # what the Zibo's script asks
         self.redirected: list = []  # what listens in place of Hoppie's server
-        self.secure = False  # an aircraft asked over a secure connection
+        self.secure = False  # an aircraft asked over a secure connection, and could not be answered
         self._files, self._looked = {}, -1e9
 
     def use(self, on: bool) -> bool:
@@ -498,9 +544,14 @@ class Service:
                 self._listen_for_redirected()
             return self.server is not None
 
-    def _listen_for_redirected(self) -> None:
+    def _trusted(self) -> bool:
+        """Is the certificate kept here the one whose authority Windows trusts?"""
+        authority = certificate.authority(self.folder)
+        return authority is not None and aircraftlink.trusted(authority)
+
+    def _listen_for_redirected(self, again: bool = False) -> None:
         wanted = self.server is not None and aircraftlink.redirect_status() == "on"
-        if wanted == bool(self.redirected):
+        if wanted == bool(self.redirected) and not again:
             return
         for listener in self.redirected:
             listener.stop()
@@ -508,20 +559,33 @@ class Service:
         if not wanted:
             return
         try:
-            self.redirected.append(Server(self.link, aircraftlink.ADDRESS, aircraftlink.PORT))
+            self.redirected.append(Server(self.link, aircraftlink.ADDRESS, aircraftlink.PORT,
+                                          revoked=certificate.revoked(self.folder)))  # fmt: skip
         except OSError as error:
             text = f"The ToLiss datalink could not start: another program uses port {aircraftlink.PORT} ({error})."
             self.emit({"type": "error", "text": text})
             return
         try:
-            self.redirected.append(aircraftlink.SecureWatch(self._noticed_secure, aircraftlink.ADDRESS, aircraftlink.SECURE_PORT))
-        except OSError:
-            pass  # another program has the port: the aircraft is answered all the same when it asks plainly
+            context = certificate.context(self.folder) if self._trusted() else None
+        except (OSError, ssl.SSLError) as error:
+            self.emit({"type": "error", "text": f"The ToLiss datalink's certificate could not be read: {error}"})
+            context = None
+        try:
+            if context is not None:
+                self.redirected.append(Server(self.link, aircraftlink.ADDRESS, aircraftlink.SECURE_PORT,
+                                              context=context, refused=self._noticed_secure))  # fmt: skip
+            else:
+                self.redirected.append(aircraftlink.SecureWatch(self._noticed_secure, aircraftlink.ADDRESS,
+                                                                aircraftlink.SECURE_PORT))  # fmt: skip
+        except OSError as error:
+            text = f"The ToLiss datalink could not start: another program uses port {aircraftlink.SECURE_PORT} ({error})."
+            self.emit({"type": "error", "text": text})
 
     def _noticed_secure(self) -> None:
         if not self.secure:
             self.secure = True
-            text = "An aircraft asked for its datalink over a secure connection, which Pro ATC cannot answer yet."
+            text = ("The ToLiss asked over a secure connection and was not answered: press Connect for the ToLiss "
+                    "again in Settings, Datalink.")  # fmt: skip
             self.emit({"type": "error", "text": text})
 
     def lead(self, aircraft: str, on: bool) -> None:
@@ -531,19 +595,21 @@ class Service:
             (aircraftlink.install_script if on else aircraftlink.remove_script)(self.root)
             self.emit({"type": "info", "text": "Restart X-Plane for the change to its scripts to take effect."})
         elif aircraft == "toliss":
-            aircraftlink.ask_for_redirect(on)
-            for _ in range(50):
-                if (aircraftlink.redirect_status() == "on") == on:
-                    break
-                time.sleep(0.1)
+            made = certificate.make() if on else None
+            aircraftlink.ask_for_redirect(on, made.authority if made else b"")
+            if made:
+                certificate.keep(made, self.folder)
             else:
-                raise ValueError("The hosts file was not changed. A security program may protect it.")
+                certificate.forget(self.folder)
             with self.lock:
-                self._listen_for_redirected()
+                self._listen_for_redirected(again=True)
         self._looked = -1e9
 
     def status(self) -> dict:
         if time.monotonic() - self._looked > self.LOOK_EVERY_S:
-            self._files = {"zibo": aircraftlink.script_status(self.root), "toliss": aircraftlink.redirect_status()}
+            toliss = aircraftlink.redirect_status()
+            if toliss == "on" and not self._trusted():
+                toliss = "old"  # led here by an older Pro ATC, which could not answer over https
+            self._files = {"zibo": aircraftlink.script_status(self.root), "toliss": toliss}
             self._looked = time.monotonic()
         return {"on": self.server is not None, "secure": self.secure, **self._files, **self.link.status()}

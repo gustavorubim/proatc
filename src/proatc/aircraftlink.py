@@ -2,8 +2,9 @@
 
 - The Zibo 737, and any aircraft that uses the HoppieBridge datarefs: a script of Pro ATC's own in X-Plane
   (xplane/PI_ProATC_Datalink.py), which takes HoppieBridge's place.
-- The ToLiss aircraft have no setting for the server they ask. On Windows, the name of Hoppie's server is led to this
-  computer by a line in the hosts file, which Windows lets only an administrator change.
+- The ToLiss aircraft have no setting for the server they ask, and ask it over https. On Windows, the name of Hoppie's
+  server is led to this computer by a line in the hosts file, and a certificate made on this computer for that name
+  (certificate.py) is trusted. Windows lets only an administrator change either.
 
 Both are put in place by the person, from the app, and taken out again there. This file is also run by itself with an
 administrator's rights (`main`), so it uses nothing but Python's own library.
@@ -11,6 +12,7 @@ administrator's rights (`main`), so it uses nothing but Python's own library.
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import os
 import re
@@ -113,29 +115,178 @@ def redirect_status() -> str:
         return "unavailable"
 
 
-def ask_for_redirect(on: bool) -> None:
-    """Change the hosts file, through Windows' own question for an administrator's permission."""
+# ---- the certificate Windows trusts (certificate.py makes it) -------------------------------------------------------
+
+AUTHORITY = "Pro ATC datalink, this computer only"  # the authority's name; certificate.py gives it this name
+LOCAL_MACHINE, CURRENT_USER = 0x20000, 0x10000  # where a certificate store is: for everyone, or for this user
+_SYSTEM_STORE, _READ_ONLY, _OPEN_EXISTING = 10, 0x8000, 0x4000
+_ENCODING, _REPLACE, _SIMPLE_NAME, _ISSUER = 0x10001, 3, 4, 1
+
+
+class _Certificate(ctypes.Structure):
+    _fields_ = [
+        ("encoding", ctypes.c_uint32), ("data", ctypes.POINTER(ctypes.c_ubyte)), ("size", ctypes.c_uint32),
+        ("info", ctypes.c_void_p), ("store", ctypes.c_void_p),
+    ]  # fmt: skip
+
+
+def _crypt32():
+    lib = ctypes.WinDLL("crypt32", use_last_error=True)
+    found = ctypes.POINTER(_Certificate)
+    lib.CertOpenStore.restype = ctypes.c_void_p
+    lib.CertOpenStore.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p]
+    lib.CertCloseStore.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lib.CertEnumCertificatesInStore.restype = found
+    lib.CertEnumCertificatesInStore.argtypes = [ctypes.c_void_p, found]
+    lib.CertDuplicateCertificateContext.restype = found
+    lib.CertDuplicateCertificateContext.argtypes = [found]
+    lib.CertDeleteCertificateFromStore.argtypes = [found]
+    lib.CertGetNameStringW.restype = ctypes.c_uint32
+    lib.CertGetNameStringW.argtypes = [found, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_wchar_p,
+                                       ctypes.c_uint32]  # fmt: skip
+    lib.CertAddEncodedCertificateToStore.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint32,
+                                                     ctypes.c_uint32, ctypes.c_void_p]  # fmt: skip
+    return lib
+
+
+class _Store:
+    """One of Windows' certificate stores, open for as long as `with` lasts."""
+
+    def __init__(self, name: str, location: int, write: bool):
+        self.lib = _crypt32()
+        flags = location | (0 if write else _READ_ONLY | _OPEN_EXISTING)
+        self.handle = self.lib.CertOpenStore(_SYSTEM_STORE, 0, None, flags, name)
+        if not self.handle:
+            raise OSError(ctypes.get_last_error(), f"The certificate store {name} could not be opened.")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.lib.CertCloseStore(self.handle, 0)
+
+    def each(self):
+        """(DER, the subject's name, the issuer's name, the certificate) for each certificate in the store."""
+        found, buffer = None, ctypes.create_unicode_buffer(512)
+        while found := self.lib.CertEnumCertificatesInStore(self.handle, found):
+            names = []
+            for kind in (0, _ISSUER):
+                self.lib.CertGetNameStringW(found, _SIMPLE_NAME, kind, None, buffer, len(buffer))
+                names.append(buffer.value)
+            yield ctypes.string_at(found.contents.data, found.contents.size), names[0], names[1], found
+
+
+def trusted(authority: bytes, store: str = "ROOT", location: int = LOCAL_MACHINE) -> bool:
+    """Is this authority among those Windows trusts? Needs no administrator."""
+    try:
+        with _Store(store, location, write=False) as opened:
+            return authority in [der for der, *_ in opened.each()]  # the whole list: each is let go on the way
+    except OSError:
+        return False
+
+
+def distrust(store: str = "ROOT", location: int = LOCAL_MACHINE) -> int:
+    """Take every authority Pro ATC made out of the store; how many there were."""
+    with _Store(store, location, write=True) as opened:
+        mine = [opened.lib.CertDuplicateCertificateContext(found)
+                for _, subject, issuer, found in opened.each() if subject == issuer == AUTHORITY]  # fmt: skip
+        for found in mine:
+            if not opened.lib.CertDeleteCertificateFromStore(found):  # this also lets go of `found`
+                raise OSError(ctypes.get_last_error(), "A certificate could not be taken out of the store.")
+        return len(mine)
+
+
+def trust(authority: bytes, store: str = "ROOT", location: int = LOCAL_MACHINE) -> None:
+    """Make this authority the only one of Pro ATC's that Windows trusts."""
+    distrust(store, location)
+    with _Store(store, location, write=True) as opened:
+        if not opened.lib.CertAddEncodedCertificateToStore(opened.handle, _ENCODING, authority, len(authority),
+                                                           _REPLACE, None):  # fmt: skip
+            raise OSError(ctypes.get_last_error(), "The certificate could not be added to the store.")
+
+
+# ---- an administrator's rights ------------------------------------------------------------------------------------
+
+_REFUSED = {
+    2: "Pro ATC asked for something it does not know.",
+    3: "The hosts file already has an entry for hoppie.nl, made by somebody else. Remove it first.",
+    4: "Windows did not let the certificate be trusted. A security program may protect the list of certificates.",
+    5: "The hosts file could not be changed. A security program may protect it.",
+}
+
+
+class _Execute(ctypes.Structure):
+    _fields_ = [
+        ("size", ctypes.c_uint32), ("mask", ctypes.c_uint32), ("window", ctypes.c_void_p), ("verb", ctypes.c_wchar_p),
+        ("file", ctypes.c_wchar_p), ("words", ctypes.c_wchar_p), ("folder", ctypes.c_wchar_p), ("show", ctypes.c_int),
+        ("instance", ctypes.c_void_p), ("id_list", ctypes.c_void_p), ("klass", ctypes.c_wchar_p),
+        ("class_key", ctypes.c_void_p), ("hot_key", ctypes.c_uint32), ("icon", ctypes.c_void_p),
+        ("process", ctypes.c_void_p),
+    ]  # fmt: skip
+
+
+def ask_for_redirect(on: bool, authority: bytes = b"") -> None:
+    """Change the hosts file, and the certificate Windows trusts, through Windows' own question for an administrator's
+    permission. Waits for the answer; raises ValueError with the reason if nothing was changed."""
     if sys.platform != "win32":
         raise ValueError("The ToLiss datalink can only be led to Pro ATC on Windows.")
     if on:
         with_redirect(hosts_path().read_bytes())  # refused now, with its reason, if it cannot be done
     # `-I -S`: the program started with an administrator's rights reads no code from the current folder, from the
     # environment or from installed packages: this file and Python's own library only.
-    words = subprocess.list2cmdline(["-I", "-S", str(Path(__file__).resolve()), "redirect", "on" if on else "off"])
-    hidden = 0
-    if ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, words, None, hidden) <= 32:
+    words = ["-I", "-S", str(Path(__file__).resolve()), "redirect"]
+    words += ["on", base64.b64encode(authority).decode()] if on else ["off"]
+    ask = _Execute(verb="runas", file=sys.executable, words=subprocess.list2cmdline(words), show=0)
+    ask.size, ask.mask = ctypes.sizeof(ask), 0x40 | 0x100  # keep the process, so that its answer can be read
+    shell, kernel = ctypes.WinDLL("shell32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    if not shell.ShellExecuteExW(ctypes.byref(ask)) or not ask.process:
         raise ValueError("Windows was not given permission, so nothing was changed.")
+    try:
+        kernel.WaitForSingleObject(ask.process, 60_000)
+        code = ctypes.c_uint32(1)
+        kernel.GetExitCodeProcess(ask.process, ctypes.byref(code))
+    finally:
+        kernel.CloseHandle(ask.process)
+    if code.value:
+        raise ValueError(_REFUSED.get(code.value, f"The change was not made (code {code.value})."))
+
+
+def _authority(word: str) -> bytes | None:
+    """The certificate the app asks to trust, if it looks like one."""
+    try:
+        der = base64.b64decode(word, validate=True)
+    except ValueError:
+        return None
+    return der if 100 < len(der) < 8192 and der[0] == 0x30 else None
 
 
 def main(words: list[str]) -> int:
-    """Run with an administrator's rights: put the line in the hosts file, or take it out. Nothing else."""
-    if len(words) != 2 or words[0] != "redirect" or words[1] not in ("on", "off"):
+    """Run with an administrator's rights: put the line in the hosts file and trust Pro ATC's certificate, or take
+    both out. Nothing else."""
+    if words == ["redirect", "off"]:
+        authority, after = None, without_redirect
+    elif len(words) == 3 and words[:2] == ["redirect", "on"] and (authority := _authority(words[2])):
+        after = with_redirect
+    else:
         return 2
     path = hosts_path()
     before = path.read_bytes() if path.exists() else b""
-    after = with_redirect(before) if words[1] == "on" else without_redirect(before)
-    if after != before:
-        path.write_bytes(after)
+    try:
+        changed = after(before)
+    except ValueError:
+        return 3
+    try:
+        trust(authority) if authority else distrust()
+    except OSError:
+        return 4
+    try:
+        if changed != before:
+            path.write_bytes(changed)
+    except OSError:
+        return 5
     return 0
 
 

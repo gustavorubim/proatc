@@ -2,13 +2,15 @@
 
 import contextlib
 import socket
+import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 import pytest
 
-from proatc import datalink
+from proatc import certificate, datalink
 from proatc.atis import AtisBook
 from proatc.centers import CenterIndex, parse_atc
 from proatc.datalink import PATH, Datalink, Server, Service, read, written
@@ -252,7 +254,7 @@ def test_what_was_asked_by_datalink_replays_to_the_same_answer(link):
 # ---- switched on and off ----
 
 
-def test_the_datalink_answers_while_it_is_on_and_listens_for_the_toliss_when_it_is_led_here(link, monkeypatch):
+def test_the_datalink_answers_while_it_is_on_and_listens_for_the_toliss_when_it_is_led_here(link, monkeypatch, tmp_path):
     ports = []
     for _ in range(3):
         with socket.create_server(("127.0.0.1", 0)) as free:
@@ -260,10 +262,17 @@ def test_the_datalink_answers_while_it_is_on_and_listens_for_the_toliss_when_it_
     monkeypatch.setattr(datalink, "PORT", ports[0])
     for name, value in (("ADDRESS", "127.0.0.1"), ("PORT", ports[1]), ("SECURE_PORT", ports[2])):
         monkeypatch.setattr(datalink.aircraftlink, name, value)
-    led = ["off"]
+    led, trusted = ["off"], set()
+
+    def lead(on, authority=b""):
+        led[0] = "on" if on else "off"
+        trusted.clear()
+        trusted.update([authority] if on else [])
+
     monkeypatch.setattr(datalink.aircraftlink, "redirect_status", lambda: led[0])
-    monkeypatch.setattr(datalink.aircraftlink, "ask_for_redirect", lambda on: led.__setitem__(0, "on" if on else "off"))
-    service = Service(link, None, link.said.append)
+    monkeypatch.setattr(datalink.aircraftlink, "ask_for_redirect", lead)
+    monkeypatch.setattr(datalink.aircraftlink, "trusted", lambda authority: authority in trusted)
+    service = Service(link, None, link.said.append, tmp_path)
     asked = f"{PATH}?{urllib.parse.urlencode({'from': SHIP, 'type': 'poll'})}"
     try:
         assert service.use(True) and ask(f"127.0.0.1:{ports[0]}", asked) == "ok"
@@ -271,22 +280,47 @@ def test_the_datalink_answers_while_it_is_on_and_listens_for_the_toliss_when_it_
             ask(f"127.0.0.1:{ports[1]}", asked)
         service.lead("toliss", True)
         assert ask(f"127.0.0.1:{ports[1]}", asked) == "ok" and service.status()["toliss"] == "on"
-        with socket.create_connection(("127.0.0.1", ports[2]), timeout=5) as client:
-            client.sendall(b"\x16\x03\x01\x00\x05hello")
-            with contextlib.suppress(ConnectionError):  # closed without reading what was sent
-                client.recv(1)
-        assert service.status()["secure"]
+        assert ask_securely(ports[2], asked, certificate.authority(tmp_path)) == "ok"
+        assert not service.status()["secure"]
+        with pytest.raises(ssl.SSLError):  # an aircraft that does not trust the certificate is noticed
+            ask_securely(ports[2], asked, certificate.make().authority)
+        waited(lambda: service.status()["secure"])
+        assert "Connect for the ToLiss again" in link.said[-1]["text"]
         service.lead("toliss", False)
+        assert certificate.authority(tmp_path) is None
         with pytest.raises(OSError):
             ask(f"127.0.0.1:{ports[1]}", asked)
         with socket.create_server(("127.0.0.1", 0)) as taken:
             monkeypatch.setattr(datalink, "PORT", taken.getsockname()[1])
-            other = Service(link, None, link.said.append)
+            other = Service(link, None, link.said.append, tmp_path)
             assert not other.use(True) and "in use" in link.said[-1]["text"]
     finally:
         assert not service.use(False)
     with pytest.raises(OSError):
         ask(f"127.0.0.1:{ports[0]}", asked)
+
+
+def test_a_toliss_led_here_by_an_older_pro_atc_is_told_to_connect_again(link, monkeypatch, tmp_path):
+    """0.35 put the line in the hosts file without a certificate: the ToLiss's https was never answered."""
+    ports = []
+    for _ in range(3):
+        with socket.create_server(("127.0.0.1", 0)) as free:
+            ports.append(free.getsockname()[1])
+    monkeypatch.setattr(datalink, "PORT", ports[0])
+    for name, value in (("ADDRESS", "127.0.0.1"), ("PORT", ports[1]), ("SECURE_PORT", ports[2])):
+        monkeypatch.setattr(datalink.aircraftlink, name, value)
+    monkeypatch.setattr(datalink.aircraftlink, "redirect_status", lambda: "on")
+    monkeypatch.setattr(datalink.aircraftlink, "trusted", lambda authority: False)
+    service = Service(link, None, link.said.append, tmp_path)
+    try:
+        assert service.use(True) and service.status()["toliss"] == "old"
+        with socket.create_connection(("127.0.0.1", ports[2]), timeout=5) as client:
+            client.sendall(b"\x16\x03\x01\x00\x05hello")
+            with contextlib.suppress(ConnectionError):  # closed without reading what was sent
+                client.recv(1)
+        assert service.status()["secure"]
+    finally:
+        service.use(False)
 
 
 # ---- the server ----
@@ -303,6 +337,26 @@ def ask(address, path=PATH, data=None, **headers):
     request = urllib.request.Request(f"http://{address}{path}", data=data, headers=headers)
     with urllib.request.urlopen(request, timeout=5) as answer:
         return answer.read().decode()
+
+
+def waited(done, seconds=5.0):
+    """Until `done()`, which another thread makes true."""
+    end = time.monotonic() + seconds
+    while not done() and time.monotonic() < end:
+        time.sleep(0.02)
+    assert done()
+
+
+def ask_securely(port, path, authority, name="www.hoppie.nl"):
+    """As the ToLiss asks: https to Hoppie's name, trusting `authority` (DER) only."""
+    context = ssl.create_default_context(cadata=authority)
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as plain:
+        with context.wrap_socket(plain, server_hostname=name) as client:
+            client.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}\r\nConnection: close\r\n\r\n".encode())
+            answer = b""
+            while chunk := client.recv(4096):
+                answer += chunk
+    return answer.split(b"\r\n\r\n", 1)[1].decode()
 
 
 def test_the_server_answers_get_and_post(address):

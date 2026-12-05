@@ -36,15 +36,21 @@ The setting shows "Connected to Pro ATC by its script in X-Plane" when the scrip
 
 ### ToLiss Airbus (A319, A320, A321, A340): Windows only
 
-The ToLiss only knows the address of Hoppie's server. Pro ATC adds a marked line to Windows' hosts file that leads that address to your computer.
+The ToLiss only knows the address of Hoppie's server, and asks it securely (https). When you press Connect, Pro ATC:
+
+- adds a marked line to Windows' hosts file that leads that address to your computer, and
+- makes a certificate for Hoppie's name on your computer and tells Windows to trust it, so that the ToLiss accepts Pro ATC's answers. The certificate is made for Hoppie's name only and cannot be used for any other website. Windows lists it as "Pro ATC datalink, this computer only".
+
+Steps:
 
 1. In Pro ATC's settings, press **Connect** next to **ToLiss Airbus**. Windows asks for an administrator's permission: say yes.
-2. In the aircraft's own settings (the **ISCS**), enter **any code** as the Hoppie logon code. Pro ATC does not check it.
+2. In the aircraft's settings (the **ISCS**, from X-Plane's **Plugins** menu, then the ToLiss entry), open **Account IDs**. Leave **CPDLC network** on **HOPPIE** and enter **any code** under **Hoppie CPDLC logon**. Pro ATC does not check it.
+3. On the MCDU's **INIT** page, the flight must have a **flight number** and **FROM/TO** (loading your SimBrief plan fills them in). Without them, the ATC pages show **NOTIFICATION UNAVAILABLE**.
 
 Keep in mind:
 
-- Until you press **Disconnect**, no program on your computer reaches the real Hoppie network, even with Pro ATC closed. Press Disconnect if you want to fly on the real network, and **before you uninstall Pro ATC**.
-- If the aircraft connects securely (https), Pro ATC cannot answer it yet, and the setting tells you so. Press Disconnect for now.
+- Until you press **Disconnect**, no program on your computer reaches the real Hoppie network, even with Pro ATC closed. Press Disconnect if you want to fly on the real network, and **before you uninstall Pro ATC**. Disconnect also removes the certificate.
+- If you connected the ToLiss with Pro ATC 0.35, the setting asks you to **connect again**: that version had no certificate, so the ToLiss was never answered.
 
 ## 3. Fly with it
 
@@ -53,7 +59,7 @@ Keep in mind:
 1. Load your flight in X-Plane. Pro ATC's settings show the code to log on to: on the ground, the **airport** (for example `EGLL`) and the **centre** above it; in the air, the **centre** (for example `EGTT`). In the United States, departure clearances go to **`KUSA`**.
 2. In the aircraft:
    - **Zibo 737:** press **ATC** on the CDU, open **LOGON/STATUS**, enter the code at **LOGON TO**, check the flight number, and **SEND**.
-   - **ToLiss:** press **ATC COMM** on the MCDU (or open the **ATC MENU**), go to **CONNECTION**, then **NOTIFICATION**. Enter the code and **NOTIFY**.
+   - **ToLiss:** press **ATC COMM** on the MCDU (or open the **ATC MENU**), go to **CONNECTION**, then **NOTIFICATION**. Type the code, press the key beside the **ATC CENTER** boxes to enter it, then **NOTIFY**.
 3. The aircraft shows **LOGON ACCEPTED** (or the connection becomes active), and Pro ATC's settings show **Logged on to** the code.
 
 **LOGON REJECTED** means that controller does not cover where you are. Pro ATC's window says which code to use.
@@ -96,9 +102,10 @@ Log off in the aircraft (Zibo: **LOGON/STATUS**; ToLiss: **CONNECTION**, **DISCO
 | LOGON REJECTED | That controller does not cover where you are. Log on to the code shown in Pro ATC's settings. |
 | SERVICE UNAVAILABLE | You wrote to a controller you are not logged on to, or X-Plane is not connected to Pro ATC. |
 | MESSAGE NOT SUPPORTED BY THIS ATC UNIT | Pro ATC does not handle that request by text. Ask on the radio. |
+| NOTIFICATION UNAVAILABLE (ToLiss) | The ToLiss's datalink is not working: enter a code under Hoppie CPDLC logon in the ISCS (Account IDs), and a flight number and FROM/TO on the INIT page. |
 | "No aircraft has connected yet" (Pro ATC's settings) | The aircraft has not reached Pro ATC. Zibo: check XPPython3 is installed and X-Plane was restarted after Connect. ToLiss: check the setting says Connected, and that a Hoppie logon code is entered in the ISCS. |
-| "asked over a secure connection" (Pro ATC's settings) | The ToLiss used https, which Pro ATC cannot answer yet. Press Disconnect. |
+| "asked securely and could not be answered" (Pro ATC's settings) | The ToLiss did not accept Pro ATC's certificate. Press Connect again; if it keeps happening, use "Report a problem". |
 
 ## Switch it off
 
-Switch off **Controllers by text** to stop the controllers writing. To leave the aircraft as they were, press **Disconnect** for each one: the Zibo's script is removed and HoppieBridge put back; the line in the hosts file is removed (Windows asks for permission again).
+Switch off **Controllers by text** to stop the controllers writing. To leave the aircraft as they were, press **Disconnect** for each one: the Zibo's script is removed and HoppieBridge put back; the line in the hosts file and the certificate are removed (Windows asks for permission again).

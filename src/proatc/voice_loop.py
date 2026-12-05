@@ -290,7 +290,7 @@ class Session:
         link_db.centers, link_db.metars = self.centers, self.metars
         link = Datalink(link_db, self.engine, self.book, self.bridge, emit, self.clock.monotonic,
                         after=lambda: self.jobs.put(("after", None, None)))  # fmt: skip
-        self.datalink = DatalinkService(link, root, emit)
+        self.datalink = DatalinkService(link, root, emit, PROJECT_DIR / "datalink")
         self.use_datalink(config.atc.datalink)
         self.broadcaster.start()
         second_db = AirportDB()  # each background thread has its own connection

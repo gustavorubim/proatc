@@ -1,6 +1,9 @@
 """How the aircraft reach Pro ATC's datalink: the X-Plane script the Zibo 737 talks to, and the ToLiss redirect."""
 
+import base64
+import datetime as dt
 import importlib.util
+import os
 import socket
 import sys
 import types
@@ -181,13 +184,94 @@ def test_somebody_elses_entry_for_the_same_name_is_left_alone():
     assert aircraftlink.without_redirect(theirs) == theirs
 
 
-def test_the_administrators_part_writes_only_the_hosts_file(tmp_path, monkeypatch):
-    hosts = tmp_path / "hosts"
+@pytest.fixture
+def administrator(tmp_path, monkeypatch):
+    """The administrator's part, with a hosts file and a list of trusted certificates of the test's own."""
+    hosts, store = tmp_path / "hosts", []
     hosts.write_bytes(HOSTS)
     monkeypatch.setattr(aircraftlink, "hosts_path", lambda: hosts)
-    assert aircraftlink.main(["redirect", "on"]) == 0 and aircraftlink.redirected(hosts.read_bytes())
-    assert aircraftlink.main(["redirect", "off"]) == 0 and not aircraftlink.redirected(hosts.read_bytes())
-    assert aircraftlink.main(["redirect", "sideways"]) == 2
+    monkeypatch.setattr(aircraftlink, "trust", lambda der: store.clear() or store.append(der))
+    monkeypatch.setattr(aircraftlink, "distrust", lambda: store.clear())
+    return hosts, store
+
+
+AUTHORITY = b"\x30\x82" + bytes(500)  # shaped like a certificate
+
+
+def test_the_administrators_part_writes_the_hosts_file_and_trusts_the_certificate(administrator):
+    hosts, store = administrator
+    word = base64.b64encode(AUTHORITY).decode()
+    assert aircraftlink.main(["redirect", "on", word]) == 0
+    assert aircraftlink.redirected(hosts.read_bytes()) and store == [AUTHORITY]
+    assert aircraftlink.main(["redirect", "off"]) == 0
+    assert not aircraftlink.redirected(hosts.read_bytes()) and store == []
+
+
+@pytest.mark.parametrize(
+    "words",
+    [["redirect", "sideways"], ["redirect", "on"], ["redirect", "on", "not base64!"],
+     ["redirect", "on", base64.b64encode(b"short").decode()], ["redirect", "off", "extra"]],
+)  # fmt: skip
+def test_the_administrators_part_does_nothing_it_was_not_made_for(administrator, words):
+    hosts, store = administrator
+    assert aircraftlink.main(words) == 2 and hosts.read_bytes() == HOSTS and store == []
+
+
+def test_the_administrators_part_changes_nothing_when_one_part_fails(administrator, monkeypatch):
+    hosts, store = administrator
+    word = base64.b64encode(AUTHORITY).decode()
+    hosts.write_bytes(b"1.2.3.4 www.hoppie.nl\r\n")
+    assert aircraftlink.main(["redirect", "on", word]) == 3 and store == []  # somebody else's entry
+    hosts.write_bytes(HOSTS)
+
+    def refused(der):
+        raise OSError(5, "denied")
+
+    monkeypatch.setattr(aircraftlink, "trust", refused)
+    assert aircraftlink.main(["redirect", "on", word]) == 4 and hosts.read_bytes() == HOSTS
+
+
+def somebody_elses() -> bytes:
+    """An authority of another program's."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key, now = ec.generate_private_key(ec.SECP256R1()), dt.datetime.now(dt.UTC)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Somebody else's authority")])
+    made = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(1).not_valid_before(now).not_valid_after(now + dt.timedelta(days=1))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            .sign(key, hashes.SHA256()))  # fmt: skip
+    return made.public_bytes(serialization.Encoding.DER)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' certificate stores")
+def test_an_authority_is_trusted_and_every_one_of_pro_atcs_is_let_go():
+    """In a store of the test's own, for this user: no administrator, and nothing anyone else uses."""
+    import ctypes
+
+    from proatc import certificate
+
+    store = f"ProATC-test-{os.getpid()}"
+    first, second, theirs = certificate.make().authority, certificate.make().authority, somebody_elses()
+    try:
+        aircraftlink.trust(theirs, store, aircraftlink.CURRENT_USER)
+        assert not aircraftlink.trusted(first, store, aircraftlink.CURRENT_USER)
+        aircraftlink.trust(first, store, aircraftlink.CURRENT_USER)
+        assert aircraftlink.trusted(first, store, aircraftlink.CURRENT_USER)
+        aircraftlink.trust(second, store, aircraftlink.CURRENT_USER)  # takes the first one's place
+        assert aircraftlink.trusted(second, store, aircraftlink.CURRENT_USER)
+        assert not aircraftlink.trusted(first, store, aircraftlink.CURRENT_USER)
+        assert aircraftlink.distrust(store, aircraftlink.CURRENT_USER) == 1
+        assert not aircraftlink.trusted(second, store, aircraftlink.CURRENT_USER)
+        assert aircraftlink.trusted(theirs, store, aircraftlink.CURRENT_USER)  # not Pro ATC's: left alone
+    finally:
+        crypt32 = ctypes.WinDLL("crypt32")
+        crypt32.CertOpenStore.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+                                          ctypes.c_wchar_p]  # fmt: skip
+        crypt32.CertOpenStore(10, 0, None, aircraftlink.CURRENT_USER | 0x10, store)  # deletes the store
 
 
 def test_a_secure_connection_is_noticed():
