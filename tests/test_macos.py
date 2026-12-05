@@ -104,7 +104,10 @@ def test_empty_values_from_the_sim_do_not_stop_the_traffic_or_the_atis():
 
 @on_mac
 def test_macos_answers_whether_keys_may_be_heard():
-    assert Path(system_check.IOKIT).exists()
+    import ctypes
+
+    # A system framework is not a file on disk on current macOS (it is in the shared cache), but it loads.
+    assert hasattr(ctypes.cdll.LoadLibrary(system_check.IOKIT), "IOHIDCheckAccess")
     assert system_check.input_monitoring() in ("granted", "denied", "unknown")
 
 
