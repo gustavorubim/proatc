@@ -116,7 +116,10 @@ def _feet(found: re.Match) -> int:
 def read(text: str, feet_now: float = 0.0) -> Intent | None:
     """What an aircraft's message asks for. None: nothing the controllers know by datalink."""
     line = " ".join(text.upper().replace("@", " ").replace("_", " ").split())
-    if re.search(r"\b(PREDEP|DEPARTURE|PDC|DCL|RCD|CLEARANCE)\b", line) and not re.search(r"\bOCEANIC\b", line):
+    clearance = re.search(r"\b(PREDEP|DEPARTURE|PDC|DCL|RCD|CLEARANCE)\b", line)
+    # The ToLiss's clearance request (ATC OTHER REQ, CLEARANCE) names only the route: "REQUEST KMIA-KTPA".
+    route = re.search(r"\bREQUEST [A-Z0-9]{3,4} ?[-/] ?[A-Z0-9]{3,4}\b", line)
+    if (clearance or route) and not re.search(r"\bOCEANIC\b", line):
         return Intent("request_clearance", flight_rules="IFR")
     found = re.search(r"\bDIRECT (?:TO )?([A-Z0-9]{2,7})\b", line)
     if found:
@@ -319,6 +322,8 @@ class Datalink:
     def _call(self, plane: Aircraft, unit: str, text: str, intent: Intent | None, number: str, telex: bool = False) -> None:
         """A message answered by the rules engine, as a call on the radio is."""
         if intent is None:
+            # Kept in the journal, so that a problem report shows what an aircraft asked that was not understood.
+            self.emit({"type": "info", "text": f"Datalink: {plane.callsign} wrote what Pro ATC does not answer: {text}"})
             self._send(plane, unit, "MESSAGE NOT SUPPORTED BY THIS ATC UNIT", to=number)
             return
         if not self.bridge.connected:
@@ -439,8 +444,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        # The headers and the body in one piece: the ToLiss reads what has arrived once the headers are in, and over
+        # https a body written after them came as a second piece it took for an empty answer.
+        self._headers_buffer.append(b"\r\n" + data)
+        self.flush_headers()
 
     def do_GET(self) -> None:
         self._respond()

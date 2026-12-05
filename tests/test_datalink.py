@@ -106,6 +106,7 @@ def test_the_controllers_words_are_written_as_a_message(said, shown):
         ("REQUEST DIRECT TO WESTA", 30000, "request_direct", None, "WESTA"),
         ("REQUEST WEATHER DEVIATION UP TO 20NM LEFT OF ROUTE", 30000, "request_deviation", None, None),
         ("REQUEST PREDEP CLEARANCE WLD451 B738 TO LFXX AT EGXX STAND 12 ATIS K", 0, "request_clearance", None, None),
+        ("REQUEST KMIA-KTPA", 0, "request_clearance", None, None),  # the ToLiss's, from ATC OTHER REQ, CLEARANCE
     ],
 )
 def test_what_an_aircraft_may_ask(text, feet, intent, altitude, fix):
@@ -126,6 +127,14 @@ def test_the_logon_is_accepted_only_by_the_centre_the_aircraft_is_under(link):
     code = logon(link)
     assert link.status()["unit"] == code
     assert send(link, "poll") == "ok"  # a message is given once
+
+
+def test_a_message_pro_atc_does_not_answer_is_kept_in_the_journal(link):
+    cruising(link)
+    code = logon(link)
+    send(link, "cpdlc", code, "/data2/2//Y/REQUEST VOICE CONTACT TOMORROW")
+    assert "MESSAGE NOT SUPPORTED" in send(link, "poll")
+    assert link.said[-1]["text"].endswith("does not answer: REQUEST VOICE CONTACT TOMORROW")
 
 
 def test_a_request_without_a_logon_is_refused(link):
