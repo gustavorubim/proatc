@@ -1,6 +1,12 @@
 """Other aircraft: X-Plane's AI traffic, as the sim reports it on its TCAS datarefs, and, when the user has
 switched it on, the real aircraft around the same place (`realtraffic.py`).
 
+The TCAS datarefs also carry what a plugin draws in the sim when it takes over the TCAS: LiveTraffic's real
+aircraft, an online network's. LiveTraffic (through XPMP2) leaves their weight on wheels at zero, so on the
+ground or not is told from where an aircraft is too: on a runway is on its surface (`SIM_ON_RUNWAY_NM`), and on
+final is above the ground before the threshold (`FINAL_FLOOR_FT`). Without that, aircraft parked near either end
+of a runway were taken to be on final and aircraft holding short to be on it, and a backtrack was never cleared.
+
 The app does not control those aircraft. It sees them, so a controller can call traffic, hold a departure for an
 aircraft on final, tell an arrival it is number two, and send it around if the runway is still occupied.
 
@@ -23,6 +29,12 @@ ADVISORY_FT = 1500
 REPEAT_AFTER_S = 180
 FINAL_NM = 6  # how far out an aircraft on final matters to a departure
 FINAL_BLOCKS_NM = 4
+# The sim's aircraft, and a plugin's in its TCAS slots.
+SIM_ON_RUNWAY_NM = 0.02  # 37 m from the centreline: on the surface of a runway up to 60 m wide, short of a holding point
+FINAL_FLOOR_FT = 20  # on final is at least this high over the airport, and FINAL_FLOOR_FT_PER_NM more a mile out:
+FINAL_FLOOR_FT_PER_NM = 100  # a third of a three degree path. Lower is an aircraft on the ground (or a wheels flag of 0)
+OWN_ECHO_M = 30  # a target this close to the user's aircraft, and OWN_ECHO_FT, is the user's own drawn again by a plugin
+OWN_ECHO_FT = 100
 CLOCK = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
 
 # Real aircraft only.
@@ -55,7 +67,8 @@ class Target:
 
 
 def sim_targets(raw: dict) -> list[Target]:
-    """The other aircraft the sim is tracking. Slot 0 is the user's own."""
+    """The other aircraft the sim is tracking. Slot 0 is the user's own, and so is one a plugin draws where the
+    user is."""
     lats, lons, eles = raw.get("tcas_lat"), raw.get("tcas_lon"), raw.get("tcas_ele_m")
     if not isinstance(lats, list) or not isinstance(lons, list) or not isinstance(eles, list):
         return []
@@ -63,11 +76,20 @@ def sim_targets(raw: dict) -> list[Target]:
     rates = raw.get("tcas_vs_fpm") if isinstance(raw.get("tcas_vs_fpm"), list) else []
     wheels = raw.get("tcas_on_ground") if isinstance(raw.get("tcas_on_ground"), list) else []
     found = []
+    here = (raw.get("lat"), raw.get("lon"), raw.get("elevation_m") or 0.0)
+    if not all(isinstance(number, int | float) for number in here):
+        here = None
     for index in range(1, min(len(lats), len(lons), len(eles))):
         if None in (lats[index], lons[index], eles[index]):
             continue  # a number the sim could not write (null): nothing to place
         if abs(lats[index]) < 1e-6 and abs(lons[index]) < 1e-6:
             continue  # an empty slot
+        if (
+            here is not None
+            and abs(eles[index] - here[2]) / 0.3048 < OWN_ECHO_FT
+            and distance_nm(here[0], here[1], lats[index], lons[index]) * 1852 < OWN_ECHO_M
+        ):
+            continue  # the user's own aircraft
         found.append(
             Target(
                 index,
@@ -225,7 +247,10 @@ def final_target(
         aligned = abs((target.heading_true - course + 180) % 360 - 180) < 40
         low = target.altitude_ft < airport.elev_ft + 400 * max(position.along_nm, 1) + 800
         if from_nm < position.along_nm <= exclude_beyond_nm and position.cross_nm < 0.5 and aligned and low:
-            if target.real and _nearer_parallel(airport, runway, course, target, position.cross_nm):
+            floor = airport.elev_ft + FINAL_FLOOR_FT + FINAL_FLOOR_FT_PER_NM * position.along_nm
+            if not target.real and target.altitude_ft < floor:
+                continue  # on the ground, whatever its wheels flag says: a stand, a holding point, another airfield
+            if _nearer_parallel(airport, runway, course, target, position.cross_nm):
                 continue
             if nearest is None or position.along_nm < nearest[0]:
                 nearest = (position.along_nm, target)
@@ -259,8 +284,8 @@ def runway_target(raw: dict, airport: Airport, ident: str, real: bool | None = N
         if not -0.05 < position.along_nm < length_nm + 0.05:
             continue
         if not target.real:
-            if position.cross_nm < 0.04:
-                return target
+            if position.cross_nm < SIM_ON_RUNWAY_NM:
+                return target  # whichever way it points: lined up, rolling, or crossing
             continue
         off = abs((target.heading_true - course + 180) % 360 - 180)
         along = off < REAL_ALONG_DEG or (either_way and off > 180 - REAL_ALONG_DEG)

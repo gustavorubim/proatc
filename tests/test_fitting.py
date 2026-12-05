@@ -658,9 +658,9 @@ def test_a_real_aircraft_on_final_counts_for_the_nearer_of_two_parallel_runways_
     # A little off its own centreline, it is still the nearer runway's.
     drifting = real(own, final(2.0, (51.0019, -0.98)))
     assert traffic.on_final(drifting, twin, "27R") is not None and traffic.on_final(drifting, twin, "27L") is None
-    # One of the sim's own there counts for both, as it always has.
+    # One of the sim's own there too: the sim's aircraft and a plugin's (LiveTraffic's) come in the same slots.
     sims = with_traffic(own, sim_final(2.0, TWIN_27R))
-    assert traffic.on_final(sims, twin, "27R") is not None and traffic.on_final(sims, twin, "27L") is not None
+    assert traffic.on_final(sims, twin, "27R") is not None and traffic.on_final(sims, twin, "27L") is None
     # And on the ground: 280 metres away is the other runway.
     landed = real(own, rolling(0.6, TWIN_27R))
     assert traffic.on_runway(landed, twin, "27R") and not traffic.on_runway(landed, twin, "27L")
@@ -686,9 +686,10 @@ def test_a_real_ground_target_is_on_the_runway_only_within_46_metres_of_its_cent
     for side in (1, -1):
         assert traffic.on_runway(real(HOLDING, rolling(0.5, offset_m=side * 40.0)), west, "27")
         assert not traffic.on_runway(real(HOLDING, rolling(0.5, offset_m=side * 60.0)), west, "27")  # a parallel taxiway
-        # The sim's own is taken to be on the runway out to 74 metres (0.04 miles).
-        assert traffic.on_runway(with_traffic(HOLDING, sim_rolling(0.5, offset_m=side * 60.0)), west, "27")
-        assert not traffic.on_runway(with_traffic(HOLDING, sim_rolling(0.5, offset_m=side * 85.0)), west, "27")
+        # The sim's own is on the runway out to 37 metres (0.02 miles), on its surface, whichever way it points.
+        assert traffic.SIM_ON_RUNWAY_NM * 1852 == pytest.approx(37.0, abs=0.1)
+        assert traffic.on_runway(with_traffic(HOLDING, sim_rolling(0.5, offset_m=side * 30.0, heading=0.0)), west, "27")
+        assert not traffic.on_runway(with_traffic(HOLDING, sim_rolling(0.5, offset_m=side * 45.0)), west, "27")
     # Along the runway: from just before the threshold to just past the far end.
     assert traffic.on_runway(real(HOLDING, rolling(0.02)), west, "27") and traffic.on_runway(
         real(HOLDING, rolling(1.5)), west, "27"
@@ -721,8 +722,12 @@ def test_a_real_ground_target_is_on_the_runway_only_within_46_metres_of_its_cent
     )
     (tmp_path / "sim").mkdir()
     engine, tower, _ = departure(tmp_path / "sim")
-    beside = with_traffic(HOLDING, sim_rolling(0.5, offset_m=60.0))
-    assert "hold short runway two seven, traffic on the runway" in ready(engine, tower, beside)
+    edge = with_traffic(HOLDING, sim_rolling(0.5, offset_m=30.0))
+    assert "hold short runway two seven, traffic on the runway" in ready(engine, tower, edge)
+    (tmp_path / "beside").mkdir()
+    engine, tower, _ = departure(tmp_path / "beside")
+    holding_short = with_traffic(HOLDING, sim_rolling(0.5, offset_m=60.0, heading=180.0))
+    assert "cleared for takeoff" in ready(engine, tower, holding_short)
 
 
 def test_a_real_aircraft_over_the_runway_about_to_touch_down_still_holds_a_departure(tmp_path):
@@ -985,7 +990,9 @@ def test_with_the_sims_aircraft_only_every_answer_is_the_one_traffic_gave(airpor
         called += said is not None
         assert fit.waiting() == {}  # nothing is ever held for real aircraft
         assert all(ident.startswith("sim") for ident in fit.against())
-    assert on_final > 20 and on_runway > 20 and called > 5  # the test did look at aircraft on final and on runways
+    # The test did look at aircraft on final and on runways. Fewer are on final than were: one lower than a third of
+    # a glide path is on the ground, whatever its wheels flag says (`traffic.FINAL_FLOOR_FT`).
+    assert on_final > 15 and on_runway > 20 and called > 5
 
 
 def test_with_the_feed_off_the_tower_says_what_it_always_said(tmp_path):
@@ -1159,7 +1166,7 @@ def test_random_real_traffic_never_breaks_the_questions_the_engine_asks(airports
         json.dumps([fit.against(), fit.waiting()])
         if rng.random() < 0.03:
             fit.reset()
-    assert answers > 100
+    assert answers > 90  # the test did find aircraft on final
 
 
 @pytest.mark.parametrize("block", range(3))
