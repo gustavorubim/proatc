@@ -446,7 +446,8 @@ export type Command =
   | { cmd: 'click'; text: string; intent: Record<string, unknown> }
   | { cmd: 'set_key'; key: string }
   | { cmd: 'simbrief'; user: string }
-  | { cmd: 'plan'; destination: string; cruise: string; route: string }
+  /** `callsign`: what the controllers call the flight; empty for the aircraft's registration. */
+  | { cmd: 'plan'; destination: string; cruise: string; route: string; callsign?: string }
   | { cmd: 'clear_plan' }
   | { cmd: 'tune'; mhz: string; radio?: 'other' }
   | { cmd: 'settings'; changes: Record<string, Record<string, unknown>> }

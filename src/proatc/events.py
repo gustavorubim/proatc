@@ -25,9 +25,20 @@ Every event is a dict with a "type":
 
 from __future__ import annotations
 
+import traceback
 from collections.abc import Callable
+from pathlib import Path
 
 Emit = Callable[[dict], None]
+
+
+def failure(error: BaseException) -> str:
+    """An error as a person can report it: its kind, its message and the line of Pro ATC's code it came from.
+    'TypeError: bad operand type for abs(): 'NoneType' (ifr.py:2064)'."""
+    frames = traceback.extract_tb(error.__traceback__)
+    frames = [frame for frame in frames if "proatc" in Path(frame.filename).parts] or frames
+    at = f" ({Path(frames[-1].filename).name}:{frames[-1].lineno})" if frames else ""
+    return f"{type(error).__name__}: {error}{at}"
 
 
 def console(event: dict) -> None:

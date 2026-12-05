@@ -6,8 +6,9 @@ cannot at all. Each item is a plain sentence and, when it failed, what to do abo
 shown in the settings, told at start-up on macOS and Linux when something failed, and put in a
 problem report.
 
-Written from Apple's and the desktops' documentation; the macOS and Linux branches are tested only
-with stand-ins for those systems (see tests/test_report.py).
+Written from Apple's and the desktops' documentation. The macOS and Linux branches are tested with
+stand-ins for those systems, and on the macOS runner with macOS itself (tests/test_report.py,
+tests/test_macos.py).
 """
 
 from __future__ import annotations

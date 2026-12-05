@@ -144,6 +144,9 @@ def decode_value(value_type: str, raw):
         return base64.b64decode(raw).split(b"\x00", 1)[0].decode("utf-8", "replace").strip()
     if isinstance(raw, list) and len(raw) == 1:
         return raw[0]
+    if isinstance(raw, list) and value_type.endswith("_array"):
+        # An item X-Plane cannot write as a number comes as null: zero, as an empty slot in its lists is.
+        return [0 if item is None else item for item in raw]
     return raw
 
 
@@ -249,8 +252,9 @@ class XPBridge:
         with httpx.Client(timeout=5, headers={"Accept": "application/json"}) as client:
             for ref in self._refs.values():
                 response = client.get(f"{self.rest}/datarefs/{ref.id}/value")
-                if response.status_code == 200:
-                    state[ref.key] = decode_value(ref.value_type, response.json()["data"])
+                value = decode_value(ref.value_type, response.json()["data"]) if response.status_code == 200 else None
+                if value is not None:
+                    state[ref.key] = value
         return state
 
     # ---- WebSocket ---------------------------------------------------------
@@ -317,6 +321,12 @@ class XPBridge:
             for ref_id, raw in message.get("data", {}).items():
                 ref = self._refs.get(int(ref_id))
                 if ref:
-                    self._state[ref.key] = decode_value(ref.value_type, raw)
+                    value = decode_value(ref.value_type, raw)
+                    if value is None:
+                        # Not a number (X-Plane sends one it cannot write as null): as if the sim had not said it,
+                        # so that what reads it takes its own default instead of failing on None.
+                        self._state.pop(ref.key, None)
+                    else:
+                        self._state[ref.key] = value
         self.last_update = time.monotonic()
         self.connected = True

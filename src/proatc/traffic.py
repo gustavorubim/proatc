@@ -64,6 +64,8 @@ def sim_targets(raw: dict) -> list[Target]:
     wheels = raw.get("tcas_on_ground") if isinstance(raw.get("tcas_on_ground"), list) else []
     found = []
     for index in range(1, min(len(lats), len(lons), len(eles))):
+        if None in (lats[index], lons[index], eles[index]):
+            continue  # a number the sim could not write (null): nothing to place
         if abs(lats[index]) < 1e-6 and abs(lons[index]) < 1e-6:
             continue  # an empty slot
         found.append(

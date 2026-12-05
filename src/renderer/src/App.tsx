@@ -354,6 +354,7 @@ function PlanCard({ engine, send }: { engine: EngineState | null; send: (command
   const [user, setUser] = useState('')
   const [destination, setDestination] = useState('')
   const [cruise, setCruise] = useState('')
+  const [callsign, setCallsign] = useState('')
   const [manual, setManual] = useState(false)
   const saved = engine?.simbrief_user ?? ''
   const ready = Boolean(engine?.ready)
@@ -385,7 +386,7 @@ function PlanCard({ engine, send }: { engine: EngineState | null; send: (command
           className="plan-form"
           onSubmit={(event) => {
             event.preventDefault()
-            if (destination.trim()) send({ cmd: 'plan', destination, cruise, route: '' })
+            if (destination.trim()) send({ cmd: 'plan', destination, cruise, route: '', callsign })
           }}
         >
           <input
@@ -394,6 +395,11 @@ function PlanCard({ engine, send }: { engine: EngineState | null; send: (command
             onChange={(e) => setDestination(e.target.value)}
           />
           <input placeholder="Cruise, e.g. 360" value={cruise} onChange={(e) => setCruise(e.target.value)} />
+          <input
+            placeholder="Callsign, e.g. BAW123 (optional)"
+            value={callsign}
+            onChange={(e) => setCallsign(e.target.value)}
+          />
           <div className="row">
             <button type="button" className="link" onClick={() => setManual(false)}>
               use SimBrief

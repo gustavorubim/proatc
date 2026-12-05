@@ -102,8 +102,13 @@ def fetch_simbrief(user: str) -> FlightPlan:
         raise PlanError("SimBrief sent something that is not a briefing.") from error
 
 
-def manual(destination: str, cruise_fl: str | int | None = None, route: str = "", origin: str | None = None) -> FlightPlan:
+def manual(
+    destination: str, cruise_fl: str | int | None = None, route: str = "", origin: str | None = None, callsign: str = ""
+) -> FlightPlan:
     destination = destination.strip().upper()
+    callsign = "".join(callsign.split()).upper()
+    if callsign and not (2 <= len(callsign) <= 8 and callsign.replace("-", "").isalnum() and any(c.isalpha() for c in callsign)):
+        raise PlanError("The callsign must be letters and digits, such as BAW123 or N512SR.")
     if not (3 <= len(destination) <= 4 and destination.isalnum()):
         raise PlanError("The destination must be an airport code such as LFPG.")
     cruise = None
@@ -113,4 +118,5 @@ def manual(destination: str, cruise_fl: str | int | None = None, route: str = ""
             raise PlanError("The cruise level must be a number such as 360.")
         # 360 means FL360; 36000 means feet.
         cruise = int(digits) * 100 if int(digits) < 1000 else int(digits)
-    return FlightPlan(origin=origin, destination=destination, route=route.upper().split(), cruise_ft=cruise)
+    return FlightPlan(origin=origin, destination=destination, route=route.upper().split(), cruise_ft=cruise,
+                      callsign=callsign or None)  # fmt: skip

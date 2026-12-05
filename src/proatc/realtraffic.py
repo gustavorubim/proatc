@@ -666,6 +666,8 @@ def sim_targets(raw: dict) -> list[tuple[float, float, float, float]]:
     headings = raw.get("tcas_heading") if isinstance(raw.get("tcas_heading"), list) else []
     found = []
     for index in range(1, min(len(lats), len(lons), len(eles))):
+        if None in (lats[index], lons[index], eles[index]):
+            continue  # a number the sim could not write (null): nothing to place
         if abs(lats[index]) > 1e-6 or abs(lons[index]) > 1e-6:
             found.append((lats[index], lons[index], eles[index] / 0.3048, headings[index] if index < len(headings) else None))
     return found

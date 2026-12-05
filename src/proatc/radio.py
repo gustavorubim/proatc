@@ -11,7 +11,7 @@ from . import centers, chatter, navdata, partyline
 from . import phraseology as say
 from .atis import AtisBook, runways_in_use, uses_faa_style
 from .clock import REAL, Clock
-from .events import Emit, console
+from .events import Emit, console, failure
 from .navdata import AirportDB, Station
 from .radio_fx import radio_effect, radio_stream
 from .vfr import service as vfr_service
@@ -306,7 +306,7 @@ class AtisBroadcaster(threading.Thread):
             try:
                 self._tick()
             except Exception as error:  # never let the broadcast thread die silently
-                self.emit({"type": "error", "text": f"ATIS error: {error}"})
+                self.emit({"type": "error", "text": f"ATIS error: {failure(error)}"})
                 self.clock.wait(self._halt, 5)
 
     def _tick(self) -> None:
