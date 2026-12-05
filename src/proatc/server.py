@@ -43,6 +43,7 @@ from . import phraseology as say
 from .airspace import CONTROLLED
 from .atis import decoded, pressure_shown, runways_in_use, uses_faa_style
 from .config import PROJECT_DIR, Config, editable_values, load_settings, private, save_settings
+from .events import failure
 from .flightplan import PlanError, fetch_simbrief, manual
 from .intents import Intent
 from .mapdata import MapData, MapWorker, line_jobs, tile_jobs
@@ -355,7 +356,19 @@ def traffic_view(session: Session, db: AirportDB, raw: dict) -> dict | None:
     }
 
 
-def build_state(session: Session, db: AirportDB) -> dict:
+def _part(failed: list | None, name: str, make, default=None):
+    """One part of the window's state. A part that fails is left out, and the rest is still shown: with `failed`,
+    the failure is added to it; without (in the tests), it is raised."""
+    if failed is None:
+        return make()
+    try:
+        return make()
+    except Exception as error:
+        failed.append((name, error))
+        return default
+
+
+def build_state(session: Session, db: AirportDB, failed: list | None = None) -> dict:
     """Everything the app shows that is not a one-off event."""
     config = session.config
     state: dict = {
@@ -374,12 +387,13 @@ def build_state(session: Session, db: AirportDB) -> dict:
         "airport": None,
         "flight": None,
         "plan": None,
-        "simbrief_user": load_settings().get("simbrief_user", ""),
+        "simbrief_user": _part(failed, "SimBrief name", lambda: load_settings().get("simbrief_user", ""), ""),
         "suggestions": [],
         "airspace": [],
         "centre": None,
         "map": None,
         "traffic": None,
+        "datalink": _part(failed, "datalink", lambda: session.datalink.status() if session.datalink else None),
         "settings": {"values": editable_values(config), "options": session.options, "capturing": session.capturing},
         "cost": {**session.usage, "cost": round(session.usage["cost"], 5)},
         "computer": session.computer,
@@ -388,10 +402,31 @@ def build_state(session: Session, db: AirportDB) -> dict:
     if session.joystick:
         state["settings"]["options"] = {**session.options, "joysticks": list(session.joystick.names)}
     if session.ready and session.engine.flight.plan:
-        state["plan"] = session.engine.flight.plan.summary()
+        state["plan"] = _part(failed, "flight plan", session.engine.flight.plan.summary)
     if not state["status"]["sim"]:
         return state
     raw = session.bridge.snapshot()
+    khz, station = _part(failed, "aircraft and radio", lambda: _radio(state, session, db, raw), (None, None))
+    airport, issue = _part(failed, "airport", lambda: _airport(state, session, db, raw, khz, station), (None, None))
+    _part(failed, "centre", lambda: _centre(state, db, raw, khz))
+    state["flight"] = _part(failed, "flight", session.engine.summary)
+    state["map"] = _part(failed, "airport map", lambda: session.engine.taxi_map(raw))
+    state["traffic"] = _part(failed, "traffic map", lambda: traffic_view(session, db, raw))
+    state["airspace"] = _part(failed, "airspace", lambda: _airspace(session, raw), [])
+    # A hand-off frequency stops being offered once it is tuned. The engine keeps it until a call is made on
+    # it (the copilot checks in on it): this thread only reads it.
+    pending = (state["flight"] or {}).get("next_frequency")
+    if pending and khz and same_channel(int(round(float(pending) * 1000)), khz):
+        state["flight"].pop("next_frequency", None)
+    state["status"]["can_tune"] = config.sim.allow_tuning
+    if station and station.kind != "atis":
+        state["suggestions"] = _part(failed, "suggested calls", lambda: session.engine.suggestions(station, issue, raw), [])
+    return state
+
+
+def _radio(state: dict, session: Session, db: AirportDB, raw: dict):
+    """The aircraft and its radios. Returns the tuned frequency and the station on it."""
+    config = session.config
     state["aircraft"] = describe(raw)
     filed = session.engine.filed_callsign() if session.ready and "callsign" in state["aircraft"] else None
     if filed:
@@ -412,22 +447,16 @@ def build_state(session: Session, db: AirportDB) -> dict:
             "station": listened.callsign if listened else None,
             "kind": listened.kind if listened else None,
         }
+    return khz, station
+
+
+def _airport(state: dict, session: Session, db: AirportDB, raw: dict, khz, station):
+    """The airport the aircraft is at or talking to, with its weather. Returns it and its ATIS."""
     # On the ground: the airport the aircraft is at, whatever the radio was left on.
     airport = station.airport if station else None
     airport = session.engine.standing_at(raw, airport) or airport
     if airport is None and "lat" in raw:
         airport = airport_to_list(session, db, raw)
-    centre = getattr(db, "centers", None)
-    if centre and "lat" in raw and not raw.get("on_ground", True):
-        # The centre for where the aircraft is: the way back for a pilot left on a frequency nobody answers.
-        here = centre.at(raw["lat"], raw["lon"], raw.get("elevation_m", 0.0) / 0.3048)
-        if here and here.freqs_khz:
-            working = next((f for f in here.freqs_khz if khz and abs(f - khz) <= 5), here.freqs_khz[0])
-            state["centre"] = {
-                "mhz": f"{working / 1000:.3f}",
-                "callsign": here.callsign,
-                "tuned": bool(khz and abs(working - khz) <= 5),
-            }
     issue = None
     if airport:
         weather = observe(db, airport, raw)
@@ -454,23 +483,30 @@ def build_state(session: Session, db: AirportDB) -> dict:
                 atis=decoded(airport, w, issue.letter, issue.zulu_seconds, magnetic_variation(raw)),
             )
         state["airport"] = info
-    state["flight"] = session.engine.summary()
-    state["map"] = session.engine.taxi_map(raw)
-    state["traffic"] = traffic_view(session, db, raw)
+    return airport, issue
+
+
+def _centre(state: dict, db: AirportDB, raw: dict, khz) -> None:
+    centre = getattr(db, "centers", None)
+    if centre and "lat" in raw and not raw.get("on_ground", True):
+        # The centre for where the aircraft is: the way back for a pilot left on a frequency nobody answers.
+        here = centre.at(raw["lat"], raw["lon"], raw.get("elevation_m", 0.0) / 0.3048)
+        if here and here.freqs_khz:
+            working = next((f for f in here.freqs_khz if khz and abs(f - khz) <= 5), here.freqs_khz[0])
+            state["centre"] = {
+                "mhz": f"{working / 1000:.3f}",
+                "callsign": here.callsign,
+                "tuned": bool(khz and abs(working - khz) <= 5),
+            }
+
+
+def _airspace(session: Session, raw: dict) -> list:
     index = session.engine.airspace
-    if index and "lat" in raw:
-        feet = raw.get("elevation_m", 0.0) / 0.3048
-        inside = [space for space in index.at(raw["lat"], raw["lon"], feet) if space.kind in CONTROLLED or space.area <= 1.0]
-        state["airspace"] = [space.describe() for space in inside[:2]]
-    # A hand-off frequency stops being offered once it is tuned. The engine keeps it until a call is made on
-    # it (the copilot checks in on it): this thread only reads it.
-    pending = state["flight"].get("next_frequency")
-    if pending and khz and same_channel(int(round(float(pending) * 1000)), khz):
-        state["flight"].pop("next_frequency", None)
-    state["status"]["can_tune"] = config.sim.allow_tuning
-    if station and station.kind != "atis":
-        state["suggestions"] = session.engine.suggestions(station, issue, raw)
-    return state
+    if not index or "lat" not in raw:
+        return []
+    feet = raw.get("elevation_m", 0.0) / 0.3048
+    inside = [space for space in index.at(raw["lat"], raw["lon"], feet) if space.kind in CONTROLLED or space.area <= 1.0]
+    return [space.describe() for space in inside[:2]]
 
 
 class Outbox:
@@ -540,6 +576,7 @@ class AppServer:
         self.backlog: deque = deque(maxlen=BACKLOG)
         self.lock = threading.Lock()
         self._last_state = ""
+        self._reported: set[str] = set()  # faults in the window's state already said, each said once
         self.remote = None  # the listener for other devices, while it is switched on
         self.remote_clients: set = set()  # connections from paired devices
         self._bad_codes: dict[str, deque] = {}  # source address -> when its wrong codes came
@@ -619,19 +656,33 @@ class AppServer:
         db = None
         stop = threading.Event()
         while not stop.wait(0.7):
+            failed: list = []
             try:
                 if self.session.ready and db is None:
                     db = AirportDB()
                     db.centers, db.metars = self.session.centers, self.session.metars
-                state = build_state(self.session, db)
+                state = build_state(self.session, db, failed)
                 state["remote"] = self.remote_info()
                 message = json.dumps(state)
                 remote_message = json.dumps(for_remote(state))
             except Exception as error:
-                message = remote_message = json.dumps({"type": "error", "text": f"state: {type(error).__name__}"})
+                failed.append(("window", error))
+                message = remote_message = None
+            self._report(failed)
+            if message is None:
+                continue  # the window keeps what it last had; what failed has been said
             if message != self._last_state or remote_message != self._last_remote_state:
                 self._last_state, self._last_remote_state = message, remote_message
                 self._broadcast(message, remote_message)
+
+    def _report(self, failed: list) -> None:
+        """Say what part of the window could not be updated, and why, once for each fault: in the window, and in
+        the flight's journal, so that a problem report holds it."""
+        for name, error in failed:
+            text = f"The {name} could not be shown: {failure(error)}"
+            if text not in self._reported and len(self._reported) < 20:  # a fault whose text keeps changing: not every 0.7 s
+                self._reported.add(text)
+                self.session.emit({"type": "error", "text": text})
 
     # ---- incoming -----------------------------------------------------------
 
@@ -741,7 +792,7 @@ class AppServer:
                 except (PlanError, SimUnavailable, ValueError) as error:
                     self.emit({"type": "error", "text": str(error) or "That did not work."})
                 except Exception as error:
-                    self.emit({"type": "error", "text": f"command failed: {type(error).__name__}: {error}"})
+                    self.emit({"type": "error", "text": f"command failed: {failure(error)}"})
         finally:
             with self.lock:
                 self._unregister(connection)
@@ -889,6 +940,10 @@ class AppServer:
             return
         if name == "sound_check":
             session.start_sound_check()
+        elif name == "lead_aircraft":
+            if command.get("aircraft") not in ("zibo", "toliss"):
+                raise ValueError("Unknown aircraft.")
+            session.lead_aircraft(command["aircraft"], command.get("on") is True)
         elif name == "sound_check_answer":
             heard = command.get("heard")
             session.answer_sound_check(heard if isinstance(heard, bool) else None)
@@ -899,7 +954,8 @@ class AppServer:
             session.engine.set_plan(plan)
             self.emit({"type": "info", "text": f"Flight plan loaded from SimBrief: {plan.origin} to {plan.destination}."})
         elif name == "plan":
-            plan = manual(str(command.get("destination", "")), command.get("cruise"), str(command.get("route", "")))
+            plan = manual(str(command.get("destination", "")), command.get("cruise"), str(command.get("route", "")),
+                          callsign=str(command.get("callsign", ""))[:12])  # fmt: skip
             session.engine.set_plan(plan)
             self.emit({"type": "info", "text": f"Flight plan set: destination {plan.destination}."})
         elif name == "clear_plan":
@@ -1012,6 +1068,9 @@ class AppServer:
     def _selftest(self) -> None:
         """For the packaged-app test: prove every dependency is installed and loadable, without
         downloading speech models or needing a microphone, then stay up until the app has seen it."""
+        import tempfile
+
+        import cryptography
         import ctranslate2
         import faster_whisper
         import kokoro_onnx
@@ -1022,9 +1081,14 @@ class AppServer:
         import scipy
         import sounddevice
 
-        versions = {
-            m.__name__: getattr(m, "__version__", "ok") for m in (ctranslate2, faster_whisper, onnxruntime, scipy, sounddevice)
-        }
+        from proatc import certificate
+
+        with tempfile.TemporaryDirectory() as folder:  # the ToLiss's certificate is made, kept and read
+            certificate.keep(certificate.make(), Path(folder))
+            if certificate.context(Path(folder)) is None:
+                raise RuntimeError("the datalink's certificate could not be read")
+        loaded = (cryptography, ctranslate2, faster_whisper, onnxruntime, scipy, sounddevice)
+        versions = {m.__name__: getattr(m, "__version__", "ok") for m in loaded}
         del kokoro_onnx, pynput, pygame, ptts
         self.emit({"type": "status", "text": f"SELFTEST OK {json.dumps(versions)}"})
         threading.Event().wait(60)

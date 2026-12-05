@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Command, ComputerCheck, EngineState, SoundCheckEvent } from '../../shared/protocol'
+import type { Command, ComputerCheck, Datalink, EngineState, SoundCheckEvent } from '../../shared/protocol'
 
 type Send = (command: Command) => void
 
@@ -120,6 +120,80 @@ function SoundCheckPanel({
         )}
       </div>
     </div>
+  )
+}
+
+const ZIBO: Record<Datalink['zibo'], string> = {
+  on: 'Connected to Pro ATC by its script in X-Plane',
+  off: 'Adds a small script to X-Plane (it needs the free XPPython3 plugin). HoppieBridge, if you have it, is set aside and put back when you disconnect',
+  old: 'The script in X-Plane is from another version of Pro ATC: connect again to update it',
+  clash: 'HoppieBridge was installed again and takes the same messages: connect again to set it aside',
+  no_xppython3: 'Needs the free XPPython3 plugin in X-Plane',
+  no_xplane: "X-Plane's folder was not found"
+}
+
+const TOLISS: Record<Datalink['toliss'], string> = {
+  on: 'Connected to Pro ATC: in its own settings (ISCS), enter any code as the Hoppie logon. Until you disconnect, no program on this computer reaches the real Hoppie network, even with Pro ATC closed: disconnect before you uninstall it',
+  off: "The ToLiss only knows Hoppie's server, and asks it securely. Its address is led to this computer by a line in Windows' hosts file, and Windows is told to trust a certificate made on this computer for Hoppie's name only. Windows asks for an administrator's permission",
+  old: 'Connected by an older Pro ATC, which could not answer the ToLiss: connect again to add the certificate it needs',
+  unavailable: 'Only on Windows'
+}
+
+/** The aircraft whose datalink can be led to Pro ATC, and the code to log on to. */
+export function DatalinkAircraft({ datalink, send }: { datalink: Datalink; send: Send }) {
+  const lead = (aircraft: 'zibo' | 'toliss', on: boolean) => send({ cmd: 'lead_aircraft', aircraft, on })
+  const joined = datalink.zibo === 'on' || datalink.zibo === 'clash' || datalink.zibo === 'old'
+  return (
+    <>
+      {datalink.on && (
+        <Row
+          label={datalink.unit ? `Logged on to ${datalink.unit}` : 'Not logged on'}
+          hint={
+            datalink.unit
+              ? undefined
+              : datalink.codes.length
+                ? `In the aircraft, log on to ${datalink.codes.join(' or ')}. ${datalink.heard ? 'The aircraft is connected' : 'No aircraft has connected yet'}`
+                : 'Start a flight in X-Plane to see the code to log on to'
+          }
+        >
+          {null}
+        </Row>
+      )}
+      <Row label="Zibo 737" hint={ZIBO[datalink.zibo]}>
+        {datalink.zibo !== 'on' && (
+          <button
+            disabled={datalink.zibo === 'no_xplane' || datalink.zibo === 'no_xppython3'}
+            onClick={() => lead('zibo', true)}
+          >
+            Connect
+          </button>
+        )}
+        {joined && (
+          <button className="ghost" onClick={() => lead('zibo', false)}>
+            Disconnect
+          </button>
+        )}
+      </Row>
+      <Row
+        label="ToLiss Airbus"
+        hint={
+          datalink.secure
+            ? 'The ToLiss asked securely and could not be answered: connect again. If it keeps happening, use Report a problem'
+            : TOLISS[datalink.toliss]
+        }
+      >
+        {datalink.toliss !== 'on' && (
+          <button disabled={datalink.toliss === 'unavailable'} onClick={() => lead('toliss', true)}>
+            Connect
+          </button>
+        )}
+        {(datalink.toliss === 'on' || datalink.toliss === 'old') && (
+          <button className="ghost" onClick={() => lead('toliss', false)}>
+            Disconnect
+          </button>
+        )}
+      </Row>
+    </>
   )
 }
 
@@ -306,6 +380,15 @@ export function SettingsDialog({
               </select>
             </Row>
           )}
+
+          <h3>Datalink (CPDLC)</h3>
+          <Row
+            label="Controllers by text"
+            hint="The centre answers on the aircraft's own datalink screens, and writes levels and frequencies there instead of saying them. All on this computer: no account, and nothing is sent to a network"
+          >
+            <Toggle on={values.atc.datalink} onChange={(on) => change('atc', 'datalink', on)} />
+          </Row>
+          {inApp && engine.datalink && <DatalinkAircraft datalink={engine.datalink} send={send} />}
 
           <h3>Voices</h3>
           <Row

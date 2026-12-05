@@ -35,7 +35,7 @@ from .centers import CenterIndex
 from .engine import ON_RUNWAY_NM, RUNWAY_END_NM, Engine
 from .flightplan import FlightPlan
 from .intents import Intent
-from .navdata import AirportDB, bearing, distance_nm
+from .navdata import AirportDB, bearing, distance_nm, wrap_lon
 from .navfix import open_navfix
 from .procedures import NavaidNames
 from .radio import current_station
@@ -100,10 +100,13 @@ def fly(db: AirportDB, shared: dict, origin_ident: str, destination_ident: str) 
     feet, khz, silent, handoffs, in_contact = float(cruise), None, 0, 0, False
     sent_to: Counter = Counter()
     last_sent: dict[str, float] = {}
+    # The short way round: from Alaska (-163) to Anadyr (+177) is 20 degrees west across the date line, not
+    # 340 east over Canada, Iceland and Russia while the heading and the distance are the short way's.
+    lon_change = wrap_lon(destination.lon - origin.lon)
     for step in range(int(min(40.0, total * 0.25)), int(total) - 3):
         part = step / total
         lat = origin.lat + (destination.lat - origin.lat) * part
-        lon = origin.lon + (destination.lon - origin.lon) * part
+        lon = wrap_lon(origin.lon + lon_change * part)
         remaining = total - step
         cleared = engine.flight.cleared_ft or cruise
         feet = max(cleared, feet - 320) if feet > cleared else feet
@@ -272,7 +275,8 @@ class Aircraft:
 
 def _moved(lat: float, lon: float, heading: float, miles: float) -> tuple[float, float]:
     track = math.radians(heading)
-    return lat + miles / 60 * math.cos(track), lon + miles / 60 * math.sin(track) / max(math.cos(math.radians(lat)), 0.05)
+    east = miles / 60 * math.sin(track) / max(math.cos(math.radians(lat)), 0.05)
+    return lat + miles / 60 * math.cos(track), wrap_lon(lon + east)  # across the date line, -181 is 179
 
 
 def _turned(current: float, wanted: float, most: float) -> float:

@@ -186,6 +186,7 @@ class Flight:
     seen_ft: float | None = None  # the aircraft's altitude at the last look
     pending_at: float = 0.0  # when the pending instruction was given (engine clock)
     unsaid: object | None = None  # the pending instruction while its voice is still being made: not yet on the air
+    linked: object | None = None  # the pending instruction when it was sent by datalink: answered there, not read back
     pending_key: str | None = None  # the station that gave it
     pending_khz: int | None = None  # the frequency it was given on: a station that shares it may answer for it
     reminded: bool = False
@@ -916,8 +917,8 @@ class Engine:
         from .xpbridge import tuned_khz
 
         flight = self.flight
-        if flight.pending is None or flight.pending is flight.unsaid:
-            return False  # nothing given, or given and not heard yet: there is nothing to read back
+        if flight.pending is None or flight.pending is flight.unsaid or flight.pending is flight.linked:
+            return False  # nothing given, not heard yet, or sent by datalink: there is nothing to read back
         if flight.pending_key == station.key:
             return True
         khz = tuned_khz(raw)
@@ -937,7 +938,7 @@ class Engine:
 
     def _not_for(self, station: Station, raw: dict) -> str:
         """Why a readback got no answer: the instruction it reads back was another controller's."""
-        if self.flight.pending is None or self.waiting_on(station, raw):
+        if self.flight.pending is None or self.flight.pending is self.flight.linked or self.waiting_on(station, raw):
             return ""
         return f"That readback was not for {station.callsign}: read it back to the controller who gave the instruction."
 
@@ -1801,7 +1802,8 @@ class Engine:
                     event="readback_missed",
                 )  # fmt: skip
             if station.kind in ifr.RADAR_KINDS:
-                if waiting and self.now() - flight.pending_at <= READBACK_WAIT_S:
+                linked = flight.pending is not None and flight.pending is flight.linked  # by datalink: wilco is awaited
+                if (waiting or linked) and self.now() - flight.pending_at <= READBACK_WAIT_S:
                     # One instruction at a time: the next waits for the readback of the last, or a new one would
                     # take its place and that readback would never be asked for. Not for ever: once the last has
                     # been said again and still not answered, the controller carries on. What needs no readback

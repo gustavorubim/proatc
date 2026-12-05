@@ -259,3 +259,33 @@ def test_a_controller_speaks_in_pieces_only_with_an_engine_that_makes_them():
     transmit(FakeTts(), plain, "roger", {}, Radio(enabled=False))
     transmit(voice, plain, "roger", {}, Radio(enabled=False))
     assert heard[-1] == "then" and not hasattr(plain, "streamed")
+
+
+def test_the_whispering_voice_is_never_given_to_a_controller():
+    """A user disliked one controller: a woman's voice, very soft. Kokoro's af_nicole whispers, and through the
+    radio she was four decibels below every other voice."""
+    kokoro = ("af_nicole", "af_sarah", "af_heart", "am_michael", "am_adam", "am_santa")
+    voice = TextToSpeech(Tts(atis_voice="af_sarah", pilot_voice="am_adam"), Backend("kokoro", False, kokoro))
+    voice.backend.novelty = tts.NOVELTY
+    picked = {voice.for_station(f"station {number}", "KJFK")["voice"] for number in range(80)}
+    assert picked == {"af_heart", "am_michael"}
+    assert resolve("af_nicole", list(kokoro), "kokoro") == "af_nicole"  # still there for whoever picks it by hand
+
+
+def test_every_voice_comes_out_as_loud_as_the_others():
+    tone = np.sin(np.arange(RATE) / 20).astype(np.float32)
+    quiet, loud = tone * 0.05, tone * 0.6
+    pause = np.zeros(RATE, dtype=np.float32)
+
+    def decibels(samples):
+        speech = samples[np.abs(samples) > 0]
+        return 20 * np.log10(np.sqrt(np.mean(speech.astype(np.float64) ** 2)))
+
+    assert decibels(tts.level(quiet)) == pytest.approx(tts.LEVEL_DB, abs=0.1)
+    assert decibels(tts.level(loud)) == pytest.approx(tts.LEVEL_DB, abs=0.1)
+    # A long pause does not make the speech in it louder.
+    assert decibels(tts.level(np.concatenate([quiet, pause, pause]))) == pytest.approx(tts.LEVEL_DB, abs=0.1)
+    spike = quiet.copy()
+    spike[100] = 1.0  # a click far above the speech: brought below clipping instead
+    assert np.max(np.abs(tts.level(spike))) <= 0.95 + 1e-6
+    assert not tts.level(pause).any() and tts.level(np.zeros(10, dtype=np.float32)).size == 10
