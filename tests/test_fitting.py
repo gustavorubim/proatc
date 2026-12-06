@@ -474,6 +474,10 @@ def test_finals_are_longer_the_more_aircraft_are_on_final_and_never_inside_the_g
     field = SimpleNamespace(elev_ft=300.0)  # only the elevation is looked at
     assert ifr._join_nm(0, 0, 2500, field) == 7  # joined at 2,500 ft, 2,200 above the field: the path is there at 7
     assert ifr._join_nm(0, 0, 4500, field) == 14 and ifr._join_nm(8, 9, 2500, field) == 18
+    # Over high ground, where the downwind leg is flown at a sector altitude far above the joining altitude, the long
+    # final is what gets an aircraft down: there it is as long as it was, whatever the traffic.
+    assert ifr._join_nm(0, 0, 2500, field, 7000) == 9 and ifr._join_nm(4, 0, 2500, field, 7000) == 12
+    assert ifr._join_nm(0, 0, 2500, field, 5500) == 7  # a sector altitude within 3,000 ft of it is not high ground
 
 
 def test_a_final_grows_behind_aircraft_on_final_and_shrinks_as_they_land_until_the_base_turn(tmp_path):

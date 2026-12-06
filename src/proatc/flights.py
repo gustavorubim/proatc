@@ -27,7 +27,7 @@ import zlib
 from collections import Counter
 from dataclasses import dataclass
 
-from . import ifr, vfr
+from . import ifr, restrictions, vfr
 from . import phraseology as say
 from .airways import open_airways
 from .atis import Issue
@@ -435,7 +435,14 @@ class GateToGate:
                 detour = out + distance_nm(*place, self.destination.lat, self.destination.lon) - self.total
                 if out >= STAR_BEFORE_NM and detour <= max(STAR_DETOUR_NM, STAR_DETOUR_SHARE * self.total):
                     found.append((round(detour, 1), star.name, fix))
-        return [min(found)[2], min(found)[1]] if found else []
+        for _, name, fix in sorted(found):
+            # Filed from where the arrival begins: not from the first waypoint of its part for one runway, which
+            # is half way along it (the controller then sees the flight off the arrival's first legs).
+            star = self.engine.procedures(self.destination.ident).stars[name]
+            laid = restrictions.named_path(self.engine, star, "STAR", self.destination, None, [fix])
+            if laid and laid[0][0] == fix:
+                return [fix, name]
+        return []
 
     def _filed_route(self) -> list[tuple[float, float]]:
         """The waypoints to fly once airborne: the SID, the filed route and the arrival, then the destination. (With

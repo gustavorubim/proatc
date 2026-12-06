@@ -39,16 +39,19 @@ def star(name: str, fixes: list[str], runways: dict[str, list[str]] | None = Non
 
 # Bend one Alfa comes in from the south-west behind the airport, heading north, and turns east six miles north of the
 # runway: a downwind leg that ends twelve miles out. Over one Alfa comes from the north and ends over the airport.
+# Join one Alfa comes up from the south-east and ends beside final, fourteen miles out.
 FIXES = {
     "INBND": [(50.55, 4.80)], "TURNP": [(51.10, 4.85)], "DWEND": [(51.10, 5.70)],
     "NORTH": [(51.60, 5.34)], "FIELD": [(51.00, 5.34)],
     "SPLIT": [(51.10, 4.20)], "LEFTY": [(51.10, 5.70)], "RIGHT": [(51.00, 4.60)],
     "DELTA": [(51.0, 3.5)], "ECHOX": [(51.0, 4.9)],
+    "SOUTH": [(50.60, 5.85)], "ONFIN": [(50.97, 5.75)],
 }  # fmt: skip
 ARRIVALS = [
     *CIFP_EAST,
     *star("BEND1A", ["INBND", "TURNP", "DWEND"]),
     *star("OVER1A", ["NORTH", "FIELD"]),
+    *star("JOIN1A", ["SOUTH", "ONFIN"]),
     *star("FORK1A", ["INBND", "SPLIT"], {"27": ["SPLIT", "TURNP", "LEFTY"], "09": ["SPLIT", "RIGHT"]}),
 ]
 
@@ -184,6 +187,62 @@ def test_the_arrival_is_flown_to_the_runway_approach_gives_not_the_one_in_the_fl
     check_in(db, engine, at(50.75, 4.50, feet=13000, heading=320))  # the wind is from the west: runway 27 is given
     assert engine.flight.arrival.runway == "27"
     assert [name for name, _, _ in engine.flight.star_fixes] == ["INBND", "SPLIT", "TURNP", "LEFTY"]
+
+
+def test_an_arrival_that_ends_beside_final_is_flown_to_its_end_and_counted_straight_in_from_there(arrivals):
+    # Found by the flights that file an arrival: from the end of an arrival beside final the miles were counted round a
+    # whole pattern, nine too many, and the aircraft was still thousands of feet up where it was turned onto final.
+    db, engine = arrivals
+    file(engine, "JOIN1A", "SOUTH")
+    here = at(50.75, 5.81, feet=13000, heading=350)  # thirteen miles short of the arrival's end, flying up to final
+    _, first = check_in(db, engine, here)
+    assert "heading" not in first.text
+    ahead = ifr._arrival_ahead(engine, engine.flight.arrival, db.airport("LFXX"), here)
+    assert ahead.to_run_nm == pytest.approx(13.3 + 14.5, abs=1.5)  # to its end, and in along final from there
+
+
+class HighGround:
+    """The same waypoints, under a minimum sector altitude far above the altitude final is joined at."""
+
+    def __init__(self, navfix):
+        self.navfix = navfix
+
+    def airport_safe_ft(self, ident):
+        return 9000
+
+    def __getattr__(self, name):
+        return getattr(self.navfix, name)
+
+
+def test_over_high_ground_an_aircraft_on_its_arrival_is_vectored_as_before(arrivals):
+    # Found by the flights that file an arrival, at airports in the mountains: the downwind leg is flown at the sector
+    # altitude, and the long way round the controller's own pattern is what gets the aircraft down. Left on an arrival
+    # that ends beside final, it came to final at the sector altitude (over the threshold 1,300 ft up).
+    db, engine = arrivals
+    engine.navfix = HighGround(engine.navfix)
+    file(engine, "BEND1A", "INBND")
+    here = at(50.75, 4.82, feet=13000, heading=3)
+    _, first = check_in(db, engine, here)
+    assert "heading" in first.text
+    assert ifr._arrival_ahead(engine, engine.flight.arrival, db.airport("LFXX"), here) is None
+    # And its final is as long as it was before finals followed the traffic.
+    arrival = engine.flight.arrival
+    assert arrival.final_nm >= ifr.HIGH_GROUND_JOIN_NM[arrival.join_rank]
+
+
+def test_with_a_short_final_an_aircraft_coming_in_beside_it_is_with_the_tower_by_five_miles(arrivals):
+    # Found by the flights that file an arrival: the tower was given an aircraft flying in beside the centreline only
+    # four miles inside where final is joined. With a final of six or eight miles that was two or four miles out, and
+    # an aircraft converging on a published approach was still with approach at four.
+    db, engine = arrivals
+    engine.set_plan(FlightPlan("EGXX", "LFXX", [], 24000))
+    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.cleared_ft = True, "EGXX", 4000
+    approach, _ = check_in(db, engine, at(51.1, 5.4, feet=4000, heading=90))
+    arrival = engine.flight.arrival
+    arrival.final_nm, arrival.stage = 6, "intercept"  # cleared for the approach, on a short final
+    beside = 51.0 + 1.5 / 60  # a mile and a half north of the centreline, flying in along it
+    assert "Tower" not in said(engine, approach, at(beside, THRESHOLD[1] + 5.6 * NM_LON, feet=2200, heading=270))
+    assert "contact Eastfield Tower" in said(engine, approach, at(beside, THRESHOLD[1] + 4.6 * NM_LON, feet=1900, heading=270))
 
 
 # ---- the descent from the cruise --------------------------------------------------------------------------------

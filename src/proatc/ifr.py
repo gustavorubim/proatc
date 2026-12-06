@@ -137,9 +137,16 @@ JOIN_NM = (
     (7, 9, 10, 11, 12, 13, 14, 15, 17),
     (8, 9, 10, 11, 12, 13, 15, 16, 18),
 )
+# Over high ground, where the downwind leg is flown at the sector altitude far above the altitude final is joined at,
+# the long final is what gets an aircraft down: there it is as long as it was, whatever the traffic. High ground is a
+# downwind leg more than this above the joining altitude: what a base leg and the first miles of final cannot lose.
+# (Around an ordinary airport the sector altitude is a thousand or two above it: 1,500 ft at Washington Dulles.)
+HIGH_GROUND_ABOVE_FT = 3000
+HIGH_GROUND_JOIN_NM = (9, 10, 10, 11, 12, 13, 14, 16, 18)
 STREAM_NM = 20  # aircraft on final for the runway out to here are the ones an arrival is fitted in behind
 FINAL_MAX_NM = 30  # but never so close in that the joining altitude is above a three degree path, up to this
 EXTEND_UP_TO_NM = 8  # a downwind leg is extended at most this far beyond the usual base turn
+TOWER_BY_NM = 5  # an aircraft flying in beside final is with the tower by here, however short its final
 STAR_FLOWN_NM = 3  # with less of its arrival than this left to fly, an aircraft has flown it: vectors from there
 DOWNWIND_WITHIN_DEG = 60  # a leg of an arrival within this of the reciprocal of final is flown as a downwind leg
 DOWNWIND_APART_NM = 2  # and an arrival ends on a downwind leg only this far to the side of the runway's line at least
@@ -844,14 +851,15 @@ def _setup_arrival(engine, station, issue, raw, intent) -> Arrival | None:
             approach, flown, runway = other, other.runway, other.runway
         elif issue is not None and not _weather_allows(issue, VISUAL_VISIBILITY_SM, VISUAL_CEILING_FT):
             unavailable = True
-    platform = _platform(approach, airport, (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0)
+    safe = (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0
+    platform = _platform(approach, airport, safe)
     course = next(heading for rw in airport.runways for ident, heading in rw.ends() if ident == flown)
     rank = engine._rng.choice(range(len(JOIN_NM[0])))
     ahead = _on_final_ahead(engine, raw, airport, flown)
     flight.runway, flight.diverting = runway, False
     flight.arrival = Arrival(
         airport.ident, runway, approach.spoken if approach else "visual", platform, course, engine._threshold(airport, flown),
-        final_nm=_join_nm(rank, ahead, platform, airport), join_rank=rank, ahead=ahead,
+        final_nm=_join_nm(rank, ahead, platform, airport, safe), join_rank=rank, ahead=ahead,
         approach_runway=flown if flown != runway else None,
         missed_ft=approach.missed_ft if approach else None, go_arounds=flight.go_arounds, unavailable=unavailable,
         procedure=approach, variant=approach.variant if approach else None,
@@ -951,10 +959,11 @@ def _on_final_ahead(engine, raw: dict, airport: Airport, runway: str) -> int:
     return engine.fit.stream(raw, airport, runway, STREAM_NM)
 
 
-def _join_nm(rank: int, ahead: int, platform_ft: float, airport: Airport) -> float:
+def _join_nm(rank: int, ahead: int, platform_ft: float, airport: Airport, safe_ft: float = 0) -> float:
     """Where final is joined, for an arrival of this rank behind this many aircraft: never so close in that the
-    joining altitude is above a three degree path."""
-    drawn = JOIN_NM[min(ahead, len(JOIN_NM) - 1)][rank]
+    joining altitude is above a three degree path. `safe_ft`: the minimum safe altitude round the airport."""
+    high_ground = pattern_ft(int(platform_ft), int(safe_ft)) > platform_ft + HIGH_GROUND_ABOVE_FT
+    drawn = HIGH_GROUND_JOIN_NM[rank] if high_ground else JOIN_NM[min(ahead, len(JOIN_NM) - 1)][rank]
     return min(max(drawn, math.ceil((platform_ft - airport.elev_ft) / 320)), FINAL_MAX_NM)
 
 
@@ -967,7 +976,8 @@ def _refit_final(engine, arrival: Arrival, airport: Airport, raw: dict) -> None:
     ahead = _on_final_ahead(engine, raw, airport, arrival.flown)
     if ahead != arrival.ahead:
         arrival.ahead = ahead
-        arrival.final_nm = _join_nm(arrival.join_rank, ahead, arrival.platform_ft, airport)
+        safe = (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0
+        arrival.final_nm = _join_nm(arrival.join_rank, ahead, arrival.platform_ft, airport, safe)
 
 
 @dataclass
@@ -1002,9 +1012,9 @@ def _arrival_ahead(engine, arrival: Arrival, airport: Airport, raw: dict) -> Arr
     pattern begins: along a downwind leg, or to a point it can be turned onto final from. Such an aircraft is left on
     its arrival: a controller does not turn an aircraft off a track that is taking it where the vectors would.
 
-    None for an aircraft that is off its arrival or has flown it, has been given a heading or has asked for vectors,
-    and for an arrival that ends where an aircraft could only be turned away again (over the airport, say): that one
-    is vectored from further out, as a flight with no arrival is."""
+    None for an aircraft that is off its arrival or has flown it, has been given a heading or has asked for vectors;
+    for an arrival that ends where an aircraft could only be turned away again (over the airport, say); and over
+    high ground. Those are vectored from further out, as a flight with no arrival is."""
     flight, plan = engine.flight, engine.flight.plan
     path = flight.star_path
     if not plan or plan.destination != airport.ident or len(path) < 2 or "lat" not in raw:
@@ -1012,6 +1022,11 @@ def _arrival_ahead(engine, arrival: Arrival, airport: Airport, raw: dict) -> Arr
     if arrival.stage not in (None, "descend") or arrival.heading is not None or arrival.vectored or arrival.short:
         return None
     if arrival.go_arounds or arrival.hold or flight.deviating or flight.emergency or flight.heading_assigned:
+        return None
+    # Over high ground the downwind leg is flown at the sector altitude, thousands of feet above the altitude final is
+    # joined at, and the long way round the controller's own pattern is what gets the aircraft down. Left on an arrival that ends beside final, it arrived there at the sector altitude, far too high.
+    safe = (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0
+    if pattern_ft(arrival.platform_ft, safe) > arrival.platform_ft + HIGH_GROUND_ABOVE_FT:
         return None
     here = (raw["lat"], raw["lon"])
     found = points_ahead(path, *here)
@@ -1045,7 +1060,8 @@ def _arrival_ahead(engine, arrival: Arrival, airport: Airport, raw: dict) -> Arr
                 cross = start.cross_nm + part * (end.cross_nm - start.cross_nm)
                 return ArrivalAhead(leg_true, flown + part * length + cross + turn_at)
         flown += length
-    return ArrivalAhead(leg_true, flown + miles_to_run(last, arrival.final_nm, None))
+    # From its end: straight onto final where it ends beside it, else round the pattern the vectors make from there.
+    return ArrivalAhead(leg_true, flown + miles_to_run(last, arrival.final_nm, "intercept" if onto_final else None))
 
 
 def _star_to_runway(engine, airport: Airport, runway: str) -> None:
@@ -1376,7 +1392,9 @@ def _on_final(arrival: Arrival, raw: dict):
     position = locate(raw["lat"], raw["lon"], arrival.threshold, arrival.course_true)
     # Inside the joining point counts only near the centreline: abeam the airport, forty miles to the side, the
     # flight is not on final, and the tower is out of range.
-    inside = 0 < position.along_nm < arrival.final_nm - 4 and position.cross_nm < CLOSE_NM
+    # Not later than five miles out, however short final is: a short final is joined six miles out, and an aircraft
+    # coming in beside the centreline was left with approach until two.
+    inside = 0 < position.along_nm < max(arrival.final_nm - 4, TOWER_BY_NM) and position.cross_nm < CLOSE_NM
     # Flying in along final, not across or away from it on the way to an initial fix beyond the airport.
     inbound = abs((raw.get("heading_true", arrival.course_true) - arrival.course_true + 180) % 360 - 180) < 90
     return position if inbound and (established(position, arrival.final_nm) or inside) else None
