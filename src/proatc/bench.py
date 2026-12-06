@@ -233,6 +233,13 @@ UNDERSTOOD = (
     ("negative, request direct bee backs", OFF_TRACK_SAID, {"intent": "request_direct", "fix": "BIBAX"}),
     ("now able flight level three eight zero", "Speedbird one two three, roger, maintain flight level three four zero, advise when able", {"intent": "affirm"}),
     ("request vectors to final", "", {"intent": "request_vectors"}),
+    # The speed the aircraft flies, and a shorter way round to final.
+    ("request normal speed", "", {"intent": "request_speed"}),
+    ("request high speed", "", {"intent": "request_speed"}),
+    ("can we slow to two one zero knots", "", {"intent": "request_speed", "speed": 210}),
+    ("unable one six zero, we can give you one eight zero", "Speedbird one two three, maintain one six zero knots until four mile final", {"intent": "unable"}),
+    ("request short approach", "", {"intent": "request_short_approach"}),
+    ("any chance of an early turn onto final", "", {"intent": "request_short_approach"}),
 )  # fmt: skip
 
 

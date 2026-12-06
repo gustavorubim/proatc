@@ -8,6 +8,7 @@ altitude, then handed to the tower sixteen miles out 2,700 ft above the path.
 import math
 
 from proatc.intents import Intent
+from proatc.speeds import Pace
 from proatc.vectors import locate
 from tests.test_ifr import CALLSIGN, ISSUE, at, world  # noqa: F401 (world is a fixture)
 
@@ -36,10 +37,10 @@ def test_a_straight_in_too_high_to_make_the_glide_path_is_given_a_descent_not_th
     assert "descend altitude two thousand five hundred feet" in first.text
     assert first.expect["altitude"] == 2500
     assert engine.flight.arrival.stage == "descend"
-    # Lower, twenty miles out: now it can, and it is cleared, with one eight zero to five miles this far out.
+    # Lower, twenty miles out: now it can, and it is cleared, with one eight zero to ten miles this far out.
     cleared = engine.tick(approach, ISSUE, out(20, 6000))
     assert "two zero miles from touchdown, cleared I L S approach runway two seven" in cleared.text
-    assert "speed one eight zero knots until five miles" in cleared.text
+    assert "speed one eight zero knots until ten miles" in cleared.text
     assert cleared.expect["runway"] == "27"
 
 
@@ -58,6 +59,7 @@ def test_too_high_close_in_is_turned_out_for_the_descent(world):  # noqa: F811
     assert "cleared" not in turned.text
     assert "heading" in turned.expect and engine.flight.arrival.stage == "downwind"
     engine.flight.pending = None  # read back
+    engine.flight.arrival.speed_kt = 180  # slowed already: what follows is about the headings
     # Flying out, still too high: not turned out again and again; nothing new is said.
     heading = turned.expect["heading"]
     for miles, feet in ((final_nm + 2.5, 6800), (final_nm + 3.5, 6400)):
@@ -136,7 +138,7 @@ def test_a_leg_given_beyond_the_sector_altitude_circle_is_brought_down_inside_it
 def test_well_above_the_glide_path_on_final_is_told_and_the_tower_waits(world):  # noqa: F811
     engine, approach, first = arrive(world, out(15, 3000))
     assert "cleared I L S approach runway two seven" in first.text
-    assert "speed one six zero knots until four miles" in first.text  # close in: one six zero to four miles
+    assert "speed one eight zero knots until ten miles" in first.text  # fifteen miles out: one eight zero to ten
     position = locate(*[out(8, 4000)[k] for k in ("lat", "lon")], engine.flight.arrival.threshold, 270)
     assert 7.5 < position.along_nm < 8.5
     high = engine.tick(approach, ISSUE, out(8, 4000))  # the path is at 2,850 ft
@@ -251,6 +253,7 @@ def test_the_approach_is_not_cleared_from_the_terrains_floor_but_inside_the_circ
     engine, approach, first = arrive(world, out(29.5, 9400))  # low enough to reach the path from 7,800 ft: that is not enough
     assert "cleared" not in first.text and first.expect["altitude"] == 7800
     engine.flight.pending = None
+    engine.flight.arrival.pace = Pace(reduce_nm=24)  # this arrival is slowed from twenty-four miles to run
     assert engine.tick(approach, ISSUE, out(27, 7800)) is None  # at the floor, still outside the circle: nothing yet
     inside = engine.tick(approach, ISSUE, out(23.5, 7800))
     assert "descend altitude two thousand five hundred feet" in inside.text  # the approach's own altitude

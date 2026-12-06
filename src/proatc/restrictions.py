@@ -82,6 +82,9 @@ def named_path(engine, procedure: Procedure, kind: str, airport: Airport, runway
     return points
 
 
+NO_LEVEL_FT = 60000  # the level of a restriction that is a speed limit only: above any aircraft, it asks for no descent
+
+
 def build(engine, star: Procedure, destination: Airport, runway: str | None = None, route: list[str] | None = None):
     """The STAR's level and speed restrictions in the order they are flown, for waypoints that can be placed.
 
@@ -98,9 +101,9 @@ def build(engine, star: Procedure, destination: Airport, runway: str | None = No
         position = engine.navfix.position(leg.fix, destination.lat, destination.lon, 300)
         if position:
             # A speed limit with no level, or with only an 'at or above', asks for no descent.
-            level = leg.altitude_ft if leg.altitude_ft and leg.alt_descr != "+" else 60000
+            level = leg.altitude_ft if leg.altitude_ft and leg.alt_descr != "+" else NO_LEVEL_FT
             found[leg.fix] = Constraint(
-                leg.fix, position[0], position[1], leg.alt_descr if level < 60000 else "+", level,
+                leg.fix, position[0], position[1], leg.alt_descr if level < NO_LEVEL_FT else "+", level,
                 floor_ft=leg.altitude2_ft, speed_kt=leg.speed_kt,
             )  # fmt: skip
     if ordered:

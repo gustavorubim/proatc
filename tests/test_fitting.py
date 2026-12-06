@@ -376,6 +376,7 @@ def downwind(tmp_path):
     engine.handle(Intent("check_in"), approach, ISSUE, at(51.1, 5.0, feet=7000, heading=90))
     assert engine.flight.arrival.stage == "downwind"
     engine.flight.pending = None
+    engine.flight.arrival.speed_kt = 180  # slowed already: these tests are about the turn, not the speed before it
     return engine, approach, clock, at(51.1, 5.75, feet=3500, heading=90)  # where the base turn would be
 
 
@@ -392,6 +393,25 @@ def test_a_downwind_leg_extended_for_real_aircraft_on_final_is_turned_in_when_th
     assert ticks(engine, approach, clock, stream, limit - 10) == []
     ((when, base),) = ticks(engine, approach, clock, stream, limit + 30)
     assert when == limit and "heading one eight zero" in base and engine.flight.arrival.stage == "base"
+
+
+def test_with_real_aircraft_on_final_a_speed_stands_and_a_short_approach_is_refused(tmp_path):
+    engine, approach, _, turning_point = downwind(tmp_path)
+    arrival = engine.flight.arrival
+    arrival.speed_kt, arrival.final_nm = 180, 14
+    stream = real(turning_point, final(arrival.final_nm + 1.0, EAST_27, elev_ft=300.0))
+    kept = engine.handle(Intent("request_speed"), approach, ISSUE, stream)
+    assert kept.text == f"{CALLSIGN}, unable, traffic ahead on final, maintain one eight zero knots"
+    assert arrival.speed_kt == 180 and not arrival.speed_free
+    refused = engine.handle(Intent("request_short_approach"), approach, ISSUE, stream)
+    assert refused.text == f"{CALLSIGN}, unable short approach, traffic on final"
+    assert arrival.final_nm == 14
+    # Nobody on final: both are given.
+    assert (
+        engine.handle(Intent("request_speed"), approach, ISSUE, turning_point).text == f"{CALLSIGN}, roger, resume normal speed"
+    )
+    assert "short approach" in engine.handle(Intent("request_short_approach"), approach, ISSUE, turning_point).text
+    assert arrival.final_nm == 7
 
 
 def test_a_real_aircraft_well_inside_where_final_is_joined_does_not_extend_the_downwind_leg(tmp_path):

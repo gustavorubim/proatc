@@ -1,7 +1,7 @@
 """Procedures as they are published: the legs flown for a runway and a route, every kind of altitude
 restriction, speed limits, initial approach fixes, and a watch on the cleared track."""
 
-from proatc import restrictions
+from proatc import ifr, restrictions
 from proatc.atis import Issue
 from proatc.flightplan import FlightPlan
 from proatc.intents import Intent
@@ -247,6 +247,21 @@ def test_a_speed_limit_with_no_level_does_not_hold_back_the_descent_to_the_waypo
 
     ahead = restrictions.next_ahead(engine.flight.constraints, 9000)
     assert ahead.fix == "E27" and restrictions.speed_ahead(engine.flight.constraints, 9000) is None
+
+
+def test_an_arrival_whose_only_restriction_is_a_speed_limit_is_still_descended_by_the_centre(tmp_path):
+    # Found on real flights into Tampa: the arrival has one restriction, a speed limit at a waypoint twenty miles
+    # from the airport. It asks for no descent, and it held back the centre's own: the flights were handed to
+    # approach 45 miles out still at their cruising level, 24,000 ft.
+    engine, centre = on_the_arrival(tmp_path, 36000)
+    cruising = {**at(51.0, 7.9, feet=36000, heading=270), "ias_kt": 280.0}
+    ifr._star(engine, engine.db.airport("LFXX"))
+    engine.flight.constraints = [limit for limit in engine.flight.constraints if limit.fix == "ESLOW"]
+    (eslow,) = engine.flight.constraints
+    assert eslow.altitude_ft == restrictions.NO_LEVEL_FT and eslow.speed_kt == 250 and not eslow.passed
+    down = engine.tick(centre, None, cruising)
+    assert down is not None and down.text.startswith(f"{CALLSIGN}, descend flight level"), down
+    assert engine.flight.descent_given and not eslow.issued
 
 
 def test_higher_is_refused_when_the_arrival_wants_the_flight_lower_just_ahead(tmp_path):
