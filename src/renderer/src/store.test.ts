@@ -412,4 +412,31 @@ describe("the traffic map's background, as kept", () => {
     expect(initialStore.mapLines).toBeNull()
     expect(feed([lines(52), lines(53)]).mapLines).toEqual(lines(53))
   })
+
+  it('keeps the controllers heard from, with the frequency when it is the tuned one, until a new flight', () => {
+    const tuned = (callsign: string, mhz: string) =>
+      ({
+        type: 'state',
+        radio: { mhz, station: { callsign, kind: 'ground', airport: 'EGLL', distance_nm: 1 } }
+      }) as never
+    const store = feed([
+      tuned('Heathrow Delivery', '121.980'),
+      { type: 'atc', station: 'Heathrow Delivery', text: 'Cleared to Paris', unprompted: false },
+      { type: 'atc', station: 'Heathrow Delivery', text: 'Readback correct', unprompted: false },
+      tuned('Heathrow Ground', '121.705'),
+      { type: 'atc', station: 'Heathrow Ground', text: 'Taxi to holding point', unprompted: false },
+      // Other aircraft and the ATIS are heard, not spoken to; a call from a controller not tuned has no frequency.
+      { type: 'chatter', station: 'Heathrow Ground', callsign: 'Speedbird 12', said: 'Taxi', answered: 'Taxi' },
+      { type: 'atis', airport: 'EGLL', mhz: '128.080', text: 'Heathrow information Kilo' },
+      { type: 'atc', station: 'London Control', text: 'Datalink message', unprompted: true }
+    ])
+    expect(store.contacts).toEqual([
+      { station: 'Heathrow Delivery', mhz: '121.980' },
+      { station: 'Heathrow Ground', mhz: '121.705' },
+      { station: 'London Control', mhz: null }
+    ])
+    const again = feed([{ type: 'info', text: 'New flight: clearances and contacts cleared.' }], store)
+    expect(again.contacts).toEqual([])
+    expect(feed([{ type: 'info', text: 'COM1 tuned to 119.450' }], store).contacts).toHaveLength(3)
+  })
 })

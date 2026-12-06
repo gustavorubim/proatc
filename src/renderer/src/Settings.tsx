@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { Command, ComputerCheck, Datalink, EngineState, SoundCheckEvent } from '../../shared/protocol'
+import { type Layout, LAYOUTS } from './layout'
 
 type Send = (command: Command) => void
 
@@ -197,6 +198,34 @@ export function DatalinkAircraft({ datalink, send }: { datalink: Datalink; send:
   )
 }
 
+/** The two arrangements of the window. Both show the same things; the choice is kept on this device. */
+export function LayoutChoice({ layout, onLayout }: { layout: Layout; onLayout: (layout: Layout) => void }) {
+  return (
+    <Row
+      label="Layout"
+      hint={
+        layout === 'strip'
+          ? 'Your flight as a strip across the top, the radio in the middle, your controllers on the right'
+          : 'The radio and the flight in panels on the left, your controllers across the top'
+      }
+    >
+      <div className="segmented" role="radiogroup" aria-label="Layout">
+        {LAYOUTS.map((choice) => (
+          <button
+            key={choice.id}
+            role="radio"
+            aria-checked={layout === choice.id}
+            className={layout === choice.id ? 'on' : ''}
+            onClick={() => onLayout(choice.id)}
+          >
+            {choice.label}
+          </button>
+        ))}
+      </div>
+    </Row>
+  )
+}
+
 export function SettingsDialog({
   engine,
   send,
@@ -205,7 +234,9 @@ export function SettingsDialog({
   inApp,
   soundCheck,
   onAnswer,
-  onCloseCheck
+  onCloseCheck,
+  layout,
+  onLayout
 }: {
   engine: EngineState
   send: Send
@@ -216,6 +247,9 @@ export function SettingsDialog({
   soundCheck: SoundCheckEvent | null
   onAnswer: (heard: boolean | null) => void
   onCloseCheck: () => void
+  /** How the window is arranged: kept on this device, not by the engine. */
+  layout: Layout
+  onLayout: (layout: Layout) => void
 }) {
   const { values, options, capturing } = engine.settings
   const [model, setModel] = useState(values.llm.model)
@@ -240,6 +274,9 @@ export function SettingsDialog({
         </div>
 
         <div className="settings-body">
+          <h3>Window</h3>
+          <LayoutChoice layout={layout} onLayout={onLayout} />
+
           <h3>Audio</h3>
           <Row label="Microphone">
             <select
