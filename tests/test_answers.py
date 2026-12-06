@@ -138,6 +138,9 @@ def test_say_again_the_heading_repeats_only_the_heading_while_vectored(world):
 
     again = said(engine, Intent("say_again", item="heading"), approach, raw)
     assert again == f"{CALLSIGN}, fly heading {say.heading(heading)}"
+    # Behind the airport at 10,000 ft with forty miles to fly: no speed has been asked for yet.
+    assert said(engine, Intent("request_information", item="speed"), approach, raw) == f"{CALLSIGN}, no speed restrictions"
+    engine.flight.arrival.speed_kt = 220
     assert said(engine, Intent("request_information", item="speed"), approach, raw) == f"{CALLSIGN}, speed two two zero knots"
     distance = said(engine, Intent("request_information", item="distance"), approach, raw)
     assert distance == f"{CALLSIGN}, two five miles from touchdown"

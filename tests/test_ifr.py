@@ -11,6 +11,7 @@ from proatc.flightplan import FlightPlan, PlanError, from_simbrief, manual
 from proatc.intents import Intent, parse_json
 from proatc.navdata import AirportDB, build_index
 from proatc.procedures import Procedure, choose_approach, choose_sid, choose_star, parse_cifp, route_fixes, spoken_name
+from proatc.speeds import Pace
 from proatc.vectors import established, locate, next_vector, turn_direction
 from proatc.weather import Weather
 
@@ -343,27 +344,33 @@ def test_vectors_to_the_ils_and_handoff_to_tower(world):
 
     abeam = at(51.1, 5.0, feet=7000, heading=90)
     downwind = engine.tick(approach, ISSUE, abeam)
+    # Abeam the airport at 7,000 ft, with thirty miles still to fly: no speed yet. Real arrivals are at two five
+    # zero there.
     assert downwind.text == (
-        f"{CALLSIGN}, fly heading zero niner zero, descend altitude three thousand five hundred feet, Q N H one zero one three, "
-        "reduce speed two two zero knots"
+        f"{CALLSIGN}, fly heading zero niner zero, descend altitude three thousand five hundred feet, Q N H one zero one three"
     )
     assert downwind.expect == {"heading": 90, "altitude": 3500}
     assert engine.tick(approach, ISSUE, abeam) is None  # no repeat while the stage is unchanged
-    assert engine.summary()["heading"] == 90 and engine.summary()["speed_kt"] == 220
+    assert engine.summary()["heading"] == 90 and engine.summary().get("speed_kt") is None
 
     wrong = engine.handle(Intent("readback", heading=100, altitude=3500), approach, ISSUE, abeam)
     assert wrong.text.startswith(f"{CALLSIGN}, negative, fly heading zero niner zero")
     assert engine.handle(Intent("readback", heading=90, altitude=3500), approach, ISSUE, abeam).text == ""
 
+    # Further along the downwind leg, with the miles to run this arrival is slowed at: the speed, on its own.
+    engine.flight.arrival.pace = Pace(reduce_kt=220, reduce_nm=28, slow_nm=16, final_kt=160, final_until_nm=4)
+    slowed = engine.tick(approach, ISSUE, at(51.1, 5.55, feet=5000, heading=90))
+    assert slowed.text == f"{CALLSIGN}, reduce speed two two zero knots"
+    assert engine.summary()["speed_kt"] == 220
+    engine.flight.pending = None
+    assert engine.tick(approach, ISSUE, at(51.1, 5.6, feet=4800, heading=90)) is None  # said once
     base = engine.tick(approach, ISSUE, at(51.1, 5.75, feet=3500, heading=90))
-    assert base.text == (
-        f"{CALLSIGN}, turn right heading one eight zero, descend altitude two thousand five hundred feet, reduce speed one eight zero knots"
-    )
+    assert base.text == f"{CALLSIGN}, turn right heading one eight zero, descend altitude two thousand five hundred feet"
     engine.flight.pending = None  # read back: the next instruction waits for it
     final = engine.tick(approach, ISSUE, at(51.05, 5.75, feet=2500, heading=180))
     assert final.text == (
         f"{CALLSIGN}, turn right heading two four zero, one five miles from touchdown, cleared I L S approach runway two seven, "
-        "speed one six zero knots until four miles, report established"
+        "speed one eight zero knots until ten miles, report established"
     )
     assert final.expect == {"heading": 240, "runway": "27"}
     assert engine.summary()["approach"] == "I L S runway 27"
@@ -516,7 +523,7 @@ def test_reporting_established_gets_the_tower_handoff(world):
     assert first.text == (
         f"{CALLSIGN}, Eastfield Approach, identified, turn left heading two four zero, descend altitude two thousand five hundred feet, "
         "Q N H one zero one three, one four miles from touchdown, cleared I L S approach runway two seven, "
-        "speed one six zero knots until four miles, report established"
+        "speed one eight zero knots until ten miles, report established"
     )
     assert engine.handle(Intent("established"), approach, ISSUE, east_of_field).text == (
         f"{CALLSIGN}, contact Eastfield Tower one one niner decimal one"

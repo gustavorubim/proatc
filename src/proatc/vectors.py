@@ -137,6 +137,18 @@ def joins_at(position: Position) -> float:
     return position.along_nm - position.cross_nm / math.tan(math.radians(INTERCEPT_DEG))
 
 
+def miles_to_run(position: Position, final_nm: float, stage: str | None) -> float:
+    """The miles the aircraft still has to fly to the runway, along the pattern the vectors make from where it is:
+    out to where base is turned if it is not that far out yet, across to the centreline, and in along final.
+    Speed control goes by this, not by the distance to the airport: abeam the runway on a downwind leg an aircraft
+    is five miles from it and thirty from landing."""
+    if stage == "intercept":
+        join = max(joins_at(position), 0.0)
+        return math.hypot(position.along_nm - join, position.cross_nm) + join
+    turn = max(position.along_nm, final_nm + BASE_BEYOND_NM)  # where the base leg is turned
+    return max((turn - position.along_nm) + position.cross_nm + turn, position.distance_nm)
+
+
 def turn_direction(current: float, target: float) -> str:
     return "right" if (target - current) % 360 <= 180 else "left"
 

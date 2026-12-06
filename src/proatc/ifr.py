@@ -28,7 +28,7 @@ import random
 from dataclasses import dataclass, replace
 
 from . import atis as atis_text
-from . import fitting, holding, restrictions, vfr
+from . import fitting, holding, restrictions, speeds, vfr
 from . import phraseology as say
 from .atis import RunwaysInUse, split_runways, uses_faa_style
 from .intents import Intent
@@ -50,6 +50,7 @@ from .vectors import (
     established,
     joins_at,
     locate,
+    miles_to_run,
     next_vector,
     pattern_ft,
     too_high_ft,
@@ -110,9 +111,6 @@ SPEED_MARGIN_KT = 15
 HIGHER_ROOM_NM = 40  # a higher level is refused when the descent from it to the arrival's next restriction starts within this
 SPEED_NOTICE_NM = 10  # a speed limit said on its own nearer the waypoint than this is not called when crossed fast
 SPEED_SAID_WITHIN_NM = 25  # a speed limit at a waypoint that asks for no descent is said this far before it
-SPEEDS_KT = {"descend": 250, "downwind": 220, "base": 180, "intercept": 160}
-FAR_FINAL_NM = 18  # cleared for the approach farther out than this, the speed is one eight zero to five miles
-FAR_FINAL_KT = 180
 STEP_DOWN_FT = 2000  # on the way in, a further descent is given when it is at least this much lower
 TURN_OUT_WITHIN_NM = 2  # too high to join the glide path this close to the joining point: turned out for the descent
 HIGH_ON_FINAL_FT = 1000  # cleared, on the localiser, and this far above the glide path: the controller says so
@@ -123,6 +121,13 @@ HIGH_TOLD_BEYOND_NM = 6  # but not inside this distance, where it is the tower's
 JOIN_NM = (9, 10, 10, 11, 12, 13, 14, 16, 18)
 FINAL_MAX_NM = 30  # but never so close in that the joining altitude is above a three degree path, up to this
 EXTEND_UP_TO_NM = 8  # a downwind leg is extended at most this far beyond the usual base turn
+SHORT_FINAL_NM = 6  # a short approach asked for joins final no closer in than this
+SHORT_PROMISED_ABOVE_FT = 1500  # a length of final is said only to an aircraft this near the joining altitude
+SHORTCUT_CHANCE = 0.5  # of the flights with a shorter way to give, how many are given it
+SHORTCUT_TURN_DEG = 25  # a shortcut turns the aircraft no more than this
+SHORTCUT_SAVES_NM = 2  # and saves at least this many miles
+SHORTCUT_WITHIN_NM = 250  # to a waypoint no farther away than this
+SHORTCUT_NOT_NEAR_NM = 80  # and not one this close to the destination: the arrival is flown as filed
 VISUAL_WITHIN_NM = 25
 VISUAL_VISIBILITY_SM = 5
 VISUAL_CEILING_FT = 3000
@@ -149,6 +154,10 @@ class Arrival:
     cleared_nm: float = 0.0  # how far out along final the aircraft was when cleared for the approach
     heading_asked: bool = False
     speed_kt: int | None = None
+    speed_until_nm: int | None = None  # the miles of final the speed given with the approach clearance is held to
+    speed_free: bool = False  # the pilot asked to fly its own speed, and was given it: no speed is assigned again
+    pace: speeds.Pace = speeds.Pace()  # where this arrival is slowed down, and to what
+    short: bool = False  # the pilot asked for a short approach, and was given one
     hold: object | None = None  # holding.HoldState while holding
     delay_decided: bool = False
     final_nm: float = FINAL_NM  # where final is joined
@@ -354,6 +363,8 @@ def handle(engine, intent, station, issue, raw, variation, callsign, hello):
         reply = vfr.transit(engine, intent, station, issue, raw, callsign, hello, _faa(station))
     elif intent.intent == "request_diversion":
         reply = _divert(engine, intent, station, raw, variation, callsign, hello)
+    elif intent.intent == "request_speed":
+        reply = speed_request(engine, intent, station, raw, callsign, hello)
     elif intent.intent == "request_vectors" and part != "arrival":
         reply = _center(engine, intent, station, raw, callsign, hello) if part == "center" else None
         reply = reply or _vectors_to_track(engine, station, raw, variation, callsign, hello, part)
@@ -813,6 +824,7 @@ def _setup_arrival(engine, station, issue, raw, intent) -> Arrival | None:
         final_nm=min(join, FINAL_MAX_NM), approach_runway=flown if flown != runway else None,
         missed_ft=approach.missed_ft if approach else None, go_arounds=flight.go_arounds, unavailable=unavailable,
         procedure=approach, variant=approach.variant if approach else None,
+        pace=speeds.pace(engine.seed, airport.ident, runway, flight.go_arounds),
     )  # fmt: skip
     return flight.arrival
 
@@ -843,23 +855,50 @@ def _weather_allows(issue, visibility_sm: float, ceiling_ft: float) -> bool:
     return weather.visibility_sm >= visibility_sm and (ceiling is None or ceiling >= ceiling_ft) and not weather.fog
 
 
-def _speed(arrival: Arrival, stage: str, raw: dict, faa: bool, along_nm: float = 0.0) -> str | None:
-    """Speed control as the aircraft is brought onto final. Not said if already that slow. Cleared for the approach
-    far out, it is one eight zero to five miles: one six zero from twenty miles out is not asked of an airliner."""
-    far = stage == "intercept" and along_nm > FAR_FINAL_NM
-    target = FAR_FINAL_KT if far else SPEEDS_KT.get(stage)
-    if not target or (arrival.speed_kt and arrival.speed_kt <= target):
+def _speed(arrival: Arrival, stage: str, raw: dict, faa: bool, to_run_nm: float, above_ft: float) -> str | None:
+    """Speed control as the aircraft is brought onto final: by the miles it still has to fly and its height above
+    the airport (speeds.py), not by the leg it is on. Not said if already that slow, or to a pilot given its own."""
+    if arrival.speed_free:
         return None
-    if stage == "descend" and not (raw.get("ias_kt", 0.0) > target + 10 and _feet(raw) < 14000):
-        return None  # still high, or already at the usual speed below flight level one hundred
-    arrival.speed_kt = target
+    until = None
+    if stage == "intercept":
+        target, until = speeds.cleared(arrival.pace, to_run_nm)
+    else:
+        by_miles = speeds.on_base if stage == "base" else speeds.on_the_way
+        target = by_miles(arrival.pace, to_run_nm, _feet(raw) - arrival.platform_ft, above_ft)
+        if target is None:
+            # Not yet where it is slowed for the approach. Coming down fast towards flight level one hundred, on any
+            # leg, it is brought back to the usual speed there.
+            if not (raw.get("ias_kt", 0.0) > speeds.USUAL_KT + 10 and _feet(raw) < speeds.USUAL_BELOW_FT):
+                return None  # still high, or already at the usual speed below flight level one hundred
+            target = speeds.USUAL_KT
+    if not target or (arrival.speed_kt and arrival.speed_kt <= target and until is None):
+        return None
+    if until is not None and arrival.speed_kt and arrival.speed_kt < target:
+        target = arrival.speed_kt  # slower already than the clearance would ask: that speed is the one held
+    if until is not None and raw.get("ias_kt", target) < target - speeds.SLOWER_BY_KT:
+        return None  # an aircraft that does not fly that fast is not told to
+    arrival.speed_kt, arrival.speed_until_nm = target, until
+    spoken = say.digits(target)
+    if until is not None:
+        miles = speeds.NUMBER[until]
+        return f"maintain {spoken} knots until {miles} mile final" if faa else f"speed {spoken} knots until {miles} miles"
     if "ias_kt" in raw and raw["ias_kt"] <= target + 5:
         return None
-    spoken = say.digits(target)
-    if stage == "intercept":
-        miles = "five" if far else "four"
-        return f"maintain {spoken} knots until {miles} mile final" if faa else f"speed {spoken} knots until {miles} miles"
     return f"reduce speed to {spoken}" if faa else f"reduce speed {spoken} knots"
+
+
+def _only_speed(
+    engine, arrival: Arrival, airport: Airport, position, raw: dict, faa: bool, callsign: str, lead: str, first: bool
+):
+    """No new heading or level is due: the next speed on its own, when the aircraft has come to where it is said."""
+    to_run = miles_to_run(position, arrival.final_nm, arrival.stage)
+    speed = (
+        _speed(arrival, arrival.stage, raw, faa, to_run, _feet(raw) - airport.elev_ft) if arrival.stage != "intercept" else None
+    )
+    if speed:
+        return _reply(engine, f"{callsign}, {lead}{speed}")
+    return None if not first else _reply(engine, f"{callsign}, {lead.rstrip(', ')}") if lead else None
 
 
 def _joins_inside_circle(airport: Airport, arrival: Arrival, position) -> bool:
@@ -933,7 +972,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     elif high and arrival.stage == "downwind":
         # Turned out already, or on a downwind leg: it flies on, away from the airport and down to the level it was
         # given, until an intercept from where it is can make the glide path. Nothing new to say meanwhile.
-        return None if not first else _reply(engine, f"{callsign}, {lead.rstrip(', ')}") if lead else None
+        return _only_speed(engine, arrival, airport, position, raw, faa, callsign, lead, first)
     elif waits and _joins_inside_circle(airport, arrival, position):
         # On a base leg, beyond the circle: turned toward final at the floor, once, without the approach clearance.
         # That comes inside the circle, with the descent to the altitude the approach is joined at. Where final is
@@ -964,7 +1003,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
         arrival.extended = True
         return _reply(engine, f"{callsign}, extending your downwind for traffic on final, I will call your base turn")
     if arrival.stage is not None and STAGES.index(vector.stage) <= STAGES.index(arrival.stage) and not vector.again and not step:
-        return None if not first else _reply(engine, f"{callsign}, {lead.rstrip(', ')}") if lead else None
+        return _only_speed(engine, arrival, airport, position, raw, faa, callsign, lead, first)
     arrival.stage = vector.stage
     arrival.closing = closing
 
@@ -989,7 +1028,9 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
             text += f", {engine._pressure(issue, faa)[0]}"
         parts.append(text)
         expect["altitude"] = vector.altitude_ft
-    speed = _speed(arrival, vector.stage, raw, faa, position.along_nm)
+    speed = _speed(
+        arrival, vector.stage, raw, faa, miles_to_run(position, arrival.final_nm, vector.stage), feet - airport.elev_ft
+    )
     if vector.stage == "intercept":
         parts.append(f"{say.digits(round(position.distance_nm))} miles from touchdown")
         parts.append(f"cleared {arrival.words()}")
@@ -1236,7 +1277,7 @@ def _arrival(engine, intent, station, issue, raw, variation, callsign, hello):
         return None
     # Going around: back from the tower. "Request lower" on first contact is a check-in: the descent comes with it.
     wanted = (*CHECK_IN, "going_around", "request_hold", "request_visual", "request_approach", "request_climb", "request_descent",
-              "request_vectors")  # fmt: skip
+              "request_vectors", "request_short_approach")  # fmt: skip
     if intent.intent not in wanted:
         return None
     if not flight.arrival or flight.arrival.airport != station.airport.ident:
@@ -1254,6 +1295,8 @@ def _arrival(engine, intent, station, issue, raw, variation, callsign, hello):
         return _arrival_level(engine, intent, station, raw, callsign, hello, faa)
     if intent.intent == "request_vectors" and not hello:
         return vectors_again(engine, station, issue, raw, variation, callsign, "")
+    if intent.intent == "request_short_approach":
+        return _short_approach(engine, station, issue, raw, variation, callsign, lead)
     asked = intent.intent == "request_hold"
     if not arrival.hold and arrival.stage in (None, "descend") and (asked or holding.wanted(engine, arrival)):
         found = holding.candidate(engine, station.airport, raw)
@@ -1307,6 +1350,78 @@ def _visual(engine, station, issue, raw, callsign, lead: str):
         text += f", contact {target[0]} {target[1]}"
         expect["frequency"] = target[2]
     return _reply(engine, text, expect)
+
+
+def _traffic_on_final(engine, arrival: Arrival, airport: Airport, raw: dict) -> bool:
+    """Whether another aircraft is on final where this one would join it: the reason a controller keeps a speed or
+    a longer final. Only with traffic switched on."""
+    if not engine.traffic_enabled:
+        return False
+    return engine.fit.final(raw, airport, arrival.flown, arrival.final_nm + 4, fitting.EXTEND) is not None
+
+
+def speed_said(text: str) -> bool:
+    """Whether an instruction gave a speed to fly."""
+    return "reduce speed" in text or " knots until " in text
+
+
+def speed_request(engine, intent, station, raw, callsign, hello):
+    """'Request high speed', 'request normal speed', 'unable one six zero knots', 'request to slow down'.
+
+    Slowing down is the pilot's own to do when no speed is being held, and is given. A speed assigned for the
+    approach is taken off when nobody is on final ahead; with traffic there, it stands, and the pilot is told why.
+    More than two five zero knots below ten thousand feet is refused where the rules do not let a controller give it."""
+    flight, faa = engine.flight, _faa(station)
+    lead = f"{hello}{_contact_word(faa)}, " if hello else ""
+    arrival = flight.arrival
+    mine = arrival if arrival and station.airport and arrival.airport == station.airport.ident and not flight.diverting else None
+    if bool(raw.get("on_ground", True)):
+        return None
+    given = mine.speed_kt if mine else None
+    flown = raw.get("ias_kt")
+    slower = intent.speed is not None and intent.speed < (given or flown or intent.speed) - 5
+    if slower:
+        if mine:
+            mine.speed_free, mine.speed_kt, mine.speed_until_nm = True, None, None
+        return _reply(engine, f"{callsign}, {lead}roger, reduce speed at your discretion")
+    if mine and given:
+        if _traffic_on_final(engine, mine, station.airport, raw):
+            knots = say.digits(given)
+            return _reply(engine, f"{callsign}, {lead}unable, traffic ahead on final, maintain {knots} knots")
+        mine.speed_free, mine.speed_kt, mine.speed_until_nm = True, None, None
+        return _reply(engine, f"{callsign}, {lead}roger, resume normal speed")
+    fast = intent.speed is None or intent.speed > speeds.USUAL_KT
+    if fast and faa and _feet(raw) < 10000:
+        # Not a controller's to give in the United States: two five zero knots below ten thousand feet is the rule.
+        return _reply(engine, f"{callsign}, {lead}unable, maintain two five zero knots or less below one zero thousand")
+    if mine:
+        mine.speed_free = True
+    return _reply(engine, f"{callsign}, {lead}no speed restrictions")
+
+
+def _short_approach(engine, station, issue, raw, variation, callsign, lead: str):
+    """'Request short approach': final is joined as close in as the approach's own altitude allows, when the
+    aircraft is not yet on it and nobody is on final where it would turn in."""
+    arrival, airport = engine.flight.arrival, station.airport
+    if arrival.stage in ON_APPROACH or arrival.stage == "tower":
+        return _reply(engine, f"{callsign}, {lead}unable, continue the {arrival.words()}")
+    if arrival.hold or arrival.unavailable:
+        return _reply(engine, f"{callsign}, {lead}unable short approach")
+    # No closer than a three degree path from the joining altitude allows: closer in, the path is below it.
+    shortest = max(SHORT_FINAL_NM, math.ceil((arrival.platform_ft - airport.elev_ft) / 320))
+    if _traffic_on_final(engine, arrival, airport, raw):
+        return _reply(engine, f"{callsign}, {lead}unable short approach, traffic on final")
+    # A length of final is promised only to an aircraft that can be turned onto it: on the downwind or the base leg
+    # and down near the altitude final is joined at. Further out or higher, its height decides where it is turned in.
+    near = arrival.stage in ("downwind", "base") and _feet(raw) <= arrival.platform_ft + SHORT_PROMISED_ABOVE_FT
+    if shortest >= arrival.final_nm:
+        if not near:
+            return _reply(engine, f"{callsign}, {lead}unable short approach")
+        return _reply(engine, f"{callsign}, {lead}unable shorter, expect a {say.digits(round(arrival.final_nm))} mile final")
+    arrival.final_nm, arrival.short = shortest, True
+    given = _vector(engine, station, issue, raw, variation, callsign, f"{lead}roger, short approach, ", first=False)
+    expect = f", expect a {say.digits(shortest)} mile final" if near else ""
+    return given or _reply(engine, f"{callsign}, {lead}roger, short approach{expect}")
 
 
 def _other_approach(engine, intent, station, callsign, lead: str):
@@ -1664,6 +1779,55 @@ def _crossing_missed(engine, crossing, raw, ident: str, faa: bool, callsign: str
     return None
 
 
+def _shortcut(engine, station, raw, callsign, destination, faa: bool):
+    """A shorter way, given unasked: direct to a waypoint further along the filed route. Looked at once a flight,
+    level in the cruise and on its route, and given to about half of the flights that have one to give: a waypoint
+    that saves miles for a small turn, still in the cruise's part of the route, with no restriction passed over."""
+    from .airways import next_point
+
+    flight, plan = engine.flight, engine.flight.plan
+    if flight.shortcut_decided or flight.direct_to or flight.deviating or flight.emergency or flight.heading_assigned:
+        return None
+    if not plan.cruise_ft or abs(_feet(raw) - plan.cruise_ft) > AT_LEVEL_FT or "route" not in flight.on_track:
+        return None
+    points, here = engine.route(), (raw["lat"], raw["lon"])
+    gap = restrictions.off_track_nm([(lat, lon) for _, lat, lon in points], *here)
+    if gap is None or gap > JOINED_NM:
+        return None  # not on its route now: nothing is offered to an aircraft that is being asked where it is going
+    flight.shortcut_decided = True
+    if random.Random(f"{engine.seed}/shortcut/{plan.origin}/{plan.destination}").random() >= SHORTCUT_CHANCE:
+        return None
+    ahead = next_point(points, *here)
+    if ahead is None or ahead not in [tuple(point) for point in points]:
+        return None
+    if destination:
+        _star(engine, destination)
+    restricted = {constraint.fix for constraint in flight.constraints or []}
+    first = [tuple(point) for point in points].index(ahead)
+    along = distance_nm(*here, ahead[1], ahead[2])
+    onward = bearing(*here, ahead[1], ahead[2])
+    found = None
+    for index in range(first + 1, len(points)):
+        name, lat, lon = points[index][:3]
+        before = points[index - 1]
+        along += distance_nm(before[1], before[2], lat, lon)
+        direct = distance_nm(*here, lat, lon)
+        if direct > SHORTCUT_WITHIN_NM or (
+            destination and distance_nm(lat, lon, destination.lat, destination.lon) < SHORTCUT_NOT_NEAR_NM
+        ):
+            break
+        turn = abs((bearing(*here, lat, lon) - onward + 180) % 360 - 180)
+        if turn <= SHORTCUT_TURN_DEG and along - direct >= SHORTCUT_SAVES_NM and name.isalpha():
+            found = (name, lat, lon)
+        if name in restricted:
+            break  # a restriction at this waypoint: nothing beyond it is given
+    if found is None:
+        return None
+    flight.direct_to = found[0]
+    word = _fix_word(engine, found[0], found[1], found[2])
+    return _reply(engine, f"{callsign}, {'proceed' if faa else 'route'} direct {word}")
+
+
 def _route_watch(
     engine, raw, callsign, points, name: str | None, kind: str, limit: float = OFF_TRACK_NM, after: float = OFF_TRACK_AFTER_S
 ):
@@ -1916,6 +2080,9 @@ def tick(engine, station, issue, raw, variation, callsign):
         if not flight.descent_given and cruise and cleared < cruise and _near_cleared(engine, raw):
             return _climb(engine, _next_level(cleared, _feet(raw), cruise), None, faa, callsign, "")
         if plan and not flight.descent_given:
+            shorter = _shortcut(engine, station, raw, callsign, destination, faa)
+            if shorter:
+                return shorter
             # In the cruise the whole filed route is the track, airways included.
             track = [(lat, lon) for _, lat, lon in engine.route()]
             strayed = _route_watch(engine, raw, callsign, track, "route", "route", EN_ROUTE_OFF_TRACK_NM, EN_ROUTE_OFF_TRACK_S)
@@ -1955,8 +2122,10 @@ def tick(engine, station, issue, raw, variation, callsign):
                 word = _fix_word(engine, limit.fix, limit.lat, limit.lon)
                 star = _announce_star(engine, destination)
                 return _reply(engine, f"{callsign}, cross {word} at {say.digits(limit.speed_kt)} knots or less{star}")
-            if any(not c.passed for c in flight.constraints):
+            if any(not c.passed and c.altitude_ft < restrictions.NO_LEVEL_FT for c in flight.constraints):
                 return None  # the arrival's restrictions set the pace
+            # Only speed limits are left on the arrival, or it has no other restriction at all: they ask for no
+            # descent, so the descent is the controller's to give, as on a route with no arrival.
         if destination:
             return _descent_due(engine, station, raw, callsign, destination, remaining, gate, faa)
         return None
@@ -2049,6 +2218,11 @@ def suggestions(engine, station, raw, add, callsign) -> None:
                 for label, words, variant in _approach_choices(procedures, arrival, family):
                     add(f"Request {label} approach", f"request the {words} approach", "request_approach",
                         approach=family, variant=variant)  # fmt: skip
+        vectoring = arrival is not None and arrival.stage in ("descend", "downwind", "base") and not arrival.hold
+        if vectoring and not arrival.short and not arrival.unavailable:
+            add("Request short approach", "request short approach", "request_short_approach")
+        if arrival and arrival.speed_kt and not arrival.speed_free and arrival.stage != "tower":
+            add("Request normal speed", "request normal speed", "request_speed")
         if (flight.go_arounds or (arrival and arrival.unavailable)) and plan and plan.alternate:
             add(f"Divert to {plan.alternate}", f"request diversion to {plan.alternate}", "request_diversion",
                 destination=plan.alternate)  # fmt: skip

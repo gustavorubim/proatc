@@ -248,6 +248,7 @@ OWN_TURN_NM = 3.0  # and to turn back onto it, first goes this far out to the si
 REPORT_FINAL_NM = 6.0
 GLIDE_FT_PER_NM = 318.0  # three degrees
 TOO_MANY_VECTORS = 12
+ASKS = ("Request short approach", "Request normal speed")  # what a pilot who asks asks for, when it is offered
 ARRIVAL_TOO_LONG_NM = 150.0  # flown with the destination's controllers without reaching final
 HANDED_BY_NM = 20.0  # this close and still not with the destination's own controller
 NOT_VACATED_S = 120.0
@@ -354,11 +355,15 @@ class GateToGate:
     an approach, the minimum safe altitudes). A problem is (kind, detail); the detail names the stage of the flight
     and ends with the last radio work."""
 
-    def __init__(self, db: AirportDB, shared: dict, origin_ident: str, destination_ident: str):
+    def __init__(self, db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, seed: int = 1, asks: bool = False):
         self.db = db
+        # A pilot who asks: for a short approach and for normal speed, once each, when the engine offers the call.
+        self.asks, self.asked = ASKS if asks else (), set()
         self.origin, self.destination = db.airport(origin_ident), db.airport(destination_ident)
         self.t = 0.0
-        self.engine = Engine(db, seed=1, clock=lambda: self.t, **shared)
+        # The seed decides what differs from one flight to the next: the squawk, the stand, where final is joined
+        # and where the arrival is slowed down. The same seed flies the same flight.
+        self.engine = Engine(db, seed=seed, clock=lambda: self.t, **shared)
         self.total = distance_nm(self.origin.lat, self.origin.lon, self.destination.lat, self.destination.lon)
         self.cruise = 36000 if self.total > 300 else 24000 if self.total > 160 else 12000
         self.engine.set_plan(FlightPlan(origin_ident, destination_ident, [], self.cruise))
@@ -646,6 +651,8 @@ class GateToGate:
         speed = re.search(rf"(?:reduce speed(?: to)?|\bspeed) {SPOKEN_NUMBER}|maintain {SPOKEN_NUMBER}knots", text)
         if speed and not plane.on_ground:
             self.speed_kt = float(_number(speed.group(1) or speed.group(2)))
+        elif "resume normal speed" in text or "no speed restrictions" in text:
+            self.speed_kt = None
         if "heading" in expect and not plane.on_ground:
             heading = float(expect["heading"])
             ours = station.airport is not None and station.airport.ident == self.destination.ident
@@ -828,11 +835,22 @@ class GateToGate:
         elif not plane.on_ground and station.kind == "tower" and self._ready_to_report_final():
             wanted = "Final"
         if wanted is None:
-            return None
+            return self._asks(station, issue, raw) if self.asks and not plane.on_ground else None
         calls = self._calls(station, issue, raw)
         if wanted not in calls:
             self.problem("no way forward", f"no '{wanted}' call offered by {station.callsign}", stop=True)
         return calls.get(wanted)
+
+    def _asks(self, station, issue, raw) -> dict | None:
+        """A request the pilot makes because it may: the first of `asks` on the engine's menu here, once a flight."""
+        if station.key not in self.engine.flight.contacted or len(self.asked) == len(self.asks):
+            return None
+        calls = self._calls(station, issue, raw)
+        for label in self.asks:
+            if label in calls and label not in self.asked:
+                self.asked.add(label)
+                return calls[label]
+        return None
 
     def _tune_own(self, *kinds: str) -> None:
         """The pilot tunes the airport's next station from the chart."""
@@ -1279,9 +1297,11 @@ class GateToGate:
 TURN_PAD_NM = 0.08  # where the pilot turns round at the end of a backtrack: 150 m in from the threshold
 
 
-def fly_full(db: AirportDB, shared: dict, origin_ident: str, destination_ident: str) -> tuple[list[tuple[str, str]], list[str]]:
+def fly_full(
+    db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, seed: int = 1, asks: bool = False
+) -> tuple[list[tuple[str, str]], list[str]]:
     """One flight from a stand at the origin to a stand at the destination: (problems as (kind, detail), radio work)."""
-    return GateToGate(db, shared, origin_ident, destination_ident).run()
+    return GateToGate(db, shared, origin_ident, destination_ident, seed, asks).run()
 
 
 def sweep_full(

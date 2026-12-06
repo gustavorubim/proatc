@@ -218,6 +218,7 @@ class Flight:
     question: object | None = None  # questions.Question: what a controller asked and the pilot has not answered
     off_route_since: float | None = None
     off_route_called: set[str] = field(default_factory=set)
+    shortcut_decided: bool = False  # whether a centre has looked, once, at giving this flight a shorter way
     on_track: set[str] = field(default_factory=set)  # the SID, STAR or route the aircraft has been on: only those are watched
     qnh_told: bool = False  # the destination's pressure was given with a descent to an altitude
     route_points: list | None = None  # the filed route, waypoint by waypoint; None until worked out

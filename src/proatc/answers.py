@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 
-from . import ifr
+from . import ifr, speeds
 from . import phraseology as say
 from .atis import (
     RUNWAY_CROSSWIND_KT,
@@ -26,6 +26,7 @@ from .atis import (
     uses_faa_style,
     wind_on_runway,
 )
+from .intents import Intent
 from .navdata import distance_nm
 from .procedures import choose_approach
 from .weather import from_snapshot
@@ -40,7 +41,8 @@ WORDS = {
     "request_descent": "lower", "request_direct": "direct", "request_hold": "holding", "request_deviation": "deviation",
     "request_approach": "approach", "request_visual": "visual approach", "request_diversion": "diversion",
     "request_flight_following": "radar service", "request_runway": "runway change", "report_leaving": "frequency change",
-    "request_weather": "weather information", "request_vectors": "vectors",
+    "request_weather": "weather information", "request_vectors": "vectors", "request_speed": "speed change",
+    "request_short_approach": "short approach",
 }  # fmt: skip
 # Which controller a request belongs to: the one to send the pilot to when this one cannot help.
 BELONGS = {
@@ -50,7 +52,8 @@ BELONGS = {
     "request_low_approach": "tower", "request_circuits": "tower", "request_special_vfr": "tower",
     "request_climb": "radar", "request_descent": "radar", "request_direct": "radar", "request_hold": "radar",
     "request_deviation": "radar", "request_approach": "radar", "request_visual": "radar", "request_diversion": "radar",
-    "request_flight_following": "radar", "request_vectors": "radar",
+    "request_flight_following": "radar", "request_vectors": "radar", "request_speed": "radar",
+    "request_short_approach": "radar",
 }  # fmt: skip
 NEAR_NM = 30  # the sim's weather at the aircraft stands for an airport's this close
 SHORT_RUNWAY_M = 1200  # shorter than this and well short of the airport's longest: not for an airliner
@@ -185,10 +188,14 @@ def _speed(engine, intent, station, issue, raw, variation) -> str:
     if arrival and arrival.speed_kt and _airborne(raw) and not flight.diverting:
         knots = say.digits(arrival.speed_kt)
         if arrival.stage in ("intercept", "procedure", "tower") and "lat" in raw:
-            if distance_nm(raw["lat"], raw["lon"], *arrival.threshold) <= 4.2:
-                return "no speed restrictions"  # the last one held only to four miles
+            until = arrival.speed_until_nm or speeds.USUAL_UNTIL_NM
+            if distance_nm(raw["lat"], raw["lon"], *arrival.threshold) <= until + 0.2:
+                return "no speed restrictions"  # the last one held only that far in
+            miles = speeds.NUMBER[until]
             return (
-                f"maintain {knots} knots until four mile final" if faa_for(station) else f"speed {knots} knots until four miles"
+                f"maintain {knots} knots until {miles} mile final"
+                if faa_for(station)
+                else f"speed {knots} knots until {miles} miles"
             )
         return f"maintain {knots} knots" if faa_for(station) else f"speed {knots} knots"
     return "no speed restrictions"
@@ -499,6 +506,13 @@ def unable(engine, station, raw, callsign, hello, faa: bool, intent=None):
     restriction = _unable_restriction(engine, intent, station, raw, callsign, hello, faa)
     if restriction:
         return restriction
+    arrival = flight.arrival
+    if intent is not None and intent.speed is not None and arrival and arrival.speed_kt and _airborne(raw):
+        # "Unable one six zero, we can give you one eight zero": it is the speed that cannot be flown, whatever else
+        # the instruction held. The rest of it stands, and is still to be read back.
+        relief = ifr.speed_request(engine, Intent("request_speed", speed=intent.speed), station, raw, callsign, hello)
+        if relief:
+            return relief
     pending = flight.pending if flight.pending and flight.pending_key == station.key else None
     if pending is None:
         # Read back a moment ago: still the instruction this station gave last, if it said nothing since.
@@ -545,6 +559,14 @@ def unable(engine, station, raw, callsign, hello, faa: bool, intent=None):
         return _reply(engine, f"{callsign}, {hello}roger, hold position")
     if "frequency" in expect and flight.next_frequency == expect["frequency"]:
         return _unable_handoff(engine, station, callsign, hello)  # a hand-off not made yet
+    # A speed on its own asks for no readback of a value, so it is not kept as an open instruction: it is what
+    # this controller said last.
+    last = text or flight.last_said.get(station.key, "")
+    if ifr.speed_said(last) and not expect.keys() & {"altitude", "heading"} and _airborne(raw):
+        # The instruction was a speed, or the approach clearance with one: it is the speed the pilot cannot fly.
+        relief = ifr.speed_request(engine, Intent("request_speed"), station, raw, callsign, hello)
+        if relief:
+            return relief
     landing_here = tower and flight.runway and flight.runway in {e for rw in station.airport.runways for e, _ in rw.ends()}
     if flight.phase == Phase.LANDING_CLEARED and _airborne(raw) and landing_here and "runway" in expect:
         flight.phase, flight.awaiting_landing = Phase.AIRBORNE, False
