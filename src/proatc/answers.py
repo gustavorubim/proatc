@@ -510,7 +510,9 @@ def unable(engine, station, raw, callsign, hello, faa: bool, intent=None):
     if intent is not None and intent.speed is not None and arrival and arrival.speed_kt and _airborne(raw):
         # "Unable one six zero, we can give you one eight zero": it is the speed that cannot be flown, whatever else
         # the instruction held. The rest of it stands, and is still to be read back.
-        relief = ifr.speed_request(engine, Intent("request_speed", speed=intent.speed), station, raw, callsign, hello)
+        relief = ifr.speed_request(
+            engine, Intent("request_speed", speed=intent.speed), station, raw, callsign, hello, unable=True
+        )
         if relief:
             return relief
     pending = flight.pending if flight.pending and flight.pending_key == station.key else None
@@ -564,7 +566,7 @@ def unable(engine, station, raw, callsign, hello, faa: bool, intent=None):
     last = text or flight.last_said.get(station.key, "")
     if ifr.speed_said(last) and not expect.keys() & {"altitude", "heading"} and _airborne(raw):
         # The instruction was a speed, or the approach clearance with one: it is the speed the pilot cannot fly.
-        relief = ifr.speed_request(engine, Intent("request_speed"), station, raw, callsign, hello)
+        relief = ifr.speed_request(engine, Intent("request_speed"), station, raw, callsign, hello, unable=True)
         if relief:
             return relief
     landing_here = tower and flight.runway and flight.runway in {e for rw in station.airport.runways for e, _ in rw.ends()}

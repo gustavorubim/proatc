@@ -9,6 +9,7 @@ at two five zero there (speeds.py has the measurements).
 import pytest
 
 from proatc import ifr, speeds
+from proatc import phraseology as say
 from proatc.intents import Intent
 from proatc.speeds import Pace
 from proatc.vectors import locate, miles_to_run
@@ -254,6 +255,105 @@ def test_no_short_approach_once_cleared_for_the_approach(world):  # noqa: F811
     engine, approach, first = arrive(world, flown(out(11, 2500), 190))
     refused = engine.handle(Intent("request_short_approach"), approach, ISSUE, flown(out(10, 2500), 180))
     assert refused.text == f"{CALLSIGN}, unable, continue the I L S approach runway two seven"
+
+
+class HighGround:
+    """A minimum sector altitude of 7,000 ft round an approach that is joined at 2,500 ft."""
+
+    def airport_safe_ft(self, ident):
+        return 7000
+
+    def grid_safe_ft(self, lat, lon):
+        return 6500
+
+    def position(self, *args):
+        return None
+
+
+def test_no_short_approach_over_high_ground_where_the_downwind_leg_is_far_above_the_joining_altitude(world):  # noqa: F811
+    # Found by the flights of a pilot who asks: at an airport in the mountains the downwind leg is flown at the sector
+    # altitude, 11,000 ft above the altitude final is joined at, and the long final is what gets the aircraft down. A
+    # short one took it over the threshold 5,300 ft up.
+    db, engine, _ = world
+    engine.navfix = HighGround()
+    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.cleared_ft = True, "EGXX", 9000
+    approach = db.station(124300, 51.0, 5.0)
+    abeam = flown(at(51.1, 5.4, feet=7000, heading=90), 240)
+    engine.handle(Intent("check_in"), approach, ISSUE, abeam)
+    engine.flight.pending = None
+    arrival = engine.flight.arrival
+    arrival.final_nm = 14
+    refused = engine.handle(Intent("request_short_approach"), approach, ISSUE, abeam)
+    assert refused.text == f"{CALLSIGN}, unable short approach due to terrain"
+    assert arrival.final_nm == 14 and not arrival.short
+
+
+def test_on_a_short_final_an_aircraft_still_far_above_the_joining_altitude_is_not_cleared(world):  # noqa: F811
+    # A short final may be joined inside where the glide path comes down to the joining altitude (here 6.9 miles
+    # out). Nothing said how high was too high there, and an aircraft thousands of feet up was cleared.
+    db, engine, _ = world
+    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.cleared_ft = True, "EGXX", 9000
+    approach = db.station(124300, 51.0, 5.0)
+    engine.handle(Intent("check_in"), approach, ISSUE, flown(at(51.1, 5.4, feet=9000, heading=90), 250))
+    engine.flight.pending = None
+    arrival = engine.flight.arrival
+    arrival.final_nm, arrival.speed_kt = 14, 180
+    engine.handle(Intent("request_short_approach"), approach, ISSUE, flown(at(51.1, 5.4, feet=9000, heading=90), 250))
+    engine.flight.pending = None
+    assert arrival.final_nm == 7 and arrival.stage == "downwind"
+    nearly_on_final = 51.0 + 0.5 / 60, 5.37 + 6.5 / 37.76  # half a mile north of the centreline, 6.5 miles out
+    reply = engine.tick(approach, ISSUE, flown(at(*nearly_on_final, feet=8000, heading=250), 180))
+    assert reply is None or "cleared" not in reply.text
+    assert arrival.stage == "downwind"  # it flies on: its height decides how long its final is
+    down = engine.tick(approach, ISSUE, flown(at(*nearly_on_final, feet=2600, heading=250), 180))
+    assert "cleared I L S approach runway two seven" in down.text
+
+
+def test_normal_speed_is_not_given_on_the_base_leg_but_a_pilot_who_is_unable_is_not_held_to_it(world):  # noqa: F811
+    engine, approach, raw = slowed(world)
+    engine.flight.pending = None
+    engine.tick(approach, ISSUE, flown(at(51.1, 5.75, feet=3500, heading=90), 220))  # the base turn
+    engine.flight.pending = None
+    arrival = engine.flight.arrival
+    assert arrival.stage == "base" and arrival.speed_kt
+    held = say.digits(arrival.speed_kt)
+    on_base = flown(at(51.08, 5.75, feet=3200, heading=180), 215)
+    assert "Request normal speed" not in [item["label"] for item in engine.suggestions(approach, ISSUE, on_base)]
+    refused = engine.handle(Intent("request_speed"), approach, ISSUE, on_base)
+    assert refused.text == f"{CALLSIGN}, unable, maintain {held} knots for the turn onto final"
+    assert arrival.speed_kt and not arrival.speed_free
+    # Unable to fly it is another matter: no controller holds a pilot to a speed the aircraft cannot fly.
+    engine.flight.pending = None
+    assert engine.handle(Intent("unable", speed=240), approach, ISSUE, on_base).text == f"{CALLSIGN}, roger, resume normal speed"
+    assert arrival.speed_free
+
+
+def test_normal_speed_is_not_given_to_an_aircraft_that_is_high_for_the_miles_it_has_left(world):  # noqa: F811
+    # Slowing down is how it gets down: a flight in the mountains given its speed back with the approach clearance,
+    # 3,700 ft above what it could lose, crossed the threshold 1,000 ft up.
+    engine, approach, raw = slowed(world)
+    engine.flight.pending = None
+    high = {
+        **raw,
+        "elevation_m": 12000 * 0.3048,
+    }  # thirty miles to run on the pattern: a three degree path is near 9,600 ft there
+    refused = engine.handle(Intent("request_speed"), approach, ISSUE, high)
+    assert refused.text == f"{CALLSIGN}, unable, maintain two two zero knots for the descent"
+    assert engine.flight.arrival.speed_kt == 220 and not engine.flight.arrival.speed_free
+    assert engine.handle(Intent("request_speed"), approach, ISSUE, raw).text == f"{CALLSIGN}, roger, resume normal speed"
+
+
+def test_its_own_speed_lapses_for_an_aircraft_that_becomes_high_for_the_miles_it_has_left(world):  # noqa: F811
+    # Given normal speed 44 miles out, a flight into an airport under a volcano was cleared for the approach from the
+    # sector altitude, 3,800 ft above what it could lose, at 290 knots: 900 ft up over the threshold.
+    engine, approach, raw = slowed(world)
+    engine.flight.pending = None
+    assert engine.handle(Intent("request_speed"), approach, ISSUE, raw).text == f"{CALLSIGN}, roger, resume normal speed"
+    arrival = engine.flight.arrival
+    # (stage, miles to run, height above the airport): on a three degree path, 28 miles is 9,000 ft.
+    assert ifr._speed(arrival, "downwind", raw, False, 28, 9500) is None and arrival.speed_free
+    assert ifr._speed(arrival, "downwind", raw, False, 28, 12000) == "reduce speed two two zero knots"
+    assert not arrival.speed_free and arrival.speed_kt == 220
 
 
 # ---- a shorter way, unasked -------------------------------------------------------

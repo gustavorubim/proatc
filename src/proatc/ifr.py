@@ -44,6 +44,7 @@ from .procedures import (
 )
 from .vectors import (
     CLOSE_NM,
+    DESCENT_FT_PER_NM,
     FINAL_NM,
     GLIDE_FT_PER_NM,
     Vector,
@@ -122,6 +123,7 @@ JOIN_NM = (9, 10, 10, 11, 12, 13, 14, 16, 18)
 FINAL_MAX_NM = 30  # but never so close in that the joining altitude is above a three degree path, up to this
 EXTEND_UP_TO_NM = 8  # a downwind leg is extended at most this far beyond the usual base turn
 SHORT_FINAL_NM = 6  # a short approach asked for joins final no closer in than this
+SHORT_PATTERN_ABOVE_FT = 1000  # no short approach where the downwind leg is flown more than this above the joining altitude
 SHORT_PROMISED_ABOVE_FT = 1500  # a length of final is said only to an aircraft this near the joining altitude
 SHORTCUT_CHANCE = 0.5  # of the flights with a shorter way to give, how many are given it
 SHORTCUT_TURN_DEG = 25  # a shortcut turns the aircraft no more than this
@@ -857,9 +859,13 @@ def _weather_allows(issue, visibility_sm: float, ceiling_ft: float) -> bool:
 
 def _speed(arrival: Arrival, stage: str, raw: dict, faa: bool, to_run_nm: float, above_ft: float) -> str | None:
     """Speed control as the aircraft is brought onto final: by the miles it still has to fly and its height above
-    the airport (speeds.py), not by the leg it is on. Not said if already that slow, or to a pilot given its own."""
+    the airport (speeds.py), not by the leg it is on. Not said if already that slow, or to a pilot given its own who is not high for its miles."""
     if arrival.speed_free:
-        return None
+        if above_ft <= to_run_nm * speeds.PATH_FT_PER_NM + speeds.HIGH_BY_FT:
+            return None
+        # Given its own speed, and now high for the miles it has left: slowing down is how it gets down, and it is
+        # slowed like anyone else. Asked for then, its own speed would have been refused.
+        arrival.speed_free = False
     until = None
     if stage == "intercept":
         target, until = speeds.cleared(arrival.pace, to_run_nm)
@@ -959,6 +965,12 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     # is too high, and the approach's own altitude waits inside the circle. At the approach's own altitude it is the
     # approach as published over high ground, flown as it is.
     high = vector.stage == "intercept" and (excess > 0 if excess is not None else raised)
+    if excess is None and arrival.short and vector.stage == "intercept" and not raised:
+        # A short final may be joined inside where the glide path comes down to the joining altitude, and then nothing
+        # above says how high is too high. An aircraft that cannot even be down at that altitude where it would join
+        # final is too high for it: it flies on, and its height decides how long its final is.
+        to_join = math.hypot(position.along_nm - joins_at(position), position.cross_nm)
+        high = feet - vector.altitude_ft > to_join * DESCENT_FT_PER_NM
     # Held at the floor, the aircraft would meet the glide path far out (7,800 ft is on it 24 miles from the runway),
     # where no glideslope is received: it flies level through the path and is high from there on. The approach is
     # not cleared from the floor. It waits for the circle, and the descent to the approach's own altitude.
@@ -1365,11 +1377,26 @@ def speed_said(text: str) -> bool:
     return "reduce speed" in text or " knots until " in text
 
 
-def speed_request(engine, intent, station, raw, callsign, hello):
+def _speed_needed(arrival: Arrival, airport: Airport, raw: dict) -> str | None:
+    """Why a speed given for the approach is not taken off for the asking: the aircraft is on its base leg, about to
+    be turned onto final, or it is high for the miles it has left, and slowing down is how it gets down."""
+    if arrival.stage == "base":
+        return "for the turn onto final"
+    if arrival.stage != "tower" and "lat" in raw:
+        position = locate(raw["lat"], raw["lon"], arrival.threshold, arrival.course_true)
+        to_run = miles_to_run(position, arrival.final_nm, arrival.stage)
+        if _feet(raw) - airport.elev_ft > to_run * speeds.PATH_FT_PER_NM + speeds.HIGH_BY_FT:
+            return "for the descent"
+    return None
+
+
+def speed_request(engine, intent, station, raw, callsign, hello, unable: bool = False):
     """'Request high speed', 'request normal speed', 'unable one six zero knots', 'request to slow down'.
 
     Slowing down is the pilot's own to do when no speed is being held, and is given. A speed assigned for the
     approach is taken off when nobody is on final ahead; with traffic there, it stands, and the pilot is told why.
+    So it does on the base leg and for an aircraft that is high for its miles, where the speed is what the turn onto
+    final or the descent needs; a pilot who is `unable` to fly it is not held to it.
     More than two five zero knots below ten thousand feet is refused where the rules do not let a controller give it."""
     flight, faa = engine.flight, _faa(station)
     lead = f"{hello}{_contact_word(faa)}, " if hello else ""
@@ -1388,6 +1415,9 @@ def speed_request(engine, intent, station, raw, callsign, hello):
         if _traffic_on_final(engine, mine, station.airport, raw):
             knots = say.digits(given)
             return _reply(engine, f"{callsign}, {lead}unable, traffic ahead on final, maintain {knots} knots")
+        needed = None if unable else _speed_needed(mine, station.airport, raw)
+        if needed:
+            return _reply(engine, f"{callsign}, {lead}unable, maintain {say.digits(given)} knots {needed}")
         mine.speed_free, mine.speed_kt, mine.speed_until_nm = True, None, None
         return _reply(engine, f"{callsign}, {lead}roger, resume normal speed")
     fast = intent.speed is None or intent.speed > speeds.USUAL_KT
@@ -1407,6 +1437,11 @@ def _short_approach(engine, station, issue, raw, variation, callsign, lead: str)
         return _reply(engine, f"{callsign}, {lead}unable, continue the {arrival.words()}")
     if arrival.hold or arrival.unavailable:
         return _reply(engine, f"{callsign}, {lead}unable short approach")
+    safe = (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0
+    if pattern_ft(arrival.platform_ft, safe) > arrival.platform_ft + SHORT_PATTERN_ABOVE_FT:
+        # High ground: the downwind leg is flown far above the altitude final is joined at, and the miles of a long
+        # final are what gets the aircraft down from there. None of them are given away.
+        return _reply(engine, f"{callsign}, {lead}unable short approach due to terrain")
     # No closer than a three degree path from the joining altitude allows: closer in, the path is below it.
     shortest = max(SHORT_FINAL_NM, math.ceil((arrival.platform_ft - airport.elev_ft) / 320))
     if _traffic_on_final(engine, arrival, airport, raw):
@@ -2221,7 +2256,7 @@ def suggestions(engine, station, raw, add, callsign) -> None:
         vectoring = arrival is not None and arrival.stage in ("descend", "downwind", "base") and not arrival.hold
         if vectoring and not arrival.short and not arrival.unavailable:
             add("Request short approach", "request short approach", "request_short_approach")
-        if arrival and arrival.speed_kt and not arrival.speed_free and arrival.stage != "tower":
+        if arrival and arrival.speed_kt and not arrival.speed_free and arrival.stage not in ("base", "tower"):
             add("Request normal speed", "request normal speed", "request_speed")
         if (flight.go_arounds or (arrival and arrival.unavailable)) and plan and plan.alternate:
             add(f"Divert to {plan.alternate}", f"request diversion to {plan.alternate}", "request_diversion",
