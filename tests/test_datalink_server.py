@@ -105,10 +105,12 @@ def test_half_a_request_holds_up_nobody(plain):
 )
 def test_nonsense_on_the_secure_port_is_not_taken_for_a_refused_certificate(secure, sent):
     with socket.create_connection(("127.0.0.1", secure.server_address[1]), timeout=5) as client:
-        if sent:
-            client.sendall(sent)
-        client.shutdown(socket.SHUT_WR)
         try:
+            # The server may hang up as soon as it has seen enough. macOS then refuses the shutdown itself ("socket
+            # is not connected", seen once in CI): the nonsense was delivered all the same.
+            if sent:
+                client.sendall(sent)
+            client.shutdown(socket.SHUT_WR)
             while client.recv(4096):
                 pass
         except OSError:
