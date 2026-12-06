@@ -68,6 +68,7 @@ The "CI passed" job prints whether macOS was checked. Have it back as soon as th
 | Datalink | `tests/test_datalink.py`, `tests/test_datalink_aircraft.py`, `tests/test_certificate.py` | What an aircraft may ask, the written answers, wilco and unable, a hand-off written and followed in the timed radio; the server answers only the aircraft; the X-Plane script against stand-in datarefs; the hosts file keeps everything else in it; the ToLiss's https answered with a certificate for Hoppie's names only, an untrusting aircraft noticed; on Windows, the authority trusted and taken out again in a store of the test's own, another program's left alone | That the Zibo and the ToLiss accept the wording, and that the ToLiss (WinHTTP) accepts the certificate: only a flight with each shows it. The administrator's step itself (hosts file and Windows' trusted authorities) runs only when a person presses Connect |
 | Datalink, hardened | `tests/test_datalink_protocol.py`, `tests/test_datalink_requests.py`, `tests/test_datalink_flights.py`, `tests/test_datalink_server.py` | Thousands of random requests, sensible and not, are each answered with messages the Zibo's script can read, numbered after the last; a station name, a message number or a weather request cannot break a message; the standard CPDLC downlink messages are each read as the request they are, or as none, and answered once; every golden line is written in figures; whole flights across the made-up world are worked by text, logged on to every centre, every written level and hand-off wilco'd with nothing left waiting; every airport gives its clearance by CPDLC and by telex, or says plainly it cannot; many aircraft at once lose no message, an idle or half-sent connection holds up nobody, nonsense on the secure port is not taken for a refused certificate, TLS older than 1.2 is refused | The same as above: the aircraft's own acceptance of each wording is shown only in a flight |
 | Real-world traffic | `tests/test_real_traffic.py`, `tests/test_fitting.py`, `tests/test_traffic_view.py`, `proatc traffic show` | The feed is read, aged and rationed as written; each rule that fits the flight in among real aircraft; with it off, every answer is as before | A live feed over a whole flight; a plugin drawing the same aircraft in the sim |
+| Speed on the way in, and what a pilot may ask | `tests/test_arrival_pace.py` | No speed below two five zero high above the airport; 220 or 210, then 180, by the miles still to fly; the speed that comes with the approach clearance; the same seed slows a flight at the same mile, another seed at another, always inside the measured range; normal speed asked, given or refused with the reason; "unable" to a speed; normal speed refused on the base leg and to an aircraft high for its miles, while "unable" is still honoured; a short approach given, limited by height, refused once cleared, with a real aircraft on final or over high ground, and no clearance on a short final from far above the joining altitude; the centre's shortcut given once, on the route, and not to an aircraft off it | Whether the pace feels right in the sim: the figures come from real arrivals, the flying was not done by a person |
 | Runways from real traffic | `tests/test_real_runways.py` | An aircraft is read as landing or leaving a runway only on its centreline, low and going the right way; two decide the runway against the wind, one only with it; the real ATIS comes first; the destination is asked about from far out and counted against the day's requests | Live aircraft over a whole flight. Compared once with the real ATIS at ten large US airports (70 aircraft, no runway misread) |
 | Real aircraft on the frequency | `tests/test_party_line.py` | Each call a station makes to a real aircraft, once, when it is seen to act; nothing on a frequency just tuned; the user's own flight never spoken to; a quiet sky is quiet | How it sounds over a whole flight; whether selected headings are a vector as often as assumed |
 | Flight review | `tests/test_flight_review.py`, `proatc review` | Each finding on a made-up flight that has the fault, and not on the ordinary flights that look like it; the anonymous copy holds no callsign and no secret | That nothing else is odd in a flight: it finds what it was taught to find |
@@ -311,7 +312,19 @@ uv run proatc verify-flights --full --flights 300
 uv run proatc verify-flights --full --show KBOS-KIAD
 ```
 
-Both ends of each flight have a tower that controls traffic (not an information service). In CI, `tests/test_world_full.py` flies 24 flights gate to gate across test_world's made-up world (about 20 seconds), with taxiway networks and stands added to half its towered airports, a short runway that the way to the main one crosses, and published procedures at one airport. `PROATC_STRESS=1` flies every pair, 278 flights. `tests/test_gate.py` holds a test for each fault below.
+The same flights with another pace on the way in (`--seed`: where the arrival is slowed, and the speed it is held to on final, are drawn from it), and flown by a pilot who asks for a short approach and for normal speed as soon as each is offered (`--asks`):
+
+```bash
+uv run proatc verify-flights --full --flights 1000 --seed 2
+```
+
+```bash
+uv run proatc verify-flights --full --flights 1000 --asks
+```
+
+Run them one after another: several at once take longer in all than each alone (about eight minutes for 1,000 flights).
+
+Both ends of each flight have a tower that controls traffic (not an information service). In CI, `tests/test_world_full.py` flies 24 flights gate to gate across test_world's made-up world (about 20 seconds), and the same 24 again with other seeds and the pilot who asks, with taxiway networks and stands added to half its towered airports, a short runway that the way to the main one crosses, and published procedures at one airport. `PROATC_STRESS=1` flies every pair, 278 flights. `tests/test_gate.py` holds a test for each fault below.
 
 Engine faults found, all fixed as general rules:
 
@@ -430,6 +443,19 @@ Flights without mistakes are as before: 52 of 1,000 with a problem gate to gate 
 After the date-line and UHF fixes: 47 of 1,000 gate to gate, 0 of 1,000 from the climb on, and 13 of 300 with mistakes. The five gate-to-gate flights fixed, and no other changed: two across the date line, which were sent to a tower the model aircraft could not find (PAGX-UHPX, UHMK-PABV), and three handed to a military UHF frequency listed before the VHF one, whose readback was refused (LIED-EGNJ, Cagliari Approach 372.425; LFPO-EBCV, Brussels Approach 369.2; KBTV-KEGI, Burlington Departure 278.8). A civil aircraft is now sent only to the airband, 118.000 to 136.975.
 
 Not fixed, with or without mistakes: no taxi route (CYUL-KFAR, SIAQ-SBPJ), no way to land (SAVS-SCEL, ZWTC-VNDH), a taxi route that does not reach its stand (ZLHZ-RCPO, WBMU-VTBU), a crossing not given (UKKT-XED08), and an intercept too high (TKPK-SKGB).
+
+With arrivals slowed by their miles to run, the pilot's requests and the centre's shortcut (0.39): 48 of 1,000 gate to gate, against 47 on 0.38 flown on the same flights and data; 0 of 1,000 from the climb on and 13 of 300 with mistakes, as before. The one flight more joins final 1,172 ft above the path beyond the sector altitude's circle, in high terrain (VTUV-RPLC): the kind listed above as not fixed, and one that changes with the speed the aircraft is turned in at. With `--seed 2` it is 47 (VTUV-RPLC in, LTAL-UBBN out) and with `--seed 3` 48 (those two, and UERO-UOOO, whose taxi route does not reach the other stand that seed gives it).
+
+Flown by the pilot who asks (`--asks`): 48 with seed 1 and 47 with seed 2, the same flights as without the asking. The first run of it had 52. The four more were all at airports in high terrain, and each was a request that should not have been given as it was; fixed as rules, each with a test in `tests/test_arrival_pace.py`:
+
+| Fault | Rule now |
+| --- | --- |
+| A short approach given where the downwind leg is flown at the sector altitude, 11,000 ft above the altitude final is joined at: the long final was what got the aircraft down (LTFH-URMN, over the threshold at 6,800 ft, 5,300 ft up; SVVG-SKIB) | No short approach where the downwind leg is flown more than 1,000 ft above the joining altitude: "unable short approach due to terrain" |
+| On a short final, joined inside where the glide path comes down to the joining altitude, nothing said how high was too high: cleared at 14,000 ft, ten miles out (LTFH-URMN) | Not cleared from where it could not be down at the joining altitude by the time it joins; it flies on, and its height decides how long final is |
+| Normal speed given on the base leg, or with the approach clearance, to an aircraft thousands of feet above what it could lose (SA7Q-SLTJ, SVVG-SKIB) | Refused on the base leg ("for the turn onto final") and to an aircraft more than 1,000 ft above a three degree path for its miles ("for the descent"). "Unable" to a speed is still honoured |
+| Given its own speed 44 miles out, then cleared from the sector altitude at 290 knots (LGKS-LICC, 900 ft over the threshold) | Its own speed lapses once the aircraft is high for its miles: it is slowed like anyone else |
+
+Not flown by these runs: arrivals (STARs) and the centre's shortcut, because the sweeps' flights are filed direct. Those were tried on real navigation data and on the author's own recorded flights instead: 40 flights replayed on 0.38 and on 0.39 with no exception, the answers differing only in the speeds and in a descent that was missing (an arrival whose only restriction is a speed limit, `tests/test_procedures.py`).
 
 ## Real-world traffic
 

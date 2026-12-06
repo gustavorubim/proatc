@@ -374,13 +374,15 @@ def cmd_verify_data(config, count: int) -> int:
     return 1 if report.failures else 0
 
 
-def cmd_verify_flights(config, count: int, show: str | None, full: bool = False, mistakes: int | None = None) -> int:
+def cmd_verify_flights(
+    config, count: int, show: str | None, full: bool = False, mistakes: int | None = None, seed: int = 1, asks: bool = False
+) -> int:
     from .flights import fly, pick_flights, shared_data, sweep_flights
     from .navdata import AirportDB
 
     db = AirportDB.open(config.sim.xplane_path)
     if full or mistakes is not None:
-        return _verify_full(db, count, show, mistakes)
+        return _verify_full(db, count, show, mistakes, seed, asks)
     if show:
         problems, said = fly(db, shared_data(db), *show.upper().split("-")[:2])
         print("\n".join(said))
@@ -391,16 +393,18 @@ def cmd_verify_flights(config, count: int, show: str | None, full: bool = False,
     return 1 if report.failures else 0
 
 
-def _verify_full(db, count: int, show: str | None, mistakes: int | None = None) -> int:
+def _verify_full(db, count: int, show: str | None, mistakes: int | None = None, seed: int = 1, asks: bool = False) -> int:
     """Gate to gate: clearance, taxi, takeoff, the climb, the cruise, the approach, landing and taxi to a stand.
-    `mistakes`: by a pilot who makes one or two mistakes a flight, chosen from this seed."""
+    `mistakes`: by a pilot who makes one or two mistakes a flight, chosen from this seed. `seed`: the engine's, which
+    decides what differs between two flights of the same pair (where the arrival is slowed, how long its final is). `asks`: by a pilot who also asks for a short approach
+    and for normal speed, once each."""
     from functools import partial
 
     from .flights import fly_full, full_summary, pick_flights, shared_data, sweep_full
     from .mistakes import fly_mistaken, mistakes_summary
 
     sys.stdout.reconfigure(errors="replace")  # station names in any language, to a console that may not have them
-    fly = fly_full if mistakes is None else partial(fly_mistaken, seed=mistakes)
+    fly = partial(fly_full, seed=seed, asks=asks) if mistakes is None else partial(fly_mistaken, seed=mistakes)
     if show:
         problems, said = fly(db, shared_data(db), *show.upper().split("-")[:2])
         print("\n".join(said))
@@ -572,6 +576,14 @@ def main() -> int:
         "--mistakes", type=int, nargs="?", const=1, metavar="SEED",
         help="gate to gate, by a pilot who makes one or two mistakes a flight, the same ones for the same seed",
     )  # fmt: skip
+    flights.add_argument(
+        "--seed", type=int, default=1,
+        help="with --full: the engine's seed, for the same flights with another final, another pace on the way in",
+    )  # fmt: skip
+    flights.add_argument(
+        "--asks", action="store_true",
+        help="with --full: the pilot also asks for a short approach and for normal speed, once each, where offered",
+    )  # fmt: skip
     real = sub.add_parser("traffic", help="real-world traffic: save a few minutes of it, or look at a saved feed")
     real_sub = real.add_subparsers(dest="action", required=True)
     record = real_sub.add_parser("record", help="save the real aircraft around an airport to a file (asks adsb.lol)")
@@ -640,7 +652,7 @@ def main() -> int:
             right, total, _ = bench_intents(Controller(config.llm, key))
             return 0 if right >= total * 0.9 else 1
         if args.command == "verify-flights":
-            return cmd_verify_flights(config, args.flights, args.show, args.full, args.mistakes)
+            return cmd_verify_flights(config, args.flights, args.show, args.full, args.mistakes, args.seed, args.asks)
         if args.command == "verify-data":
             return cmd_verify_data(config, args.airports)
         if args.command == "airport":

@@ -131,6 +131,25 @@ def test_every_flight_across_the_world_goes_from_stand_to_stand(full_world):
     assert not failed, f"{len(failed)} flights had a problem:\n" + "\n".join(failed[:6])
 
 
+def test_the_flights_go_as_well_with_another_pace_and_a_pilot_who_asks(full_world):
+    # Another seed: the arrival is slowed at other miles and held to another speed on final. And a pilot who asks for
+    # a short approach and for normal speed as soon as each is offered, and is turned in and left to its own speed.
+    db, shared, pairs, taxied = full_world
+    failed: list[str] = []
+    asked = granted = 0
+    for number, (origin, destination) in enumerate(sample(pairs)):
+        problems, said = fly_full(db, shared, origin, destination, seed=2 + number % 3, asks=True)
+        text = "\n".join(said)
+        asked += "request short approach" in text
+        granted += "roger, short approach" in text
+        if problems:
+            failed.append(f"{origin}-{destination}: " + "\n    ".join(f"{kind}: {detail}" for kind, detail in problems[:3]))
+        elif not said[-1].endswith("parked"):
+            failed.append(f"{origin}-{destination}: ended '{said[-1]}'")
+    assert not failed, f"{len(failed)} flights had a problem:\n" + "\n".join(failed[:6])
+    assert asked >= 5 and granted >= 1  # it was asked on many flights, and given on some
+
+
 def test_a_flight_between_taxied_airports_crosses_a_runway_and_flies_the_published_approach(full_world):
     db, shared, pairs, taxied = full_world
     origin = next(a for a, b in pairs if b == WITH_PROCEDURES and a in taxied)

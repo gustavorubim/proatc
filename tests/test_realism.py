@@ -93,6 +93,9 @@ def test_downwind_is_extended_for_traffic_on_final(tmp_path):
     other_on_final = (51.0, 5.53, 2200.0, 270.0, False)  # six miles out on the I L S
     held = engine.tick(approach, ISSUE, with_traffic(turning_point, other_on_final))
     assert held.text == f"{CALLSIGN}, extending your downwind for traffic on final, I will call your base turn"
+    # Held out there, with the miles to run it is slowed at: the speed, on its own. Then nothing more.
+    slowed = engine.tick(approach, ISSUE, with_traffic(turning_point, other_on_final))
+    assert slowed.text.startswith(f"{CALLSIGN}, reduce speed two ") and slowed.text.endswith(" zero knots")
     assert engine.tick(approach, ISSUE, with_traffic(turning_point, other_on_final)) is None  # said once
     base = engine.tick(approach, ISSUE, with_traffic(turning_point))
     assert "heading one eight zero" in base.text and engine.flight.arrival.stage == "base"

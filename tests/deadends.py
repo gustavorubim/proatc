@@ -111,6 +111,7 @@ AIR_ONLY = {
     "inbound", "position_report", "request_climb", "request_descent", "established", "request_direct", "request_hold",
     "cancel_hold", "request_deviation", "clear_of_weather", "request_approach", "request_visual", "request_diversion",
     "request_transit", "request_low_approach", "request_touch_and_go", "going_around", "cancel_flight_following",
+    "request_speed", "request_short_approach",
 }  # fmt: skip
 # Said only in particular circumstances: an emergency to cancel, a hold to leave, a blind call to other traffic.
 SITUATIONAL = {"cancel_emergency", "cancel_hold", "clear_of_weather", "cancel_flight_following", "traffic_call", "other"}

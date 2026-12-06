@@ -69,6 +69,14 @@ INTENTS = {
     ),
     "negative": "answers no to a question the controller asked: negative, not following it, not able yet",
     "request_vectors": "asks for radar vectors or a heading: back to the route or the procedure, to final, or to the airport",
+    "request_speed": (
+        "asks about the speed it flies: to keep its speed up, for high speed, normal speed, its own speed or no speed "
+        "restriction, or to slow down or reduce speed (set speed when a number of knots is said); also unable to fly "
+        "an assigned speed"
+    ),
+    "request_short_approach": (
+        "being vectored to land, asks for a short approach, short vectors, a shorter final, or an early turn to base or to final"
+    ),
     "other": "anything else",
 }
 # What a request for information, or a "say again", can be about.
@@ -94,6 +102,7 @@ FIELDS_TEMPLATE = """Keys:
 - "position": one of "downwind", "base", "final", or null
 - "altitude": the altitude or level the pilot was CLEARED to or asks for, in feet as a number ("flight level two four zero" is 24000, "six thousand" is 6000), not the altitude being passed; or null
 - "heading": a heading said, as a number of degrees, or null
+- "speed": a speed in knots the pilot asks for or reads back, as a number ("two one zero knots" is 210), or null
 - "direction": "left" or "right" for a requested deviation, or null
 - "fix": the waypoint or navaid of a "direct to" request, as its identifier in capital letters (e.g. "BIBAX"), or null
 - "service": for a radar service request, "basic", "traffic" or "deconfliction" if one of those is named, else null
@@ -136,6 +145,7 @@ class Intent:
     touch_and_go: bool = False
     altitude: float | None = None
     heading: float | None = None
+    speed: float | None = None  # knots
     fix: str | None = None
     direction: str | None = None
     approach: str | None = None
@@ -236,7 +246,7 @@ def _clean(data: dict) -> Intent:
             "initial approach fix": "transition", "initial fix": "transition", "iaf": "transition", "vectors": "transition",
             "approach transition": "transition", "join": "transition"}.get(item, item)  # fmt: skip
     intent.item = item if item in ITEMS else None
-    for key, low, high in (("altitude", 0, 60000), ("heading", 0, 360)):
+    for key, low, high in (("altitude", 0, 60000), ("heading", 0, 360), ("speed", 60, 400)):
         try:
             value = float(data[key]) if key in data else None
         except (TypeError, ValueError):
