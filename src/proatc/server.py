@@ -574,6 +574,7 @@ class AppServer:
         self.session.download_models = True
         self.clients: set = set()
         self.backlog: deque = deque(maxlen=BACKLOG)
+        self._loading: dict | None = None  # the last loading percentage sent
         self.lock = threading.Lock()
         self._last_state = ""
         self._reported: set[str] = set()  # faults in the window's state already said, each said once
@@ -604,11 +605,24 @@ class AppServer:
     # ---- outgoing -----------------------------------------------------------
 
     def emit(self, event: dict) -> None:
-        if event.get("type") != "tx":
+        if event.get("type") == "loading":
+            self._loading = event  # a window that opens later is told only how far start-up is now
+        elif event.get("type") != "tx":
             self.backlog.append(event)
         self._broadcast(json.dumps(event), None if event.get("type") in PRIVATE_EVENTS else json.dumps(event))
         if event.get("type") in ("status", "error", "info"):
             print(event["text"].strip(), flush=True)  # also in the engine's own log
+
+    def _flush(self, timeout: float = 2.0) -> None:
+        """Wait, a little, for what waits to be sent to every window to have gone: the engine is about to stop."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            with self.lock:
+                waiting = any(not outbox.queue.empty() for outbox in self._outbox.values())
+            if not waiting:
+                break
+            time.sleep(0.05)
+        time.sleep(0.1)  # the last one may still be on its way out
 
     def _to(self, connection, event: dict) -> bool:
         """An answer for one window only, and not kept for windows that open later. False when it has gone, or
@@ -772,6 +786,8 @@ class AppServer:
                 for event in list(self.backlog):
                     if not (remote and event.get("type") in PRIVATE_EVENTS):
                         outbox.put(json.dumps(event))
+                if self._loading:
+                    outbox.put(json.dumps(self._loading))
                 last = self._last_remote_state if remote else self._last_state
                 if last:
                     outbox.put(last)
@@ -1108,7 +1124,13 @@ class AppServer:
             except ValueError as error:
                 self.emit({"type": "error", "text": str(error)})
         try:
-            self.session.load()
+            try:
+                self.session.load()
+            except Exception as error:
+                # The window shows a loading bar, not the engine's lines: what stopped it is said in plain words.
+                self.emit({"type": "error", "text": f"Pro ATC could not start: {str(error) or type(error).__name__}"})
+                self._flush()
+                raise
             self.session.run_forever()
         finally:
             self.set_remote(False)

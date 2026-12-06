@@ -30,7 +30,7 @@ JOURNALS_KEPT = 40  # runs of the app whose journal is kept
 JOURNAL_NAME = "session-{:%Y%m%d-%H%M%S}.jsonl"
 WITH_CONTEXT = ("pilot", "atc", "atis", "understood", "silent", "info", "error", "coach")
 # The sound check's prompts are not kept: its outcome is written once, as a `sound_check` note.
-SKIPPED = ("tx", "timings", "status", "settings", "log_saved", "chatter", "debrief", "capture", "phrase", "sound_check",
+SKIPPED = ("tx", "timings", "loading", "settings", "log_saved", "chatter", "debrief", "capture", "phrase", "sound_check",
            "report_saved", "flight_review", "flight_shared")  # fmt: skip
 HIDDEN = "[hidden]"
 SECRETS_RECHECK_S = 10.0  # the key or the username may be changed in the app

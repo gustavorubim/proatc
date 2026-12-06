@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Callable
+from fnmatch import fnmatch
+
 import numpy as np
 
 from .config import MODELS_DIR, Stt
@@ -36,6 +40,87 @@ def _add_nvidia_dlls() -> None:
 # The commit of each speech model the app has been tested with, on Hugging Face. Another model name is fetched as
 # it is now.
 REVISIONS = {"small.en": "d1d751a5f8271d482d14ca55d9e2deeebbae577f"}
+# The files faster-whisper takes from a model's repository (faster_whisper.utils.download_model).
+MODEL_FILES = ("config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*")
+
+
+def _repository(name: str) -> str | None:
+    """The Hugging Face repository of a model name, or None for a folder on this computer."""
+    if os.path.isdir(name):
+        return None
+    if "/" in name:
+        return name
+    from faster_whisper.utils import _MODELS
+
+    return _MODELS.get(name)
+
+
+def _expected_bytes(repository: str, revision: str | None) -> int:
+    """The size of the files faster-whisper takes from the repository, or 0 when the hub does not say."""
+    try:
+        from huggingface_hub import HfApi
+
+        info = HfApi().model_info(repository, revision=revision, files_metadata=True)
+        return sum(
+            file.size or 0 for file in info.siblings or [] if any(fnmatch(file.rfilename, pattern) for pattern in MODEL_FILES)
+        )
+    except Exception:
+        return 0
+
+
+def fetch(settings: Stt, progress: Callable[[float], None]) -> bool:
+    """Download the speech-to-text model when it is not on this computer yet, telling `progress` how much of it is
+    on disk (0 to 1) as it arrives. False when there was nothing to fetch. Loading the model (`SpeechToText`) would
+    fetch it too, but says nothing while it does: on a first run that is minutes."""
+    from faster_whisper.utils import download_model
+
+    repository = _repository(settings.model)
+    revision = REVISIONS.get(settings.model)
+    if repository is None:
+        return False
+    try:
+        download_model(settings.model, local_files_only=True, cache_dir=str(MODELS_DIR / "whisper"), revision=revision)
+        return False
+    except Exception:
+        pass  # not downloaded yet (or the name is wrong, which the download says)
+    import huggingface_hub
+    from tqdm import tqdm
+
+    expected = _expected_bytes(repository, revision)
+    # snapshot_download (huggingface_hub 2.x) keeps two byte counts: what has arrived from the network, many times a
+    # second, and what is written to disk, in large pieces. The bar follows whichever is further on.
+    counted = {"arrived": 0, "written": 0}
+    written_bar: list = []  # its total grows by each file's size as the file starts
+
+    class Counted(tqdm):
+        """Stands in for snapshot_download's progress bars: shows nothing, and passes on the bytes counted."""
+
+        def __init__(self, *args, **kwargs):
+            kwargs["disable"] = True
+            desc = str(kwargs.get("desc", "")) if kwargs.get("unit") == "B" else ""
+            self.kind = "written" if desc.startswith("Reconstructing") else "arrived" if desc.startswith("Downloading") else None
+            super().__init__(*args, **kwargs)
+            if self.kind == "written":
+                written_bar.append(self)
+
+        def update(self, n=1):
+            if self.kind and n:
+                counted[self.kind] += n
+                # Until every file has started, the hub's own sum is the whole.
+                whole = max(expected, max((bar.total or 0 for bar in written_bar), default=0))
+                if whole:
+                    progress(max(counted["arrived"], counted["written"]) / whole)
+            return super().update(n)
+
+    huggingface_hub.snapshot_download(
+        repository,
+        allow_patterns=list(MODEL_FILES),
+        cache_dir=str(MODELS_DIR / "whisper"),
+        revision=revision,
+        tqdm_class=Counted,
+    )
+    progress(1.0)
+    return True
 
 
 class SpeechToText:

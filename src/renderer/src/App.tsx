@@ -4,6 +4,7 @@ import { ReviewDialog } from './ReviewDialog'
 import { AirportMap } from './AirportMap'
 import logo from './assets/logo.svg'
 import { SettingsDialog } from './Settings'
+import { StartupProgress } from './StartupProgress'
 import { fillDestination, initialStore, type Line, reduce, stillOffered } from './store'
 import { TrafficMap } from './TrafficMap'
 import { updateView } from './updates'
@@ -104,14 +105,14 @@ function useEngine() {
       }
     }
     void open()
-    // Until the engine is listening, its console output is the only sign of progress
-    // (the first run installs Python and the speech libraries).
-    window.proatc?.onEngineLog((text) => dispatch({ type: 'message', message: { type: 'status', text } }))
+    // Until the engine is listening, its console output is the only sign of progress (the first run installs
+    // Python and the speech libraries): the loading bar measures the downloads in it.
+    window.proatc?.onEngineLog((line) => dispatch({ type: 'engine_log', line }))
     window.proatc?.onEngineExit((text) => dispatch({ type: 'fatal', text }))
     void window.proatc?.engineLog().then(({ lines, failure }) => {
       if (closed) return
+      for (const line of lines) dispatch({ type: 'engine_log', line })
       if (failure) dispatch({ type: 'fatal', text: failure })
-      else if (lines.length) dispatch({ type: 'message', message: { type: 'status', text: lines[lines.length - 1] } })
     })
     return () => {
       closed = true
@@ -975,12 +976,7 @@ export function App() {
 
           <div className="log">
             {store.fatal && <div className="line line-error">{store.fatal}</div>}
-            {!ready && !store.fatal && (
-              <div className="starting">
-                <div className="spinner" />
-                {store.startup}
-              </div>
-            )}
+            {!ready && !store.fatal && <StartupProgress percent={store.loading.percent} />}
             {ready && store.log.length === 0 && (
               <div className="empty">
                 {inApp ? (

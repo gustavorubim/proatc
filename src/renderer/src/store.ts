@@ -12,6 +12,7 @@ import type {
   SoundCheckEvent,
   Suggestion
 } from '../../shared/protocol'
+import { initialLoading, withEngine, withLine, type Loading } from './loading'
 
 export type LineKind = 'pilot' | 'atc' | 'atis' | 'note' | 'error' | 'coach' | 'chatter'
 
@@ -28,7 +29,8 @@ export interface Store {
   engine: EngineState | null
   log: Line[]
   transmitting: boolean
-  startup: string
+  /** How far start-up has got: the loading bar, until the engine is ready. */
+  loading: Loading
   lastInstruction: { station: string; text: string } | null
   fatal: string | null
   savedLog: string | null
@@ -62,7 +64,7 @@ export const initialStore: Store = {
   engine: null,
   log: [],
   transmitting: false,
-  startup: 'Starting the engine…',
+  loading: initialLoading,
   lastInstruction: null,
   fatal: null,
   savedLog: null,
@@ -113,6 +115,8 @@ export function withTile(tiles: Record<string, KeptTile>, tile: MapTile): Record
 export type Action =
   | { type: 'link'; link: Store['link'] }
   | { type: 'fatal'; text: string }
+  /** A line of the engine's output, from the app's main process: measured for the loading bar, never shown. */
+  | { type: 'engine_log'; line: string }
   | { type: 'message'; message: EngineMessage }
   | { type: 'pair'; pairing: Store['pairing'] }
   | { type: 'close_debrief' }
@@ -146,9 +150,24 @@ const SOURCE_LABEL = {
   datalink: 'datalink'
 } as const
 
+/** How the lines of a failed start begin, in the engine's output. */
+const START_FAILED = ['error: ', 'Pro ATC could not start: ']
+
 export function reduce(store: Store, action: Action): Store {
   if (action.type === 'link') return { ...store, link: action.link }
   if (action.type === 'fatal') return { ...store, fatal: action.text }
+  if (action.type === 'engine_log') {
+    const loading = withLine(store.loading, action.line)
+    // A failure to start is said as it is: the bar does not say what went wrong. uv's own ("error: Failed to
+    // download …"), and the engine's (server.py), which may come before the window is connected to hear it.
+    const text = action.line.trim()
+    const next = loading === store.loading ? store : { ...store, loading }
+    const failed = START_FAILED.some((start) => text.startsWith(start)) && !store.engine?.ready
+    // The lines are passed on as they come and again when the window opens: each failure is said once.
+    return failed && !store.log.some((line) => line.kind === 'error' && line.text === text)
+      ? push(next, 'error', '', text)
+      : next
+  }
   if (action.type === 'pair') return { ...store, pairing: action.pairing }
   if (action.type === 'close_debrief') return { ...store, debrief: null }
   if (action.type === 'close_report') return { ...store, report: null }
@@ -170,7 +189,9 @@ export function reduce(store: Store, action: Action): Store {
     case 'state':
       return { ...store, engine: message }
     case 'status':
-      return message.text.trim() ? { ...store, startup: message.text.trim() } : store
+      return store // for the engine's log and the journal: the window shows the loading bar instead
+    case 'loading':
+      return { ...store, loading: withEngine(store.loading, message.percent) }
     case 'tx':
       return { ...store, transmitting: message.on }
     case 'pilot':

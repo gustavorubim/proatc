@@ -11,7 +11,7 @@ import math
 import os
 import re
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -400,9 +400,12 @@ CREATE INDEX freqs_khz ON freqs (khz);
 """
 
 
-def build_index(apt_path: Path | list[Path], db_path: Path = DB_PATH) -> int:
-    """Index one apt.dat, or several in priority order (the first to define an airport wins)."""
+def build_index(apt_path: Path | list[Path], db_path: Path = DB_PATH, progress: Callable[[float], None] | None = None) -> int:
+    """Index one apt.dat, or several in priority order (the first to define an airport wins). `progress`, when
+    given, is told how much of the files has been read (0 to 1) as it goes."""
     sources = apt_path if isinstance(apt_path, list) else [apt_path]
+    sizes = [source.stat().st_size for source in sources]
+    whole, read = sum(sizes) or 1, 0
     apt_path = sources[-1]  # the default airports: the X-Plane folder is found from this path
     db_path.parent.mkdir(parents=True, exist_ok=True)
     temp = db_path.with_suffix(".building")
@@ -451,6 +454,9 @@ def build_index(apt_path: Path | list[Path], db_path: Path = DB_PATH) -> int:
                     "INSERT INTO freqs VALUES (?,?,?,?)", [(airport.ident, f.khz, f.kind, f.label) for f in airport.freqs]
                 )
                 count += 1
+                if progress and count % 500 == 0:
+                    progress((read + offset) / whole)
+        read += sizes[number]
     db.executemany("INSERT INTO meta VALUES (?,?)", [("source", str(apt_path)), ("stamp", _stamp(sources))])
     db.commit()
     db.close()
@@ -466,8 +472,10 @@ class AirportDB:
         self.metars = None  # metar.MetarStore, set by the session: reported weather for any airport
 
     @classmethod
-    def open(cls, xplane_path: str | None = None, db_path: Path = DB_PATH) -> AirportDB:
-        """Open the index, building it on first use or when apt.dat has changed."""
+    def open(
+        cls, xplane_path: str | None = None, db_path: Path = DB_PATH, progress: Callable[[float], None] | None = None
+    ) -> AirportDB:
+        """Open the index, building it on first use or when apt.dat has changed (telling `progress` how far)."""
         apt_path = find_apt_dat(xplane_path)
         sources = scenery_sources(apt_path)
         stamp = _stamp(sources)
@@ -482,7 +490,7 @@ class AirportDB:
                 current = None
         if current != stamp:
             print("Indexing X-Plane airports (one-off, about a minute)...")
-            print(f"  {build_index(sources, db_path)} airports indexed.")
+            print(f"  {build_index(sources, db_path, progress)} airports indexed.")
         return cls(db_path)
 
     def airport(self, ident: str) -> Airport | None:

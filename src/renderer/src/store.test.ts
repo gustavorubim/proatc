@@ -47,16 +47,55 @@ describe('store', () => {
     expect(new Set(store.log.map((line) => line.id)).size).toBe(6)
   })
 
-  it('tracks transmit state, start-up text and the link', () => {
+  it('tracks transmit state, start-up progress and the link', () => {
     let store = feed([
-      { type: 'status', text: '\nReady. Hold [ctrl_r] to talk.\n' },
+      { type: 'status', text: 'Loading speech models (first run downloads the speech-to-text model)...' },
+      { type: 'loading', percent: 55 },
+      { type: 'status', text: 'Speech-to-text on CUDA.' },
       { type: 'tx', on: true }
     ])
-    expect(store.startup).toBe('Ready. Hold [ctrl_r] to talk.')
+    // What the engine is loading is for its log and the journal: the window has only the percentage.
+    expect(store.loading.percent).toBe(55)
+    expect(store.log).toEqual([])
     expect(store.transmitting).toBe(true)
     store = reduce(store, { type: 'link', link: 'open' })
     store = reduce(store, { type: 'fatal', text: 'The engine stopped.' })
     expect([store.link, store.fatal]).toEqual(['open', 'The engine stopped.'])
+  })
+
+  it("measures the first run's downloads from the engine's output, and says a failure of them", () => {
+    let store = initialStore
+    for (const line of [
+      'Setting up the engine. The first run downloads Python and the speech libraries (about 2 GB).',
+      'Downloading torch (300MiB)',
+      'Downloading numpy (100MiB)',
+      ' Downloaded numpy'
+    ])
+      store = reduce(store, { type: 'engine_log', line })
+    expect(store.loading.percent).toBe(10) // a quarter of the set-up's share
+    expect(store.log).toEqual([])
+    store = reduce(store, { type: 'engine_log', line: 'error: Failed to download `torch==2.9.0`' })
+    store = reduce(store, { type: 'engine_log', line: 'error: Failed to download `torch==2.9.0`' })
+    expect(store.log.map((line) => [line.kind, line.text])).toEqual([
+      ['error', 'error: Failed to download `torch==2.9.0`']
+    ])
+    store = reduce(store, { type: 'fatal', text: 'Engine setup failed (exit code 2).' })
+    expect(store.fatal).toBe('Engine setup failed (exit code 2).')
+  })
+
+  it('shows a failed start of the engine as an error line, once', () => {
+    const failure = 'Pro ATC could not start: model.bin did not download as published.'
+    let store = feed([
+      { type: 'loading', percent: 5 },
+      { type: 'error', text: failure }
+    ])
+    expect(store.log.map((line) => line.kind)).toEqual(['error'])
+    expect(store.loading.percent).toBe(5)
+    // The engine prints it too: a window that was not connected yet hears it from there.
+    store = reduce(store, { type: 'engine_log', line: failure })
+    expect(store.log).toHaveLength(1)
+    store = reduce(initialStore, { type: 'engine_log', line: failure })
+    expect(store.log.map((line) => [line.kind, line.text])).toEqual([['error', failure]])
   })
 
   it('keeps only the most recent lines', () => {
