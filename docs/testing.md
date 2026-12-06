@@ -333,7 +333,7 @@ uv run proatc verify-flights --full --flights 1000 --stream 3
 uv run proatc verify-flights --full --flights 1000 --stars
 ```
 
-Run them one after another: several at once take longer in all than each alone (about eight minutes for 1,000 flights).
+Each takes about eight minutes for 1,000 flights on its own (fifteen filing arrivals). Three at once each run at half that speed, so a battery of them finishes sooner three abreast than one after another.
 
 Both ends of each flight have a tower that controls traffic (not an information service). In CI, `tests/test_world_full.py` flies 24 flights gate to gate across test_world's made-up world (about 20 seconds), the same 24 again with other seeds and the pilot who asks, and again behind one to three aircraft on final, and every flight into the airport with procedures on an arrival with a downwind leg, with taxiway networks and stands added to half its towered airports, a short runway that the way to the main one crosses, and published procedures at one airport. `PROATC_STRESS=1` flies every pair, 278 flights. `tests/test_gate.py` holds a test for each fault below.
 
@@ -466,7 +466,24 @@ Flown by the pilot who asks (`--asks`): 48 with seed 1 and 47 with seed 2, the s
 | Normal speed given on the base leg, or with the approach clearance, to an aircraft thousands of feet above what it could lose (SA7Q-SLTJ, SVVG-SKIB) | Refused on the base leg ("for the turn onto final") and to an aircraft more than 1,000 ft above a three degree path for its miles ("for the descent"). "Unable" to a speed is still honoured |
 | Given its own speed 44 miles out, then cleared from the sector altitude at 290 knots (LGKS-LICC, 900 ft over the threshold) | Its own speed lapses once the aircraft is high for its miles: it is slowed like anyone else |
 
-Not flown by these runs: arrivals (STARs) and the centre's shortcut, because the sweeps' flights are filed direct. Those were tried on real navigation data and on the author's own recorded flights instead: 40 flights replayed on 0.38 and on 0.39 with no exception, the answers differing only in the speeds and in a descent that was missing (an arrival whose only restriction is a speed limit, `tests/test_procedures.py`).
+Not flown by the runs up to 0.39: arrivals (STARs) and the centre's shortcut, because those sweeps' flights are filed direct. Those were tried on real navigation data and on the author's own recorded flights instead: 40 flights replayed on 0.38 and on 0.39 with no exception, the answers differing only in the speeds and in a descent that was missing (an arrival whose only restriction is a speed limit, `tests/test_procedures.py`). Arrivals are flown from 0.40 on (`--stars`); the shortcut still is not.
+
+With the length of final following the traffic, arrivals left on their STAR and the descent by level (0.40): 48 of 1,000 gate to gate, the same flights as on 0.39; 47 with `--seed 2` and 48 with `--seed 3` (47 and 48 on 0.39); 48 flown by the pilot who asks, as before; 0 of 1,000 from the climb on and 13 of 300 with mistakes (0 and 13). Behind three aircraft kept on final (`--stream 3`): 48, the same kinds.
+
+Filing an arrival (`--stars`), which no run had done before: 45 of 1,000 with seed 1, 44 with seed 2, and 46 with seed 3 behind two aircraft on final. Fewer than filed direct: four flights that arrive too high from a straight line do not when they file an arrival (SAVS-SCEL, ZWTC-VNDH, VVBM-ZPLJ, UWPP-EYPA). The first run of it had 26 of 300 with a problem, and the first 1,000 had 51. What it found in the engine, each now a rule with a test (`tests/test_arrival_star.py`, `tests/test_flow.py`, `tests/test_fitting.py`):
+
+| Fault | Rule now |
+| --- | --- |
+| A centre gave an arrival's restriction in the cruise, far out over terrain higher than it ("cross ... at three thousand" 118 miles out over mountains): cleared below the minimum safe altitude on 6 of 300 flights. Older than 0.40; no run had filed an arrival | A restriction below the terrain's safe altitude where the aircraft is now is not given from there. The centre's own descent comes first, and the restriction over lower ground |
+| With a final of six or eight miles, an aircraft flying in beside the centreline was still with approach four miles out: the hand-off was tied to four miles inside where final is joined (WPDL-WBKW, VDSR-WBGG, LEEM-EGKA) | With the tower five miles out at the latest, however short the final |
+| From the end of an arrival that ends beside final, the miles to run were counted round a whole pattern, nine too many, and the descent came late (SCTB-SCCF, over the threshold 1,300 ft up) | Counted straight in from the arrival's end |
+| Over high ground the shorter final took away the miles that got the aircraft down (LTFH-URMN, a final of 8 miles where it had 10), and an aircraft left on its arrival came to final at the sector altitude | Where the sector altitude is more than 3,000 ft above the altitude final is joined at, finals are 9 to 18 miles as before and an aircraft on its arrival is vectored as before |
+
+And in the model pilot, which had never flown an arrival: it ignored a waypoint's speed limit (7 flights told they had missed a restriction), flew on past the airport after its arrival's last waypoint where nobody vectors (KFMN-KEGE, LEVN-EGKB), and filed an arrival from the first waypoint of its part for one runway, half way along it (SNJN-SBJV, RJFY-ZGKL, told they were off the arrival).
+
+Not fixed, and found by filing an arrival: an arrival that leads to an R NAV approach by an initial fix over high terrain arrives 6,200 ft above the threshold (LYKA-LESO); under an oceanic sector a flight with an arrival filed is left at 13,000 ft and then taken by an approach controller that shares its frequency with another airport's (EW5-KPWK); the longer way round by the arrival's first waypoint crosses a sector whose frequency nobody answers on (LZDB-EFVA); and an aircraft whose arrival crosses final at an angle is given the final course as its heading when it is within 0.7 miles of the centreline, and flies on beside it (YIMT-YMAV, behind two aircraft with seed 3; the same with the arrival rule switched off). The other kinds are those listed above for flights filed direct.
+
+The Miami to Tampa flight this began with (the Blfrg three arrival, landing south) was replayed from its recording and flown again by the model pilot on 0.39's rules and on 0.40's: the centre's descent 98 miles out and at the pilot's discretion (115, as an instruction), no heading until the arrival's last waypoint (a heading 29 miles out, 11 miles before the arrival's own downwind leg), cleared 17 miles from touchdown with nobody ahead (21), and 21 behind three. ![The two tracks](arrival-on-the-star.png)
 
 ## Real-world traffic
 
