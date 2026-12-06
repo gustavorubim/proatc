@@ -318,6 +318,33 @@ def test_an_rnav_approach_is_flown_from_its_initial_fix_not_vectored(tmp_path):
     assert "heading" in close.text and "direct" not in close.text
 
 
+def test_on_the_way_to_an_initial_fix_beyond_the_runway_an_aircraft_crossing_final_is_not_on_it(tmp_path):
+    # Found by the flights that file an arrival (into San Sebastian): the arrival leads to an initial fix beyond the
+    # runway, and the way to it from the east crosses final six miles out, at the sector altitude. There the aircraft
+    # was told "you appear well above the glide path" and sent to the tower, with the whole procedure still to fly.
+    beyond = [
+        leg("STAR", 10, "2", "SOUT1A", "ALL", "SJOIN"),
+        leg("STAR", 20, "2", "SOUT1A", "ALL", "IAFSW"),
+        leg("APPCH", 10, "A", "R27", "IAFSW", "IAFSW", "+", "04000", role="A", path="IF"),
+        leg("APPCH", 20, "A", "R27", "IAFSW", "BASES", "+", "03500"),
+        leg("APPCH", 30, "A", "R27", "IAFSW", "IF27", "+", "03000"),
+        *[line for line in STAR if line.startswith("APPCH")],
+    ]
+    # South west of the field, past the runway's far end; its legs run east, south of final, and turn in at IF27.
+    fixes = NavFix(fixes={**FIXES.fixes, "SJOIN": [(50.5, 4.6)], "IAFSW": [(50.83, 5.15)], "BASES": [(50.83, 5.65)]})
+    filed = FlightPlan("EGXX", "LFXX", ["SJOIN", "SOUT1A"], 36000, star="SOUT1A", arrival_runway="27")
+    _, engine, approach, _ = make(tmp_path, east=beyond, navfix=fixes, plan=filed)
+    cleared = engine.handle(Intent("check_in"), approach, WESTERLY, at(51.3, 6.2, feet=7000, heading=235))
+    assert "route direct Iafsw" in cleared.text and "cleared R NAV approach runway two seven via Iafsw" in cleared.text
+    engine.flight.pending = None
+    crossing = at(51.0, 5.56, feet=4000, heading=235)  # across final seven miles out, nearer the runway than the fix
+    assert engine.tick(approach, WESTERLY, crossing) is None and not engine.flight.arrival.via_reached
+    assert engine.tick(approach, WESTERLY, at(50.85, 5.19, feet=4000, heading=235)) is None  # at the fix
+    assert engine.flight.arrival.via_reached
+    on_final = engine.tick(approach, WESTERLY, at(51.0, 5.55, feet=2800, heading=270))  # round the procedure, and in
+    assert on_final.text == f"{CALLSIGN}, contact Eastfield Tower one one niner decimal one"
+
+
 def test_past_the_initial_fix_the_published_descent_is_not_called_a_level_bust_but_low_is_still_low(tmp_path):
     # Found machine-flying gate to gate: cleared via the initial fix at 4,000 ft, the aircraft followed the
     # procedure down past the fix and the controller said "check your level, cleared four thousand feet".

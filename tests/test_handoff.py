@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from proatc import config as config_module
 from proatc.atis import AtisBook
+from proatc.centers import CenterIndex, parse_atc
 from proatc.config import Config
 from proatc.intents import Intent
 from proatc.navdata import distance_nm
@@ -74,6 +75,74 @@ def test_just_across_the_boundary_the_last_centre_still_answers_and_hands_over(w
     assert tuned(db, EAST, at(51.0, 1.8, feet=36000)).callsign == "Eastland Control"  # near enough to answer
     # Far outside, a centre's frequency is silent.
     assert tuned(db, WEST, at(51.0, 4.0, feet=36000)) is None and tuned(db, EAST, at(51.0, 0.0, feet=36000)) is None
+
+
+def sectors(*rows) -> CenterIndex:
+    """Centres as the sim's data has them, each from 49 to 53 north: (name, facility, frequencies, west, east)."""
+    lines = ["A", "1000", "ATCFILE", ""]
+    for name, facility, freqs, west, east in rows:
+        lines += ["CONTROLLER", f"NAME {name}", f"FACILITY_ID {facility}", "ROLE ctr", *(f"FREQ {khz // 10}" for khz in freqs)]
+        corners = [f"POINT 53.0 {west}", f"POINT 53.0 {east}", f"POINT 49.0 {east}", f"POINT 49.0 {west}"]
+        lines += ["AIRSPACE_POLYGON_BEGIN 0 60000", *corners, "AIRSPACE_POLYGON_END", "CONTROLLER_END", ""]
+    return CenterIndex(parse_atc(lines))
+
+
+def in_the_cruise_over(world, centers):  # noqa: F811
+    db, engine, _ = world
+    engine.centers = centers
+    centers.forget()
+    return in_the_cruise((db, engine, centers))
+
+
+def test_across_a_gap_between_two_centres_the_one_beyond_it_is_given_while_the_last_is_still_heard(world):  # noqa: F811
+    # Found machine-flying Bratislava to Vaasa: between Riga's airspace and Helsinki's the sim's data has no centre.
+    # Riga, still heard along its boundary, looked for the next centre only where the aircraft was, found none, and
+    # the flight came into Helsinki's airspace on Riga's frequency as it went quiet.
+    far = sectors(("WESTLAND", "EGTT", [WEST], -3.0, 2.0), ("FARLAND", "LFEE", [133300], 2.5, 8.0))
+    db, engine = in_the_cruise_over(world, far)
+    gap = at(51.0, 2.1, feet=36000, heading=90, speed=230.0)  # out of Westland, over nobody; Farland fifteen miles on
+    west = tuned(db, WEST, gap)
+    assert west.callsign == "Westland Control" and engine.tick(west, None, gap) is None
+    nearly = at(51.0, 2.3, feet=36000, heading=90, speed=230.0)  # a minute and a half ahead is Farland's
+    handed = engine.tick(tuned(db, WEST, nearly), None, nearly)
+    assert handed.text == f"{CALLSIGN}, contact Farland Control one three three decimal three"
+    assert tuned(db, 133300, nearly).callsign == "Farland Control"  # which answers from before its boundary
+
+
+LOWER, UPPER = ("EASTLAND", "LFFF", [EAST], 2.0, 3.0), ("EASTLAND", "LFEE", [128600], 3.0, 8.0)  # one name, two sectors
+
+
+def with_the_first_eastland(world, other):  # noqa: F811
+    db, engine = in_the_cruise_over(world, sectors(("WESTLAND", "EGTT", [WEST], -3.0, 2.0), LOWER, other))
+    nearly = at(51.0, 1.85, feet=36000, heading=90, speed=230.0)
+    assert "contact Eastland Control one three two decimal one" in engine.tick(tuned(db, WEST, nearly), None, nearly).text
+    engine.flight.pending = None
+    inside = at(51.0, 2.3, feet=36000, heading=90, speed=230.0)
+    east = tuned(db, EAST, inside)
+    engine.handle(Intent("check_in"), east, None, inside)
+    engine.flight.pending = None
+    return db, engine, east
+
+
+def test_the_next_sector_of_the_same_name_on_another_frequency_is_given_as_a_frequency_change(world):  # noqa: F811
+    # Found machine-flying out of Dnipro and into Samarkand: Kyiv's lower and upper airspace, and two pieces of
+    # Tashkent's, carry one name each and different frequencies. The flight was "with Kyiv already", so no frequency
+    # was given, and the one it was on went quiet 45 miles into the other sector.
+    db, engine, first = with_the_first_eastland(world, UPPER)
+    leaving = at(51.0, 2.85, feet=36000, heading=90, speed=230.0)  # six miles from the other sector
+    handed = engine.tick(tuned(db, EAST, leaving), None, leaving)
+    assert handed.text == f"{CALLSIGN}, contact Eastland Control one two eight decimal six"
+    assert handed.expect == {"frequency": "128.600"}
+    other = tuned(db, 128600, leaving)
+    assert other.callsign == "Eastland Control" and other.key != first.key  # another controller: checked in with anew
+
+
+def test_the_next_sector_of_the_same_name_on_the_same_frequency_is_not_announced(world):  # noqa: F811
+    # It works the frequency the flight is on: the flight is with that centre already, and nothing is said.
+    db, engine, _ = with_the_first_eastland(world, ("EASTLAND", "LFEE", [128600, EAST], 3.0, 8.0))
+    leaving = at(51.0, 2.85, feet=36000, heading=90, speed=230.0)
+    said = engine.tick(tuned(db, EAST, leaving), None, leaving)
+    assert said is None or "contact" not in said.text
 
 
 def test_close_in_a_centre_that_is_still_tuned_sends_the_flight_to_approach(world):  # noqa: F811

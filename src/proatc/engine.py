@@ -147,7 +147,7 @@ class Flight:
     told_approach: bool = False
     told_sector: str | None = None  # last centre the flight was sent to
     approach_told_by: str | None = None  # the station that last said "contact approach"
-    left_sector: tuple | None = None  # (centre, lat, lon): the centre that handed the flight on, and where
+    left_sector: tuple | None = None  # (centre, lat, lon, its kHz): the centre that handed the flight on, and where
     sector_ahead: str | None = None  # the centre the flight was sent to before reaching its boundary
     direct_to: str | None = None
     next_frequency: str | None = None  # the frequency of the last hand-off, until a call is made on it

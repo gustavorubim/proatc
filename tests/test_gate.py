@@ -299,6 +299,20 @@ def test_an_intercept_is_given_only_where_it_joins_final_in_time():
     assert (out.stage, out.again) == ("downwind", True)
 
 
+def test_the_final_course_is_the_heading_only_of_an_aircraft_on_the_centreline():
+    # Found by the flights that file an arrival (Mount Isa to Avalon): its arrival brought the aircraft to 0.7 miles
+    # beside final, 24 miles out. It was given the final course as its heading with the approach clearance, flew on
+    # beside the centreline, never met it, and passed the airport.
+    beside = Position(24.0, 24.0, 0.65, "right")
+    vector = next_vector(beside, 190.0, 3000, 5000, final_nm=10)
+    assert (vector.stage, vector.heading_true) == ("intercept", 170.0)  # a shallow cut, toward the centreline
+    assert next_vector(Position(24.0, 24.0, 0.65, "left"), 190.0, 3000, 5000, final_nm=10).heading_true == 210.0
+    on_it = Position(24.0, 24.0, 0.2, "right")
+    assert next_vector(on_it, 190.0, 3000, 5000, final_nm=10).heading_true == 190.0  # on it: the final course
+    wide = Position(24.2, 24.0, 3.0, "left")
+    assert next_vector(wide, 190.0, 3000, 5000, final_nm=10).heading_true == 220.0  # thirty degrees, as before
+
+
 def test_an_aircraft_far_to_the_side_of_final_gets_a_base_leg_not_a_dogleg_through_the_centreline():
     wide = Position(distance_nm=29.0, along_nm=14.2, cross_nm=25.6, side="right")
     vector = next_vector(wide, 321.0, 3000, 12000, inbound=True)
