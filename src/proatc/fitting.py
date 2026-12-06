@@ -37,8 +37,9 @@ WAIT_S = {
 }
 GIVEN_UP_S = 600.0  # after a wait ran out, real aircraft are not counted for that runway for this long
 GAP_RESETS_S = 60.0  # a wait begins again when nothing real has been in the way for this long
-# A real aircraft on final holds a base turn back only where the user would meet it: from this far inside the
-# point where final is joined, outward. One closer in is ahead, and the user follows it.
+# An aircraft on final holds a base turn back only where the user would meet it: from this far inside the
+# point where final is joined, outward. One closer in is ahead, and the user follows it. (The sim's own aircraft
+# used to hold it back from anywhere on final, down to one about to touch down.)
 EXTEND_INSIDE_NM = 1.0
 LAND_ANYWAY_NM = 1.5  # inside this distance of the threshold a real aircraft no longer holds the landing clearance back
 WITHDRAWS_CLEARANCE = False  # whether a real aircraft on the runway takes back a clearance to land or take off
@@ -77,20 +78,29 @@ class Fit:
 
     def final(
         self, raw: dict, airport: Airport, ident: str, reach_nm: float, purpose: str, own_nm: float | None = None,
-        real_from_nm: float = 0.0,
+        from_nm: float = 0.0,
     ) -> float | None:  # fmt: skip
         """Distance from the threshold of the nearest aircraft on final for this runway that counts for
-        `purpose`, if any. `own_nm`: how far the user is from the threshold, for a landing. `real_from_nm`: real
-        aircraft nearer the threshold than this are not in the way."""
-        found = traffic.final_target(raw, airport, ident, reach_nm, real=False)
+        `purpose`, if any. `own_nm`: how far the user is from the threshold, for a landing. `from_nm`: aircraft
+        nearer the threshold than this are not in the way (the sim's own as well as real ones)."""
+        found = traffic.final_target(raw, airport, ident, reach_nm, real=False, from_nm=from_nm)
         key = self._key(purpose, airport, ident)
         if self._counts(key, own_nm):
-            real = traffic.final_target(raw, airport, ident, reach_nm, real=True, from_nm=real_from_nm)
+            real = traffic.final_target(raw, airport, ident, reach_nm, real=True, from_nm=from_nm)
             if real is not None and self._patient(key) and (found is None or real[0] < found[0]):
                 found = real
         if found is not None:
             self._note(found[1], purpose)
         return found[0] if found else None
+
+    def stream(self, raw: dict, airport: Airport, ident: str, reach_nm: float) -> int:
+        """How many aircraft are on final for this runway out to `reach_nm`: what an arrival is fitted in behind.
+        Real aircraft are counted while they are counted for a downwind leg at all (not after a wait for them ran
+        out). Nothing waits on this number, so it starts no wait of its own."""
+        count = len(traffic.final_targets(raw, airport, ident, reach_nm, real=False))
+        if self._counts(self._key(EXTEND, airport, ident), None):
+            count += len(traffic.final_targets(raw, airport, ident, reach_nm, real=True))
+        return count
 
     def occupied(self, raw: dict, airport: Airport, ident: str, purpose: str, own_nm: float | None = None) -> bool:
         """Whether an aircraft that counts for `purpose` is on this runway."""

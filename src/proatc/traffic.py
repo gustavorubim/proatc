@@ -230,16 +230,16 @@ def _nearer_parallel(airport: Airport, runway: Runway, course: float, target: Ta
     return False
 
 
-def final_target(
+def final_targets(
     raw: dict, airport: Airport, ident: str, exclude_beyond_nm: float = FINAL_NM, real: bool | None = None, from_nm: float = 0.0
-) -> tuple[float, Target] | None:
-    """The nearest other aircraft on final for this runway, with its distance from the threshold, if any. With
-    `from_nm`, the nearest that is at least that far out."""
+) -> list[tuple[float, Target]]:
+    """The other aircraft on final for this runway, each with its distance from the threshold, nearest first. With
+    `from_nm`, those that are at least that far out."""
     runway = _runway_for(airport, ident)
     if not runway:
-        return None
+        return []
     threshold, course = _threshold_and_course(runway, ident)
-    nearest = None
+    found = []
     for target in targets(raw, real):
         if target.on_ground:
             continue
@@ -252,9 +252,17 @@ def final_target(
                 continue  # on the ground, whatever its wheels flag says: a stand, a holding point, another airfield
             if _nearer_parallel(airport, runway, course, target, position.cross_nm):
                 continue
-            if nearest is None or position.along_nm < nearest[0]:
-                nearest = (position.along_nm, target)
-    return nearest
+            found.append((position.along_nm, target))
+    return sorted(found, key=lambda one: one[0])
+
+
+def final_target(
+    raw: dict, airport: Airport, ident: str, exclude_beyond_nm: float = FINAL_NM, real: bool | None = None, from_nm: float = 0.0
+) -> tuple[float, Target] | None:
+    """The nearest other aircraft on final for this runway, with its distance from the threshold, if any. With
+    `from_nm`, the nearest that is at least that far out."""
+    found = final_targets(raw, airport, ident, exclude_beyond_nm, real, from_nm)
+    return found[0] if found else None
 
 
 def on_final(

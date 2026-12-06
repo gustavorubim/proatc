@@ -27,7 +27,7 @@ import zlib
 from collections import Counter
 from dataclasses import dataclass
 
-from . import ifr, vfr
+from . import ifr, restrictions, vfr
 from . import phraseology as say
 from .airways import open_airways
 from .atis import Issue
@@ -249,6 +249,12 @@ REPORT_FINAL_NM = 6.0
 GLIDE_FT_PER_NM = 318.0  # three degrees
 TOO_MANY_VECTORS = 12
 ASKS = ("Request short approach", "Request normal speed")  # what a pilot who asks asks for, when it is offered
+STAR_DETOUR_NM = 30.0  # an arrival is filed when its first waypoint is no further out of the way than this
+STAR_DETOUR_SHARE = 0.25  # or than this share of the flight, whichever is more
+STAR_BEFORE_NM = 40.0  # and when that waypoint is this far from the origin at least
+STREAM_GAP_NM = 5.0  # between the aircraft of a stream on final: two minutes apart at the speed they fly
+STREAM_KT = 140.0
+STREAM_LANDS_NM = 0.5  # this close to the threshold an aircraft of the stream has landed, and is gone
 ARRIVAL_TOO_LONG_NM = 150.0  # flown with the destination's controllers without reaching final
 HANDED_BY_NM = 20.0  # this close and still not with the destination's own controller
 NOT_VACATED_S = 120.0
@@ -355,8 +361,16 @@ class GateToGate:
     an approach, the minimum safe altitudes). A problem is (kind, detail); the detail names the stage of the flight
     and ends with the last radio work."""
 
-    def __init__(self, db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, seed: int = 1, asks: bool = False):
+    def __init__(
+        self, db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, seed: int = 1, asks: bool = False,
+        stream: int = 0, stars: bool = False,
+    ):  # fmt: skip
         self.db = db
+        # A flight that files an arrival (STAR) where the destination has one from its side, and flies it as
+        # published, to the runway it is told to expect, until it is given a heading.
+        self.stars, self.star_seen = stars, None
+        # A sky that is not empty: this many aircraft kept on final for the runway the arrival is vectored to.
+        self.stream, self.stream_nm, self.stream_t = stream, None, 0.0
         # A pilot who asks: for a short approach and for normal speed, once each, when the engine offers the call.
         self.asks, self.asked = ASKS if asks else (), set()
         self.origin, self.destination = db.airport(origin_ident), db.airport(destination_ident)
@@ -366,7 +380,8 @@ class GateToGate:
         self.engine = Engine(db, seed=seed, clock=lambda: self.t, **shared)
         self.total = distance_nm(self.origin.lat, self.origin.lon, self.destination.lat, self.destination.lon)
         self.cruise = 36000 if self.total > 300 else 24000 if self.total > 160 else 12000
-        self.engine.set_plan(FlightPlan(origin_ident, destination_ident, [], self.cruise))
+        route = self._star_route() if stars else []
+        self.engine.set_plan(FlightPlan(origin_ident, destination_ident, route, self.cruise, star=route[1] if route else None))
         self.first_weather, self.second_weather = _weathers(origin_ident, destination_ident)
         self.problems: list[tuple[str, str]] = []
         self.said: list[str] = []
@@ -403,6 +418,54 @@ class GateToGate:
         self.seen_kinds: set[tuple[str, str]] = set()
         self.plane = self._parked_at_origin()
         self.watch = ReplyWatch(self.engine, self.problem, self._ground_airport)  # between the pilot and the controllers
+
+    def _star_route(self) -> list[str]:
+        """The arrival to file, as ['first waypoint', 'its name']: the one that starts least out of the flight's
+        way. None is filed where the destination has none, or none that begins on this flight's side of it."""
+        navfix = self.engine.navfix
+        if not navfix:
+            return []
+        found = []
+        for star in self.engine.procedures(self.destination.ident).stars.values():
+            for fix in star.start_fixes():
+                place = navfix.position(fix, self.destination.lat, self.destination.lon, 300)
+                if place is None:
+                    continue
+                out = distance_nm(self.origin.lat, self.origin.lon, *place)
+                detour = out + distance_nm(*place, self.destination.lat, self.destination.lon) - self.total
+                if out >= STAR_BEFORE_NM and detour <= max(STAR_DETOUR_NM, STAR_DETOUR_SHARE * self.total):
+                    found.append((round(detour, 1), star.name, fix))
+        for _, name, fix in sorted(found):
+            # Filed from where the arrival begins: not from the first waypoint of its part for one runway, which
+            # is half way along it (the controller then sees the flight off the arrival's first legs).
+            star = self.engine.procedures(self.destination.ident).stars[name]
+            laid = restrictions.named_path(self.engine, star, "STAR", self.destination, None, [fix])
+            if laid and laid[0][0] == fix:
+                return [fix, name]
+        return []
+
+    def _filed_route(self) -> list[tuple[float, float]]:
+        """The waypoints to fly once airborne: the SID, the filed route and the arrival, then the destination. (With
+        approach, a flight that has flown its arrival does not turn for the airport: see `_wanted_heading`.)"""
+        flight = self.engine.flight
+        points = [point for point in flight.sid_path[1:]] if flight.sid_path else []
+        if not self.stars or not flight.plan.star:
+            return [*points, (self.destination.lat, self.destination.lon)]
+        ifr._star(self.engine, self.destination)
+        self.star_seen = flight.star_path
+        points += [(lat, lon) for _, lat, lon in self.engine.route()]
+        destination = (self.destination.lat, self.destination.lon)
+        return [*points, *(point for point in flight.star_path if point not in points), destination]
+
+    def _arrival_to_the_runway(self) -> None:
+        """Told which runway to expect, the pilot flies the arrival's part for that runway from where it is."""
+        path = self.engine.flight.star_path
+        if not self.stars or path is self.star_seen:
+            return
+        self.star_seen = path
+        ahead = ifr.points_ahead(path, self.plane.lat, self.plane.lon) if len(path) > 1 else None
+        if ahead is not None:
+            self.lateral = ("route", [*ahead[1], (self.destination.lat, self.destination.lon)])
 
     # ---- what went wrong ------------------------------------------------------------------------------------------
 
@@ -498,7 +561,34 @@ class GateToGate:
             raw["com1_khz"] = self.khz
         if flight.squawk:
             raw["squawk"] = int(flight.squawk)  # set as soon as it is given
+        if self.stream:
+            self._add_stream(raw)
         return raw
+
+    def _add_stream(self, raw: dict) -> None:
+        """The sim's other aircraft: a stream on final for the runway the arrival is being vectored to, STREAM_GAP_NM
+        apart and flying down to it. One that lands is followed by another further out, until the pilot is cleared
+        for the approach: from then on those ahead land and nobody joins final behind them."""
+        arrival = self.engine.flight.arrival
+        if arrival is None or arrival.airport != self.destination.ident or self.plane.on_ground:
+            return
+        if self.stream_nm is None:
+            self.stream_nm = [1.0 + STREAM_GAP_NM * (number + 0.5) for number in range(self.stream)]
+        else:
+            flown = STREAM_KT * (self.t - self.stream_t) / 3600
+            self.stream_nm = [miles - flown for miles in self.stream_nm if miles - flown > STREAM_LANDS_NM]
+            joining = arrival.stage not in ifr.ON_APPROACH and arrival.stage != "tower"
+            while joining and len(self.stream_nm) < self.stream:
+                self.stream_nm.append(max(self.stream_nm, default=1.0) + STREAM_GAP_NM)
+        self.stream_t = self.t
+        places = [_on_centreline(arrival.threshold, arrival.course_true, miles) for miles in self.stream_nm]
+        elevation = self.destination.elev_ft
+        raw["tcas_lat"] = [raw["lat"]] + [lat for lat, _ in places]
+        raw["tcas_lon"] = [raw["lon"]] + [lon for _, lon in places]
+        raw["tcas_ele_m"] = [raw["elevation_m"]] + [(elevation + GLIDE_FT_PER_NM * miles) * 0.3048 for miles in self.stream_nm]
+        raw["tcas_heading"] = [raw["heading_true"]] + [arrival.course_true] * len(places)
+        raw["tcas_vs_fpm"] = [raw["vs_fpm"]] + [-700.0] * len(places)
+        raw["tcas_on_ground"] = [raw["on_ground"]] + [0] * len(places)
 
     # ---- the radio ------------------------------------------------------------------------------------------------
 
@@ -648,9 +738,14 @@ class GateToGate:
         if "altitude" in expect:
             self._check_altitude(float(expect["altitude"]), text)
             self.cleared = float(expect["altitude"])
-        speed = re.search(rf"(?:reduce speed(?: to)?|\bspeed) {SPOKEN_NUMBER}|maintain {SPOKEN_NUMBER}knots", text)
-        if speed and not plane.on_ground:
-            self.speed_kt = float(_number(speed.group(1) or speed.group(2)))
+        # A speed limit at a waypoint ("speed two five zero knots or less at Kelto", "cross Haven at two five zero
+        # knots or less") is flown from where it is said: slow early, never fast at the waypoint.
+        said = (
+            rf"(?:reduce speed(?: to)?|\bspeed) {SPOKEN_NUMBER}|maintain {SPOKEN_NUMBER}knots|\bat {SPOKEN_NUMBER}knots or less"
+        )
+        speed = re.search(said, text)
+        if speed and not plane.on_ground and "speed restriction" not in text:
+            self.speed_kt = float(_number(next(group for group in speed.groups() if group)))
         elif "resume normal speed" in text or "no speed restrictions" in text:
             self.speed_kt = None
         if "heading" in expect and not plane.on_ground:
@@ -994,9 +1089,7 @@ class GateToGate:
         plane.lat, plane.lon = _moved(plane.lat, plane.lon, plane.heading, plane.knots * self.step / 3600)
         if plane.knots >= ROTATE_KT:
             plane.on_ground, plane.feet = False, self.origin.elev_ft + 50
-            flight = self.engine.flight
-            route = [point for point in flight.sid_path[1:]] if flight.sid_path else []
-            self.lateral = ("route", [*route, (self.destination.lat, self.destination.lon)])
+            self.lateral = ("route", self._filed_route())
             self.set_stage("departure")
 
     def _landing_roll(self) -> None:
@@ -1112,6 +1205,8 @@ class GateToGate:
         return locate(self.plane.lat, self.plane.lon, *final) if final else None
 
     def _wanted_heading(self) -> float:
+        if self.lateral[0] == "route":
+            self._arrival_to_the_runway()
         plane, (mode, value) = self.plane, self.lateral
         if mode in ("route", "procedure"):
             while value and distance_nm(plane.lat, plane.lon, *value[0]) < WAYPOINT_NM:
@@ -1121,6 +1216,11 @@ class GateToGate:
                 self.lateral = ("final", None)
                 return self._wanted_heading()
             if not value:
+                return plane.heading
+            flown = self.star_seen is not None and len(value) == 1 and mode == "route"
+            if flown and self.station is not None and self.station.kind == "approach" and self.stage == "arrival":
+                # Past its arrival's last waypoint, with approach: on as it is heading, as the arrival says ("expect
+                # vectors"). With nobody who vectors (a tower, a centre), the pilot makes for the airport.
                 return plane.heading
             return bearing(plane.lat, plane.lon, *value[0])
         if mode == "heading":
@@ -1170,7 +1270,7 @@ class GateToGate:
     def _ias(self) -> float:
         plane = self.plane
         ias = 250.0 if plane.feet < 10000 else 290.0
-        if self.speed_kt and self.stage == "arrival":
+        if self.speed_kt and self.stage in ("arrival", "en route"):
             ias = min(ias, self.speed_kt)
         if self.lateral[0] == "final":
             position = self._final_position()
@@ -1298,10 +1398,11 @@ TURN_PAD_NM = 0.08  # where the pilot turns round at the end of a backtrack: 150
 
 
 def fly_full(
-    db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, seed: int = 1, asks: bool = False
-) -> tuple[list[tuple[str, str]], list[str]]:
+    db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, seed: int = 1, asks: bool = False, stream: int = 0,
+    stars: bool = False,
+) -> tuple[list[tuple[str, str]], list[str]]:  # fmt: skip
     """One flight from a stand at the origin to a stand at the destination: (problems as (kind, detail), radio work)."""
-    return GateToGate(db, shared, origin_ident, destination_ident, seed, asks).run()
+    return GateToGate(db, shared, origin_ident, destination_ident, seed, asks, stream, stars).run()
 
 
 def sweep_full(

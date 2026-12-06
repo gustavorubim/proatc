@@ -9,14 +9,16 @@ test_ifr's CIFP_EAST). Every flight must have no problem.
 Set PROATC_STRESS=1 to fly every pair of towered airports instead of a sample.
 """
 
+import math
 import os
 import random
 
 import pytest
 
 from proatc.centers import CenterIndex, parse_atc
-from proatc.flights import fly_full
+from proatc.flights import GateToGate, fly_full
 from proatc.navdata import AirportDB, build_index, distance_nm, prefer_airports
+from proatc.navfix import NavFix
 from proatc.procedures import parse_cifp
 from proatc.vfr import INFORMATION
 from tests.test_ifr import CIFP_EAST
@@ -148,6 +150,60 @@ def test_the_flights_go_as_well_with_another_pace_and_a_pilot_who_asks(full_worl
             failed.append(f"{origin}-{destination}: ended '{said[-1]}'")
     assert not failed, f"{len(failed)} flights had a problem:\n" + "\n".join(failed[:6])
     assert asked >= 5 and granted >= 1  # it was asked on many flights, and given on some
+
+
+def test_the_flights_go_as_well_behind_other_aircraft_on_final(full_world):
+    # A sky that is not empty: one to three aircraft kept on final for the landing runway while the flight is vectored
+    # in. Its final is longer, its downwind leg may be extended, and it lands behind them.
+    db, shared, pairs, taxied = full_world
+    failed: list[str] = []
+    behind = 0
+    for number, (origin, destination) in enumerate(sample(pairs)):
+        problems, said = fly_full(db, shared, origin, destination, seed=1 + number % 3, stream=1 + number % 3)
+        text = "\n".join(said)
+        behind += "number two" in text or "number three" in text or "traffic on final" in text
+        if problems:
+            failed.append(f"{origin}-{destination}: " + "\n    ".join(f"{kind}: {detail}" for kind, detail in problems[:3]))
+        elif not said[-1].endswith("parked"):
+            failed.append(f"{origin}-{destination}: ended '{said[-1]}'")
+    assert not failed, f"{len(failed)} flights had a problem:\n" + "\n".join(failed[:6])
+    assert behind >= 3  # and the aircraft ahead were told of
+
+
+def test_flights_that_file_an_arrival_fly_it_and_land(full_world):
+    # An arrival (STAR) that comes in behind the airport from the south-west and runs east as a downwind leg six
+    # miles north of the runway: what is wanted landing west, and of no use landing east. Flown as published by every
+    # flight into the airport that it is not out of the way for, whichever runway the wind gives.
+    from tests.test_arrival_star import star
+
+    db, shared, pairs, taxied = full_world
+    airport = db.airport(WITH_PROCEDURES)
+    east = 1 / (60 * math.cos(math.radians(airport.lat)))  # a mile east, in degrees
+    fixes = {
+        "INBND": [(airport.lat - 0.45, airport.lon - 22 * east)],
+        "TURNP": [(airport.lat + 0.10, airport.lon - 20 * east)],
+        "DWEND": [(airport.lat + 0.10, airport.lon + 13 * east)],
+    }
+    procedures = parse_cifp([*CIFP_EAST, *star("BEND1A", ["INBND", "TURNP", "DWEND"])])
+    with_arrival = {
+        **shared, "navfix": NavFix(fixes=fixes),
+        "procedures": lambda ident: procedures if ident == WITH_PROCEDURES else parse_cifp([]),
+    }  # fmt: skip
+    failed: list[str] = []
+    filed = left_on_it = 0
+    for origin in [a for a, b in pairs if b == WITH_PROCEDURES]:
+        flight = GateToGate(db, with_arrival, origin, WITH_PROCEDURES, stars=True)
+        problems, said = flight.run()
+        if flight.engine.flight.plan.star:
+            filed += 1
+            arrival = [line for line in said if line.startswith("arrival") and "Approach:" in line]
+            left_on_it += bool(arrival) and "heading" not in arrival[0]
+        if problems:
+            failed.append(f"{origin}: " + "\n    ".join(f"{kind}: {detail}" for kind, detail in problems[:3]))
+        elif not said[-1].endswith("parked"):
+            failed.append(f"{origin}: ended '{said[-1]}'")
+    assert not failed, f"{len(failed)} flights had a problem:\n" + "\n".join(failed[:6])
+    assert filed >= 3 and left_on_it >= 1  # flights from its side filed it, and were left on it
 
 
 def test_a_flight_between_taxied_airports_crosses_a_runway_and_flies_the_published_approach(full_world):

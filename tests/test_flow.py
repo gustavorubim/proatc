@@ -181,6 +181,25 @@ def test_descent_follows_the_stars_level_restriction(tmp_path):
     assert all(c.passed for c in engine.flight.constraints)
 
 
+def test_a_restriction_below_the_terrain_where_the_aircraft_is_waits_for_lower_ground(tmp_path):
+    # Found flying real arrivals: "descend altitude three thousand feet, level by" an approach's first fix, said in
+    # the cruise 118 miles out, over mountains. A level must be safe where it is given, not only where it is due.
+    high = NavFix(fixes=NAVFIX.fixes, msa=NAVFIX.msa, mora={(51, 1): 12000, (51, 5): 3000})
+    db, engine, centers, _ = make(tmp_path, navfix=high)
+    engine.flight.cleared_ft = 36000
+    west = centers.on_frequency(127500, 51.0, 0.0)
+    engine.handle(Intent("check_in"), west, None, at(51.0, 0.5, feet=36000, heading=90))
+    # Where the restriction's own path begins, the ground below asks for 12,000 ft: FL100 is not given from here.
+    assert engine.tick(west, None, at(51.0, 1.0, feet=36000, heading=90)) is None
+    assert engine.tick(west, None, at(51.0, 1.5, feet=36000, heading=90)) is None
+    # Over lower ground, with the next centre, it is given as before.
+    assert "contact Eastland Control" in engine.tick(west, None, at(51.0, 1.9, feet=36000, heading=90)).text
+    east = centers.on_frequency(132100, 51.0, 2.3)
+    said = [engine.handle(Intent("check_in"), east, None, at(51.0, 2.1, feet=36000, heading=90))]
+    said.append(engine.tick(east, None, at(51.0, 2.15, feet=36000, heading=90)))
+    assert any(reply and "descend flight level one zero zero, level by Delta" in reply.text for reply in said)
+
+
 def test_a_restriction_met_on_time_draws_no_comment(tmp_path):
     db, engine, centers, _ = make(tmp_path, navfix=NAVFIX)
     engine.flight.cleared_ft = 36000

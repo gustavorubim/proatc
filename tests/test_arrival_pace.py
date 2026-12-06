@@ -80,7 +80,7 @@ def test_an_arrival_high_behind_the_airport_is_not_slowed_until_it_is_low_and_ne
     assert "heading zero niner zero" in first.text and "speed" not in first.text  # the downwind leg, and no speed
     engine.flight.pending = None
     arrival = engine.flight.arrival
-    arrival.pace = Pace(reduce_kt=220, reduce_nm=28, slow_nm=16)
+    arrival.pace, arrival.final_nm = Pace(reduce_kt=220, reduce_nm=28, slow_nm=16), 10
     said = []
     for lon, feet, knots in ((4.9, 15000, 290), (5.2, 11000, 280), (5.4, 9000, 250), (5.5, 7500, 250), (5.6, 6000, 250)):
         reply = engine.tick(approach, ISSUE, flown(at(51.1, lon, feet=feet, heading=90), knots))

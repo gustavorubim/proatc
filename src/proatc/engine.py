@@ -213,6 +213,7 @@ class Flight:
     seen_at: tuple | None = None  # (lat, lon, on the ground) at the last look at the aircraft
     sid_path: list = field(default_factory=list)  # the SID's track over the ground, for route watching
     star_path: list = field(default_factory=list)
+    star_runway: str | None = None  # the runway the arrival's track was last laid out to, once approach has given one
     sid_fixes: list = field(default_factory=list)  # the SID's waypoints as (name, lat, lon): the way back to it
     star_fixes: list = field(default_factory=list)
     question: object | None = None  # questions.Question: what a controller asked and the pilot has not answered

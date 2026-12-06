@@ -9,7 +9,7 @@ import time
 import httpx
 import pytest
 
-from proatc import chatter, voices
+from proatc import chatter, ifr, voices
 from proatc import config as config_module
 from proatc import phraseology as say
 from proatc.atis import AtisBook, Issue
@@ -81,7 +81,7 @@ def test_first_vector_for_an_arrival_from_the_approach_side_is_the_dogleg(tmp_pa
     _, engine, approach, _ = make(tmp_path)
     first = engine.handle(Intent("check_in"), approach, ISSUE, at(51.1, 5.9, feet=6000, heading=270))
     assert "heading two two five" in first.text and "expect I L S approach runway two seven" in first.text
-    assert 9 <= engine.flight.arrival.final_nm <= 12
+    assert 7 <= engine.flight.arrival.final_nm <= 13  # nobody on final: the short end of what real arrivals fly
 
 
 def test_downwind_is_extended_for_traffic_on_final(tmp_path):
@@ -90,7 +90,10 @@ def test_downwind_is_extended_for_traffic_on_final(tmp_path):
     assert engine.flight.arrival.stage == "downwind"
     engine.flight.pending = None  # read back: the next instruction waits for it
     turning_point = at(51.1, 5.75, feet=3500, heading=90)
-    other_on_final = (51.0, 5.53, 2200.0, 270.0, False)  # six miles out on the I L S
+    # Behind one aircraft the final is a little longer; the other is a mile beyond where this one would join it.
+    # (One six miles out used to hold the turn back too: it will have landed, and no longer does.)
+    joins = max(ifr.JOIN_NM[1][engine.flight.arrival.join_rank], 7)
+    other_on_final = (51.0, 5.37 + (joins + 1) / 37.76, 300.0 + 300.0 * (joins + 1), 270.0, False)
     held = engine.tick(approach, ISSUE, with_traffic(turning_point, other_on_final))
     assert held.text == f"{CALLSIGN}, extending your downwind for traffic on final, I will call your base turn"
     # Held out there, with the miles to run it is slowed at: the speed, on its own. Then nothing more.
