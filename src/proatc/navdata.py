@@ -11,6 +11,7 @@ import math
 import os
 import re
 import sqlite3
+import threading
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -466,10 +467,21 @@ def build_index(apt_path: Path | list[Path], db_path: Path = DB_PATH, progress: 
 
 class AirportDB:
     def __init__(self, db_path: Path = DB_PATH):
-        # One connection shared by the voice loop and the ATIS thread; every use is a short read.
-        self.db = sqlite3.connect(db_path, check_same_thread=False)
+        # A connection for each thread that reads (the radio, the window's state, the ATIS, the traffic): one
+        # connection read by two threads at once gives a lookup the other's row or an empty one, an airport
+        # without an ident among them.
+        self._path = db_path
+        self._local = threading.local()
         self.centers = None  # centers.CenterIndex, set by the session: en-route stations on the radio
         self.metars = None  # metar.MetarStore, set by the session: reported weather for any airport
+
+    @property
+    def db(self) -> sqlite3.Connection:
+        """This thread's own connection to the index. It is only ever read."""
+        found = getattr(self._local, "db", None)
+        if found is None:
+            found = self._local.db = sqlite3.connect(self._path)
+        return found
 
     @classmethod
     def open(

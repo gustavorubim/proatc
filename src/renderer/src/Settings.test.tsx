@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { Datalink } from '../../shared/protocol'
-import { DatalinkAircraft } from './Settings'
+import { DatalinkAircraft, LayoutChoice } from './Settings'
 
 const datalink: Datalink = {
   on: true,
@@ -44,5 +44,17 @@ describe('the datalink in the settings', () => {
     expect(old).toContain('connect again to add the certificate')
     expect(old).toContain('>Disconnect<')
     expect(old.match(/>Connect</g)).toHaveLength(2)
+  })
+})
+
+describe('the layout in the settings', () => {
+  it('marks the one in use and says what it is', () => {
+    const panels = renderToStaticMarkup(<LayoutChoice layout="panels" onLayout={() => undefined} />)
+    expect(panels).toMatch(/aria-checked="true"[^>]*>Panels</)
+    expect(panels).toMatch(/aria-checked="false"[^>]*>Flight strip</)
+    expect(panels).toContain('panels on the left')
+    const strip = renderToStaticMarkup(<LayoutChoice layout="strip" onLayout={() => undefined} />)
+    expect(strip).toMatch(/aria-checked="true"[^>]*>Flight strip</)
+    expect(strip).toContain('strip across the top')
   })
 })

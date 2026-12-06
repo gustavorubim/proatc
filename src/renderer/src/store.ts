@@ -12,6 +12,7 @@ import type {
   SoundCheckEvent,
   Suggestion
 } from '../../shared/protocol'
+import { withContact, type Contact } from './layout'
 import { initialLoading, withEngine, withLine, type Loading } from './loading'
 
 export type LineKind = 'pilot' | 'atc' | 'atis' | 'note' | 'error' | 'coach' | 'chatter'
@@ -32,6 +33,8 @@ export interface Store {
   /** How far start-up has got: the loading bar, until the engine is ready. */
   loading: Loading
   lastInstruction: { station: string; text: string } | null
+  /** The controllers who have spoken to this flight, in order. */
+  contacts: Contact[]
   fatal: string | null
   savedLog: string | null
   debrief: Debrief | null
@@ -66,6 +69,7 @@ export const initialStore: Store = {
   transmitting: false,
   loading: initialLoading,
   lastInstruction: null,
+  contacts: [],
   fatal: null,
   savedLog: null,
   debrief: null,
@@ -150,6 +154,9 @@ const SOURCE_LABEL = {
   datalink: 'datalink'
 } as const
 
+/** How the engine says that the flight was started again (server.py, new_flight): the controllers so far go. */
+const NEW_FLIGHT = 'New flight:'
+
 /** How the lines of a failed start begin, in the engine's output. */
 const START_FAILED = ['error: ', 'Pro ATC could not start: ']
 
@@ -212,7 +219,14 @@ export function reduce(store: Store, action: Action): Store {
         message.shown ?? message.text,
         message.shown ? 'datalink' : undefined
       )
-      return { ...next, lastInstruction: { station: message.station, text: message.text } }
+      // The frequency is the tuned one when that is this controller's: a message can come from another.
+      const radio = store.engine?.radio
+      const mhz = radio?.station?.callsign === message.station ? radio.mhz : null
+      return {
+        ...next,
+        lastInstruction: { station: message.station, text: message.text },
+        contacts: withContact(store.contacts, message.station, mhz)
+      }
     }
     case 'silent':
       return push(store, 'note', '', message.text ?? 'Readback correct. The controller stays silent.')
@@ -220,8 +234,10 @@ export function reduce(store: Store, action: Action): Store {
       return annotate(store, 'atc', `${message.total.toFixed(1)} s`)
     case 'atis':
       return push(store, 'atis', `${message.airport} ATIS ${message.mhz}`, message.text)
-    case 'info':
-      return push(store, 'note', '', message.text)
+    case 'info': {
+      const next = push(store, 'note', '', message.text)
+      return message.text.startsWith(NEW_FLIGHT) ? { ...next, contacts: [] } : next
+    }
     case 'error':
       return push(store, 'error', '', message.text)
     case 'coach':

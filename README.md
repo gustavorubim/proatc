@@ -12,9 +12,11 @@ Talk to air traffic control in X-Plane 12 with your own voice. Pro ATC is a free
 
 These links always give the newest version. [All releases](https://github.com/gustavorubim/proatc/releases) · [Installing on each system](docs/install.md)
 
-![Pro ATC window](docs/screenshot.png)
+![Pro ATC window, in the Panels layout](docs/screenshot.png)
 
 ## What you get
+
+- **Two layouts.** "Panels", above, or "Flight strip": your flight as a controller's strip across the top and your controllers down the side. Choose in Settings. [See it](#two-layouts).
 
 - **Real ATC, not a script.** Controllers use the sim's real frequencies, taxiways, SIDs, STARs, approaches and airspace. Nothing is made up.
 - **Airport map.** Your taxi route is highlighted on a map of the airport, with the runway to hold short of.
@@ -35,6 +37,12 @@ These links always give the newest version. [All releases](https://github.com/gu
 Needs X-Plane 12.1.1 or newer. Works with SimBrief and Navigraph. No plugin to install.
 
 Windows is the system Pro ATC is developed and flown on. The Mac and Linux versions are new: they are built and started by automated tests, and not yet flown. If you try one, [tell us how it went](https://github.com/gustavorubim/proatc/issues/new/choose). Intel Macs are not supported yet.
+
+## Two layouts
+
+![The Flight strip layout: the flight across the top, the conversation in the middle, the controllers on the right](docs/layout-strip.png)
+
+The window comes in two layouts, and both show the same things. "Panels" is the picture at the top of this page: the tuned frequency, your flight, the plan and the airport on the left, the conversation beside them, and the controllers of your flight across the top. "Flight strip", here, shows the flight as a controller's strip, with the runway to hold short of or an emergency at its head, and the controllers you have spoken to, the one you are with and the one you were told to call next down the right. Choose under Settings > Window. The choice is kept on each device, so a tablet beside you can use one and the computer the other.
 
 ## Real-world traffic
 

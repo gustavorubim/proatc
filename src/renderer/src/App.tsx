@@ -3,21 +3,14 @@ import type { Command, Debrief, EngineMessage, EngineState, Suggestion, UpdateSt
 import { ReviewDialog } from './ReviewDialog'
 import { AirportMap } from './AirportMap'
 import logo from './assets/logo.svg'
+import { ControllerRail, ControllerTimeline } from './Controllers'
+import { FlightStrip } from './FlightStrip'
+import { controllers, formatLevel, KIND_LABEL, type Layout, rememberLayout, savedLayout } from './layout'
 import { SettingsDialog } from './Settings'
 import { StartupProgress } from './StartupProgress'
 import { fillDestination, initialStore, type Line, reduce, stillOffered } from './store'
 import { TrafficMap } from './TrafficMap'
 import { updateView } from './updates'
-
-const KIND_LABEL: Record<string, string> = {
-  atis: 'ATIS',
-  delivery: 'Delivery',
-  ground: 'Ground',
-  tower: 'Tower',
-  departure: 'Departure',
-  approach: 'Approach',
-  unicom: 'Unicom'
-}
 
 const CODE_KEY = 'proatc-pairing-code'
 
@@ -346,10 +339,6 @@ function Pill({ ok, label, detail }: { ok: boolean | 'wait'; label: string; deta
   )
 }
 
-function formatLevel(feet: number): string {
-  return feet >= 10000 ? `FL${Math.round(feet / 100)}` : `${feet.toLocaleString('en-US')} ft`
-}
-
 function PlanCard({ engine, send }: { engine: EngineState | null; send: (command: Command) => void }) {
   const plan = engine?.plan
   const [user, setUser] = useState('')
@@ -437,58 +426,66 @@ function PlanCard({ engine, send }: { engine: EngineState | null; send: (command
   )
 }
 
-function RadioPanel({ engine, send }: { engine: EngineState | null; send: (command: Command) => void }) {
-  const radio = engine?.radio
-  const airport = engine?.airport
-  const flight = engine?.flight
-  const station = radio?.station
-  const canTune = Boolean(engine?.status.can_tune && engine?.status.sim)
-  return (
-    <aside className="side">
-      <section className="card tuned">
-        <div className="eyebrow">Tuned</div>
-        <div className="freq">{radio?.mhz ?? '---.---'}</div>
-        <div className="station">
-          {station ? station.callsign : engine?.status.sim ? 'No station in range' : 'Simulator not connected'}
-        </div>
-        {station?.airport && (
-          <div className="muted">
-            {station.airport} · {station.distance_nm} NM
-          </div>
-        )}
-        {station && !station.airport && <div className="muted">En-route centre</div>}
-        {radio?.second && (
-          <div
-            className={radio.second.listening && radio.second.station ? 'second listening' : 'second'}
-            title={
-              radio.second.listening
-                ? `COM${radio.second.radio} is on in the aircraft's audio panel: an ATIS on it is heard under the first radio`
-                : `COM${radio.second.radio} is not being listened to: turn its reception on in the aircraft's audio panel`
-            }
-          >
-            <span className="tag">COM{radio.second.radio}</span>
-            <span className="mono">{radio.second.mhz}</span>
-            <span className="name">
-              {radio.second.station ?? 'no station'}
-              {radio.second.listening ? '' : ' · off'}
-            </span>
-          </div>
-        )}
-      </section>
+interface CardProps {
+  engine: EngineState | null
+  send: (command: Command) => void
+}
 
-      <section className="card">
-        <div className="eyebrow">
-          Flight
-          {flight?.phase && (
-            <button
-              className="link"
-              title="Forget every clearance and start again, for a new flight or after moving the aircraft"
-              onClick={() => send({ cmd: 'new_flight' })}
-            >
-              new flight
-            </button>
-          )}
+function TunedCard({ engine }: { engine: EngineState | null }) {
+  const radio = engine?.radio
+  const station = radio?.station
+  return (
+    <section className="card tuned">
+      <div className="eyebrow">Tuned</div>
+      <div className="freq">{radio?.mhz ?? '---.---'}</div>
+      <div className="station">
+        {station ? station.callsign : engine?.status.sim ? 'No station in range' : 'Simulator not connected'}
+      </div>
+      {station?.airport && (
+        <div className="muted">
+          {station.airport} · {station.distance_nm} NM
         </div>
+      )}
+      {station && !station.airport && <div className="muted">En-route centre</div>}
+      {radio?.second && (
+        <div
+          className={radio.second.listening && radio.second.station ? 'second listening' : 'second'}
+          title={
+            radio.second.listening
+              ? `COM${radio.second.radio} is on in the aircraft's audio panel: an ATIS on it is heard under the first radio`
+              : `COM${radio.second.radio} is not being listened to: turn its reception on in the aircraft's audio panel`
+          }
+        >
+          <span className="tag">COM{radio.second.radio}</span>
+          <span className="mono">{radio.second.mhz}</span>
+          <span className="name">
+            {radio.second.station ?? 'no station'}
+            {radio.second.listening ? '' : ' · off'}
+          </span>
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** The flight's clearances. `brief`: without what the strip across the top already has. */
+function FlightCard({ engine, send, brief }: CardProps & { brief?: boolean }) {
+  const flight = engine?.flight
+  return (
+    <section className="card">
+      <div className="eyebrow">
+        Flight
+        {flight?.phase && (
+          <button
+            className="link"
+            title="Forget every clearance and start again, for a new flight or after moving the aircraft"
+            onClick={() => send({ cmd: 'new_flight' })}
+          >
+            new flight
+          </button>
+        )}
+      </div>
+      {!brief && (
         <div className="strip">
           <div>
             <label>Callsign</label>
@@ -507,134 +504,141 @@ function RadioPanel({ engine, send }: { engine: EngineState | null; send: (comma
             <span className="mono">{flight?.assigned_runway ?? '—'}</span>
           </div>
         </div>
-        <div className="phase">
-          {flight?.phase ?? 'no flight'}
-          {flight?.destination ? ` · ${flight.flight_rules ?? ''} to ${flight.destination}` : ''}
-        </div>
-        {(flight?.sid ||
-          flight?.star ||
-          flight?.cleared_altitude_ft ||
-          flight?.approach ||
-          flight?.hold_short ||
-          flight?.service ||
-          flight?.stand) && (
-          <div className="chips ifr">
-            {flight.cleared_altitude_ft ? (
-              <span className="chip chip-atis" title="Last level you were cleared to">
-                {flight.cleared_level ?? formatLevel(flight.cleared_altitude_ft)}
-              </span>
-            ) : null}
-            {flight.sid && <span className="chip">SID {flight.sid}</span>}
-            {flight.star && <span className="chip">STAR {flight.star}</span>}
-            {flight.approach && <span className="chip">{flight.approach.replaceAll(' ', '')}</span>}
-            {flight.heading ? <span className="chip">HDG {String(flight.heading).padStart(3, '0')}</span> : null}
-            {flight.speed_kt ? <span className="chip">{flight.speed_kt} kt</span> : null}
-            {flight.direct_to && <span className="chip">DCT {flight.direct_to}</span>}
-            {flight.holding && <span className="chip chip-atis">HOLD {flight.holding}</span>}
-            {flight.hold_short && <span className="chip chip-alert">HOLD SHORT {flight.hold_short}</span>}
-            {flight.stand && <span className="chip">STAND {flight.stand}</span>}
-            {flight.service && <span className="chip chip-atis">{flight.service.toUpperCase()}</span>}
-            {flight.emergency && <span className="chip chip-alert">{flight.emergency.toUpperCase()}</span>}
-          </div>
-        )}
-        {(engine?.airspace ?? []).map((space) => (
-          <div className="airspace" key={space.name} title="Airspace you are in">
-            <span className={`chip ${'RPQ'.includes(space.kind) ? 'chip-alert' : 'chip-atis'}`}>
-              {AIRSPACE_LABEL[space.kind] ?? space.kind}
+      )}
+      <div className={brief ? 'phase phase-brief' : 'phase'}>
+        {flight?.phase ?? 'no flight'}
+        {flight?.destination ? ` · ${flight.flight_rules ?? ''} to ${flight.destination}` : ''}
+      </div>
+      {(flight?.sid ||
+        flight?.star ||
+        flight?.cleared_altitude_ft ||
+        flight?.approach ||
+        flight?.hold_short ||
+        flight?.service ||
+        flight?.stand) && (
+        <div className="chips ifr">
+          {!brief && flight.cleared_altitude_ft ? (
+            <span className="chip chip-atis" title="Last level you were cleared to">
+              {flight.cleared_level ?? formatLevel(flight.cleared_altitude_ft)}
             </span>
-            {space.name} · {space.floor_ft ? `${space.floor_ft.toLocaleString('en-US')} ft` : 'surface'} to{' '}
-            {space.ceiling_ft ? `${space.ceiling_ft.toLocaleString('en-US')} ft` : 'unlimited'}
-          </div>
-        ))}
-      </section>
-
-      <PlanCard engine={engine} send={send} />
-
-      {engine?.centre && (
-        <section className="card">
-          <div className="eyebrow">En-route centre here</div>
-          <ul className="freqs">
-            <li
-              className={engine.centre.tuned ? 'on' : ''}
-              title={canTune ? 'Click to tune this frequency on your COM radio' : 'Click to copy'}
-              onClick={() =>
-                canTune
-                  ? send({ cmd: 'tune', mhz: engine.centre!.mhz })
-                  : void navigator.clipboard.writeText(engine.centre!.mhz)
-              }
-            >
-              <span className="mono">{engine.centre.mhz}</span>
-              <span className="name">{engine.centre.callsign}</span>
-            </li>
-          </ul>
-        </section>
+          ) : null}
+          {!brief && flight.sid && <span className="chip">SID {flight.sid}</span>}
+          {!brief && flight.star && <span className="chip">STAR {flight.star}</span>}
+          {!brief && flight.approach && <span className="chip">{flight.approach.replaceAll(' ', '')}</span>}
+          {flight.heading ? <span className="chip">HDG {String(flight.heading).padStart(3, '0')}</span> : null}
+          {flight.speed_kt ? <span className="chip">{flight.speed_kt} kt</span> : null}
+          {flight.direct_to && <span className="chip">DCT {flight.direct_to}</span>}
+          {flight.holding && <span className="chip chip-atis">HOLD {flight.holding}</span>}
+          {flight.hold_short && <span className="chip chip-alert">HOLD SHORT {flight.hold_short}</span>}
+          {flight.stand && <span className="chip">STAND {flight.stand}</span>}
+          {flight.service && <span className="chip chip-atis">{flight.service.toUpperCase()}</span>}
+          {flight.emergency && <span className="chip chip-alert">{flight.emergency.toUpperCase()}</span>}
+        </div>
       )}
-      {airport && (
-        <section className="card grow">
-          <div className="eyebrow">
-            {airport.ident} · {airport.name}
-          </div>
-          {airport.atis_letter && airport.atis ? (
-            <dl className="atis" title="The current ATIS, written down">
-              {airport.atis.map((row, index) => (
-                <div key={row.label} className={row.alert ? 'alert' : ''}>
-                  <dt>{row.label}</dt>
-                  <dd>
-                    {index === 0 ? <span className="chip chip-atis">{airport.atis_name}</span> : null}
-                    {index === 0 ? row.value.split(' · ')[1] : row.value}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            airport.atis_letter && (
-              <div className="chips">
-                <span className="chip chip-atis" title="Current ATIS information">
-                  {airport.atis_name}
-                </span>
-                {airport.runways_in_use?.map((runway) => (
-                  <span className="chip" key={runway} title="Runway in use">
-                    RWY {runway}
-                  </span>
-                ))}
-                <span className="chip">{airport.wind}</span>
-                <span className="chip">{airport.pressure}</span>
-                <span className="chip">{airport.temperature}</span>
-              </div>
-            )
-          )}
-          <ul className="freqs">
-            {airport.frequencies.map((frequency) => (
-              <li
-                key={`${frequency.kind}${frequency.mhz}`}
-                className={frequency.tuned ? 'on' : ''}
-                title={canTune ? 'Click to tune this frequency on your COM radio' : 'Click to copy'}
-                onClick={() =>
-                  canTune
-                    ? send({ cmd: 'tune', mhz: frequency.mhz })
-                    : void navigator.clipboard.writeText(frequency.mhz)
-                }
-              >
-                <span className="mono">{frequency.mhz}</span>
-                <span className="name">{frequency.label || KIND_LABEL[frequency.kind] || frequency.kind}</span>
-                {canTune && radio?.second && (
-                  <button
-                    className="other"
-                    title={`Tune COM${radio.second.radio}, the radio you are not transmitting on, to listen`}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      send({ cmd: 'tune', mhz: frequency.mhz, radio: 'other' })
-                    }}
-                  >
-                    {radio.second.radio}
-                  </button>
-                )}
-              </li>
+      {(engine?.airspace ?? []).map((space) => (
+        <div className="airspace" key={space.name} title="Airspace you are in">
+          <span className={`chip ${'RPQ'.includes(space.kind) ? 'chip-alert' : 'chip-atis'}`}>
+            {AIRSPACE_LABEL[space.kind] ?? space.kind}
+          </span>
+          {space.name} · {space.floor_ft ? `${space.floor_ft.toLocaleString('en-US')} ft` : 'surface'} to{' '}
+          {space.ceiling_ft ? `${space.ceiling_ft.toLocaleString('en-US')} ft` : 'unlimited'}
+        </div>
+      ))}
+    </section>
+  )
+}
+
+function CentreCard({ engine, send }: CardProps) {
+  const canTune = Boolean(engine?.status.can_tune && engine?.status.sim)
+  if (!engine?.centre) return null
+  return (
+    <section className="card">
+      <div className="eyebrow">En-route centre here</div>
+      <ul className="freqs">
+        <li
+          className={engine.centre.tuned ? 'on' : ''}
+          title={canTune ? 'Click to tune this frequency on your COM radio' : 'Click to copy'}
+          onClick={() =>
+            canTune
+              ? send({ cmd: 'tune', mhz: engine.centre!.mhz })
+              : void navigator.clipboard.writeText(engine.centre!.mhz)
+          }
+        >
+          <span className="mono">{engine.centre.mhz}</span>
+          <span className="name">{engine.centre.callsign}</span>
+        </li>
+      </ul>
+    </section>
+  )
+}
+
+function AirportCard({ engine, send }: CardProps) {
+  const radio = engine?.radio
+  const airport = engine?.airport
+  const canTune = Boolean(engine?.status.can_tune && engine?.status.sim)
+  if (!airport) return null
+  return (
+    <section className="card grow">
+      <div className="eyebrow">
+        {airport.ident} · {airport.name}
+      </div>
+      {airport.atis_letter && airport.atis ? (
+        <dl className="atis" title="The current ATIS, written down">
+          {airport.atis.map((row, index) => (
+            <div key={row.label} className={row.alert ? 'alert' : ''}>
+              <dt>{row.label}</dt>
+              <dd>
+                {index === 0 ? <span className="chip chip-atis">{airport.atis_name}</span> : null}
+                {index === 0 ? row.value.split(' · ')[1] : row.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        airport.atis_letter && (
+          <div className="chips">
+            <span className="chip chip-atis" title="Current ATIS information">
+              {airport.atis_name}
+            </span>
+            {airport.runways_in_use?.map((runway) => (
+              <span className="chip" key={runway} title="Runway in use">
+                RWY {runway}
+              </span>
             ))}
-          </ul>
-        </section>
+            <span className="chip">{airport.wind}</span>
+            <span className="chip">{airport.pressure}</span>
+            <span className="chip">{airport.temperature}</span>
+          </div>
+        )
       )}
-    </aside>
+      <ul className="freqs">
+        {airport.frequencies.map((frequency) => (
+          <li
+            key={`${frequency.kind}${frequency.mhz}`}
+            className={frequency.tuned ? 'on' : ''}
+            title={canTune ? 'Click to tune this frequency on your COM radio' : 'Click to copy'}
+            onClick={() =>
+              canTune ? send({ cmd: 'tune', mhz: frequency.mhz }) : void navigator.clipboard.writeText(frequency.mhz)
+            }
+          >
+            <span className="mono">{frequency.mhz}</span>
+            <span className="name">{frequency.label || KIND_LABEL[frequency.kind] || frequency.kind}</span>
+            {canTune && radio?.second && (
+              <button
+                className="other"
+                title={`Tune COM${radio.second.radio}, the radio you are not transmitting on, to listen`}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  send({ cmd: 'tune', mhz: frequency.mhz, radio: 'other' })
+                }}
+              >
+                {radio.second.radio}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -732,6 +736,11 @@ export function App() {
   const [reportOpen, setReportOpen] = useState(false)
   const [mapOpen, setMapOpen] = useState(savedMapChoice)
   const [mapKind, setMapKind] = useState<MapKind>(savedMapKind)
+  const [layout, setLayout] = useState<Layout>(savedLayout)
+  const chooseLayout = (next: Layout): void => {
+    setLayout(next)
+    rememberLayout(next)
+  }
   const [wording, setWording] = useState(false)
   // The proper call the engine worded: sent with its intent while the box still holds it unchanged.
   const [worded, setWorded] = useState<{ text: string; intent: Record<string, unknown> | null } | null>(null)
@@ -814,6 +823,7 @@ export function App() {
   }, [sharedPath])
 
   const ready = Boolean(engine?.ready) && store.link === 'open'
+  const steps = controllers(store.contacts, engine)
   if (asking && !stillOffered(asking, engine?.suggestions)) {
     // The plan gave the destination or the clearance came: the box would hide the calls that are offered now.
     setAsking(null)
@@ -847,7 +857,7 @@ export function App() {
   }
 
   return (
-    <div className="app" data-link={store.link}>
+    <div className="app" data-link={store.link} data-layout={layout}>
       <header className="top">
         <div className="brand">
           <img src={logo} alt="" />
@@ -866,90 +876,110 @@ export function App() {
               ${engine.cost.cost.toFixed(engine.cost.cost < 1 ? 4 : 2)}
             </span>
           )}
-          {shownMap && (
-            <button
-              className="quiet"
-              title={shownMap === 'traffic' ? 'The aircraft around you' : 'The airport map, with your taxi route'}
-              onClick={toggleMap}
-            >
-              {mapOpen ? 'Hide map' : 'Map'}
-            </button>
-          )}
-          {inApp && (
+          <div className="actions">
+            {shownMap && (
+              <button
+                className="quiet"
+                title={shownMap === 'traffic' ? 'The aircraft around you' : 'The airport map, with your taxi route'}
+                onClick={toggleMap}
+              >
+                {mapOpen ? 'Hide map' : 'Map'}
+              </button>
+            )}
+            {inApp && (
+              <button
+                className="quiet"
+                disabled={!ready}
+                title="Save this flight's radio log"
+                onClick={() => send({ cmd: 'save_log' })}
+              >
+                Save log
+              </button>
+            )}
             <button
               className="quiet"
               disabled={!ready}
-              title="Save this flight's radio log"
-              onClick={() => send({ cmd: 'save_log' })}
+              title="Review this flight's radio work"
+              onClick={() => send({ cmd: 'debrief' })}
             >
-              Save log
+              Debrief
             </button>
-          )}
-          <button
-            className="quiet"
-            disabled={!ready}
-            title="Review this flight's radio work"
-            onClick={() => send({ cmd: 'debrief' })}
-          >
-            Debrief
-          </button>
-          {inApp && (
-            <button
-              className="quiet"
-              disabled={store.link !== 'open'}
-              title="Read this flight, or an earlier one, for anything odd: a controller that went quiet, a hand-off too early, a clearance that never came"
-              onClick={() => send({ cmd: 'review_flight' })}
-            >
-              Review flight
-            </button>
-          )}
-          {inApp && (
-            <button className="quiet" disabled={!engine} onClick={() => setSettingsOpen(true)}>
-              Settings
-            </button>
-          )}
-          {inApp && (
-            <button
-              className="quiet"
-              disabled={store.link !== 'open'}
-              title="Write one file to attach to a bug report"
-              onClick={() => {
-                closeReport()
-                setReportOpen(true)
-              }}
-            >
-              Report a problem
-            </button>
-          )}
-          <Pill ok={ready ? true : store.fatal ? false : 'wait'} label={ready ? 'Engine ready' : 'Engine starting'} />
-          <Pill
-            ok={Boolean(engine?.status.sim)}
-            label={engine?.status.sim ? 'X-Plane connected' : 'X-Plane not connected'}
-          />
-          {engine?.status.provider === 'local' ? (
-            <Pill ok label="Local model" detail={engine.status.model} />
-          ) : (
-            inApp && (
-              <button className="pill-button" onClick={() => setKeyOpen(true)}>
-                <Pill
-                  ok={Boolean(engine?.status.has_key)}
-                  label={engine?.status.has_key ? 'OpenRouter key set' : 'Add OpenRouter key'}
-                  detail={engine?.status.model}
-                />
+            {inApp && (
+              <button
+                className="quiet"
+                disabled={store.link !== 'open'}
+                title="Read this flight, or an earlier one, for anything odd: a controller that went quiet, a hand-off too early, a clearance that never came"
+                onClick={() => send({ cmd: 'review_flight' })}
+              >
+                Review flight
               </button>
-            )
-          )}
+            )}
+            {inApp && (
+              <button className="quiet" disabled={!engine} onClick={() => setSettingsOpen(true)}>
+                Settings
+              </button>
+            )}
+            {inApp && (
+              <button
+                className="quiet"
+                disabled={store.link !== 'open'}
+                title="Write one file to attach to a bug report"
+                onClick={() => {
+                  closeReport()
+                  setReportOpen(true)
+                }}
+              >
+                Report a problem
+              </button>
+            )}
+          </div>
+          <div className="lights">
+            <Pill ok={ready ? true : store.fatal ? false : 'wait'} label={ready ? 'Engine ready' : 'Engine starting'} />
+            <Pill
+              ok={Boolean(engine?.status.sim)}
+              label={engine?.status.sim ? 'X-Plane connected' : 'X-Plane not connected'}
+            />
+            {engine?.status.provider === 'local' ? (
+              <Pill ok label="Local model" detail={engine.status.model} />
+            ) : (
+              inApp && (
+                <button className="pill-button" onClick={() => setKeyOpen(true)}>
+                  <Pill
+                    ok={Boolean(engine?.status.has_key)}
+                    label={engine?.status.has_key ? 'OpenRouter key set' : 'Add OpenRouter key'}
+                    detail={engine?.status.model}
+                  />
+                </button>
+              )
+            )}
+          </div>
         </div>
       </header>
 
+      {layout === 'strip' ? <FlightStrip engine={engine} /> : <ControllerRail steps={steps} />}
+
       <div className="body">
-        <RadioPanel engine={engine} send={send} />
+        {layout === 'strip' ? (
+          <aside className="side">
+            <TunedCard engine={engine} />
+            <CentreCard engine={engine} send={send} />
+            <AirportCard engine={engine} send={send} />
+          </aside>
+        ) : (
+          <aside className="side">
+            <TunedCard engine={engine} />
+            <FlightCard engine={engine} send={send} />
+            <PlanCard engine={engine} send={send} />
+            <CentreCard engine={engine} send={send} />
+            <AirportCard engine={engine} send={send} />
+          </aside>
+        )}
 
         <main className="main">
           {store.lastInstruction && (
             <div className="instruction">
               <div className="eyebrow">
-                Last instruction · {store.lastInstruction.station}
+                Now · {store.lastInstruction.station}
                 <button className="link" disabled={!ready} onClick={() => send({ cmd: 'explain' })}>
                   explain
                 </button>
@@ -1092,11 +1122,21 @@ export function App() {
             </form>
           </div>
         </main>
+
+        {layout === 'strip' && (
+          <aside className="side side-right">
+            <ControllerTimeline steps={steps} />
+            <FlightCard engine={engine} send={send} brief />
+            <PlanCard engine={engine} send={send} />
+          </aside>
+        )}
       </div>
 
       {settingsOpen && engine && (
         <SettingsDialog
           engine={engine}
+          layout={layout}
+          onLayout={chooseLayout}
           send={send}
           onClose={() => setSettingsOpen(false)}
           onKey={() => setKeyOpen(true)}
