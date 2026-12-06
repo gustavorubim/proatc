@@ -43,10 +43,12 @@ from .procedures import (
     spoken_name,
 )
 from .vectors import (
+    BASE_BEYOND_NM,
     CLOSE_NM,
     DESCENT_FT_PER_NM,
     FINAL_NM,
     GLIDE_FT_PER_NM,
+    LATEST_JOIN_NM,
     Vector,
     established,
     joins_at,
@@ -78,7 +80,11 @@ DESCENT_STEPS_FT = (6000, 8000, 10000, 10000, 14000)
 # arrivals at the busiest airports elsewhere, Canada included (37,000 arrivals at 100 airports, ADS-B tracks, 2026).
 # At the 45 airports in the contiguous United States the cruise was left a median of 20 miles before that: 40 to 70
 # around Chicago and the north-east, none on the west coast and in Texas.
-US_DESCENT_EARLY_NM = 20
+# How much earlier goes with the level the descent starts from (24,200 arrivals there, the same day): beyond what a
+# three degree path needs, the cruise was left a median of 19 miles out below flight level 260, 27 from there to 300,
+# 30 to 340 and 45 above. The rule already leaves 13 or so of that everywhere (ten in hand, and the level rounded up).
+# Each pair: from below this level, this many miles more.
+US_DESCENT_EARLY_NM = ((26000, 7), (30000, 14), (34000, 17), (99000, 20))
 BOUNDARY_AHEAD_S = 90  # a centre hands the flight on this long before it leaves the sector
 BOUNDARY_AHEAD_NM = 8  # and never closer to the boundary than this
 TOWER_HANDOFF_NM = 25  # an airport with a tower and no approach controller: within the tower's range
@@ -117,11 +123,26 @@ TURN_OUT_WITHIN_NM = 2  # too high to join the glide path this close to the join
 HIGH_ON_FINAL_FT = 1000  # cleared, on the localiser, and this far above the glide path: the controller says so
 CIRCLE_MARGIN_NM = 1  # final joined this far inside the sector altitude's circle is joined inside it
 HIGH_TOLD_BEYOND_NM = 6  # but not inside this distance, where it is the tower's and the pilot's to sort out
-# How far out final is joined; it differs from one arrival to the next. At the same 100 airports the straight final
-# had a median of 11 miles in North America and 13 elsewhere, and half were between 9 and 16.
-JOIN_NM = (9, 10, 10, 11, 12, 13, 14, 16, 18)
+# How far out final is joined: by the aircraft on final for the runway, and differing from one arrival to the next.
+# Measured on 20,370 real jet arrivals that came round a downwind leg (where the controller chooses the turn; one
+# adsb.lol day, 590 airports), by the aircraft that landed on the same runway direction in the five minutes before:
+#   nobody  9.3 nm (the middle half 7.2 to 11.1, one in ten under 5.6 or over 12.9)
+#   one    10.5 nm (8.5 to 12.7; 6.5, 15.3)      two  11.7 nm (9.1 to 14.4; 7.2, 16.9)
+#   three or more  12.1 nm (9.1 to 15.2; 7.5, 17.9)
+# Each row is that distribution at its 10th to 90th percentile; an arrival keeps its place in the row (`join_rank`)
+# while the row changes with the traffic. It was one row, 9 to 18 miles, whatever the traffic: the busy one.
+JOIN_NM = (
+    (6, 7, 8, 9, 9, 10, 11, 12, 13),
+    (7, 8, 9, 10, 11, 11, 12, 14, 15),
+    (7, 9, 10, 11, 12, 13, 14, 15, 17),
+    (8, 9, 10, 11, 12, 13, 15, 16, 18),
+)
+STREAM_NM = 20  # aircraft on final for the runway out to here are the ones an arrival is fitted in behind
 FINAL_MAX_NM = 30  # but never so close in that the joining altitude is above a three degree path, up to this
 EXTEND_UP_TO_NM = 8  # a downwind leg is extended at most this far beyond the usual base turn
+STAR_FLOWN_NM = 3  # with less of its arrival than this left to fly, an aircraft has flown it: vectors from there
+DOWNWIND_WITHIN_DEG = 60  # a leg of an arrival within this of the reciprocal of final is flown as a downwind leg
+DOWNWIND_APART_NM = 2  # and an arrival ends on a downwind leg only this far to the side of the runway's line at least
 SHORT_FINAL_NM = 6  # a short approach asked for joins final no closer in than this
 SHORT_PATTERN_ABOVE_FT = 1000  # no short approach where the downwind leg is flown more than this above the joining altitude
 SHORT_PROMISED_ABOVE_FT = 1500  # a length of final is said only to an aircraft this near the joining altitude
@@ -163,6 +184,8 @@ class Arrival:
     hold: object | None = None  # holding.HoldState while holding
     delay_decided: bool = False
     final_nm: float = FINAL_NM  # where final is joined
+    join_rank: int = 4  # its place among arrivals, shortest final to longest (JOIN_NM), drawn once
+    ahead: int = 0  # the aircraft on final for the runway when the length of final was last chosen
     approach_runway: str | None = None  # the runway the approach is flown to, when circling to `runway`
     missed_ft: int | None = None  # the published missed approach altitude
     go_arounds: int = 0
@@ -502,11 +525,15 @@ def _destination_pressure(engine, ident: str | None, target: int, faa: bool) -> 
     return f", {_sentences(atis_text._pressure(reported, faa))}"
 
 
-def _descend(engine, target: int, ident: str | None, faa: bool, callsign: str, lead: str, tail: str = ""):
+def _descend(
+    engine, target: int, ident: str | None, faa: bool, callsign: str, lead: str, tail: str = "", discretion: bool = False
+):
     flight = engine.flight
     flight.cleared_ft, flight.descent_given = target, True
     tail = f"{_destination_pressure(engine, ident, target, faa)}{tail}"
     verb = "descend and maintain" if faa else "descend"
+    if discretion:
+        verb = "descend at pilot's discretion, maintain" if faa else "when ready, descend"
     return _reply(engine, f"{callsign}, {lead}{verb} {_level(engine, target, ident, faa)}{tail}", {"altitude": target})
 
 
@@ -582,8 +609,9 @@ def _announce_star(engine, destination: Airport) -> str:
     return f", {spoken_name(star, engine.navaids, destination.lat, destination.lon)} arrival"
 
 
-def _descent(engine, station, raw, callsign, lead: str, faa: bool):
-    """The first descent clearance from the centre, with the arrival."""
+def _descent(engine, station, raw, callsign, lead: str, faa: bool, discretion: bool = False):
+    """The first descent clearance from the centre, with the arrival. `discretion`: given earlier than the descent
+    needs, so the pilot starts down when ready."""
     flight, plan = engine.flight, engine.flight.plan
     destination = engine.db.airport(plan.destination) if plan and plan.destination else None
     goal = _descent_target(engine, destination, raw)
@@ -592,7 +620,7 @@ def _descent(engine, station, raw, callsign, lead: str, faa: bool):
     target = _next_level(_feet(raw), _feet(raw), goal, _descent_step_ft(engine, _feet(raw)))
     tail = _announce_star(engine, destination) if destination and plan else ""
     del flight
-    return _descend(engine, target, destination.ident if destination else None, faa, callsign, lead, tail)
+    return _descend(engine, target, destination.ident if destination else None, faa, callsign, lead, tail, discretion)
 
 
 def _oceanic(engine, intent, station, raw, callsign, hello):
@@ -818,12 +846,13 @@ def _setup_arrival(engine, station, issue, raw, intent) -> Arrival | None:
             unavailable = True
     platform = _platform(approach, airport, (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0)
     course = next(heading for rw in airport.runways for ident, heading in rw.ends() if ident == flown)
-    # Final is joined no closer than a three degree path from the joining altitude allows.
-    join = max(engine._rng.choice(JOIN_NM), math.ceil((platform - airport.elev_ft) / 320))
+    rank = engine._rng.choice(range(len(JOIN_NM[0])))
+    ahead = _on_final_ahead(engine, raw, airport, flown)
     flight.runway, flight.diverting = runway, False
     flight.arrival = Arrival(
         airport.ident, runway, approach.spoken if approach else "visual", platform, course, engine._threshold(airport, flown),
-        final_nm=min(join, FINAL_MAX_NM), approach_runway=flown if flown != runway else None,
+        final_nm=_join_nm(rank, ahead, platform, airport), join_rank=rank, ahead=ahead,
+        approach_runway=flown if flown != runway else None,
         missed_ft=approach.missed_ft if approach else None, go_arounds=flight.go_arounds, unavailable=unavailable,
         procedure=approach, variant=approach.variant if approach else None,
         pace=speeds.pace(engine.seed, airport.ident, runway, flight.go_arounds),
@@ -895,10 +924,12 @@ def _speed(arrival: Arrival, stage: str, raw: dict, faa: bool, to_run_nm: float,
 
 
 def _only_speed(
-    engine, arrival: Arrival, airport: Airport, position, raw: dict, faa: bool, callsign: str, lead: str, first: bool
-):
+    engine, arrival: Arrival, airport: Airport, position, raw: dict, faa: bool, callsign: str, lead: str, first: bool,
+    to_run: float | None = None,
+):  # fmt: skip
     """No new heading or level is due: the next speed on its own, when the aircraft has come to where it is said."""
-    to_run = miles_to_run(position, arrival.final_nm, arrival.stage)
+    if to_run is None:
+        to_run = miles_to_run(position, arrival.final_nm, arrival.stage)
     speed = (
         _speed(arrival, arrival.stage, raw, faa, to_run, _feet(raw) - airport.elev_ft) if arrival.stage != "intercept" else None
     )
@@ -911,6 +942,123 @@ def _joins_inside_circle(airport: Airport, arrival: Arrival, position) -> bool:
     """Whether an intercept from here meets final inside the sector altitude's circle, which is centred on the airport."""
     centre = locate(airport.lat, airport.lon, arrival.threshold, arrival.course_true)
     return math.hypot(joins_at(position) - centre.along_nm, centre.cross_nm) < MSA_RADIUS_NM - CIRCLE_MARGIN_NM
+
+
+def _on_final_ahead(engine, raw: dict, airport: Airport, runway: str) -> int:
+    """The aircraft on final for the runway now: the sim's own, and real ones when they are switched on."""
+    if not engine.traffic_enabled or "lat" not in raw:
+        return 0
+    return engine.fit.stream(raw, airport, runway, STREAM_NM)
+
+
+def _join_nm(rank: int, ahead: int, platform_ft: float, airport: Airport) -> float:
+    """Where final is joined, for an arrival of this rank behind this many aircraft: never so close in that the
+    joining altitude is above a three degree path."""
+    drawn = JOIN_NM[min(ahead, len(JOIN_NM) - 1)][rank]
+    return min(max(drawn, math.ceil((platform_ft - airport.elev_ft) / 320)), FINAL_MAX_NM)
+
+
+def _refit_final(engine, arrival: Arrival, airport: Airport, raw: dict) -> None:
+    """Until the base turn is given, the length of final follows the aircraft on final for the runway: an arrival
+    is turned in early behind nobody and further out behind three, as real ones are. Not once the pilot was given
+    a short approach, and not while the number is what it was when the length was last chosen."""
+    if arrival.stage not in (None, "descend", "downwind") or arrival.short:
+        return
+    ahead = _on_final_ahead(engine, raw, airport, arrival.flown)
+    if ahead != arrival.ahead:
+        arrival.ahead = ahead
+        arrival.final_nm = _join_nm(arrival.join_rank, ahead, arrival.platform_ft, airport)
+
+
+@dataclass
+class ArrivalAhead:
+    """What is left of its arrival (STAR) for an aircraft that is flying it."""
+
+    leg_true: float  # the direction of the leg it is on
+    to_run_nm: float  # the miles to the runway: along the arrival to where it is left, across to final and in
+
+
+def _apart(one: float, other: float) -> float:
+    """The angle between two directions."""
+    return abs((one - other + 180) % 360 - 180)
+
+
+def points_ahead(path: list[tuple[float, float]], lat: float, lon: float) -> tuple[int, list[tuple[float, float]]] | None:
+    """The leg of a track an aircraft is on (the index of its first point) and the points of the track still ahead
+    of it. None for an aircraft that is not within the distance a controller lets it stray, or is past the end."""
+    legs = restrictions.leg_gaps(path, lat, lon)
+    if not legs:
+        return None
+    # Round a corner an aircraft is abeam neither leg: the nearer leg counts, and of two as near, the one ahead.
+    leg = min(legs, key=lambda found: (round(found.away_nm, 1), -found.index))
+    if leg.away_nm > OFF_TRACK_NM or leg.along >= 1:
+        return None
+    before = leg.index == 0 and leg.along < 0  # not yet at the first waypoint
+    return leg.index, list(path[leg.index if before else leg.index + 1 :])
+
+
+def _arrival_ahead(engine, arrival: Arrival, airport: Airport, raw: dict) -> ArrivalAhead | None:
+    """The rest of the arrival (STAR) of an aircraft that is flying it, when the arrival itself takes it to where the
+    pattern begins: along a downwind leg, or to a point it can be turned onto final from. Such an aircraft is left on
+    its arrival: a controller does not turn an aircraft off a track that is taking it where the vectors would.
+
+    None for an aircraft that is off its arrival or has flown it, has been given a heading or has asked for vectors,
+    and for an arrival that ends where an aircraft could only be turned away again (over the airport, say): that one
+    is vectored from further out, as a flight with no arrival is."""
+    flight, plan = engine.flight, engine.flight.plan
+    path = flight.star_path
+    if not plan or plan.destination != airport.ident or len(path) < 2 or "lat" not in raw:
+        return None
+    if arrival.stage not in (None, "descend") or arrival.heading is not None or arrival.vectored or arrival.short:
+        return None
+    if arrival.go_arounds or arrival.hold or flight.deviating or flight.emergency or flight.heading_assigned:
+        return None
+    here = (raw["lat"], raw["lon"])
+    found = points_ahead(path, *here)
+    if found is None:
+        return None
+    leg_true = bearing(*path[found[0]], *path[found[0] + 1])
+    if "heading_true" in raw and _apart(raw["heading_true"], leg_true) > 90:
+        return None  # near its track, and not flying along it
+    points = [here, *found[1]]
+    lengths = [distance_nm(*a, *b) for a, b in zip(points, points[1:])]
+    if sum(lengths) < STAR_FLOWN_NM:
+        return None
+    reciprocal = (arrival.course_true + 180) % 360
+    turn_at = arrival.final_nm + BASE_BEYOND_NM  # how far out a base leg is turned
+    last = locate(*path[-1], arrival.threshold, arrival.course_true)
+    onto_final = last.cross_nm <= CLOSE_NM and last.along_nm >= arrival.final_nm - LATEST_JOIN_NM
+    ends_downwind = (
+        _apart(bearing(*path[-2], *path[-1]), reciprocal) <= DOWNWIND_WITHIN_DEG and last.cross_nm >= DOWNWIND_APART_NM
+    )
+    if not (ends_downwind or last.along_nm >= turn_at or onto_final):
+        return None
+    # The miles to run: along the arrival to where a downwind leg of it comes to the base turn, or to its end.
+    flown = 0.0
+    for a, b, length in zip(points, points[1:], lengths):
+        if length > 0.1 and _apart(bearing(*a, *b), reciprocal) <= DOWNWIND_WITHIN_DEG:
+            start, end = (locate(*point, arrival.threshold, arrival.course_true) for point in (a, b))
+            if start.along_nm >= turn_at:
+                return ArrivalAhead(leg_true, flown + start.cross_nm + start.along_nm)
+            if end.along_nm >= turn_at:
+                part = (turn_at - start.along_nm) / (end.along_nm - start.along_nm)
+                cross = start.cross_nm + part * (end.cross_nm - start.cross_nm)
+                return ArrivalAhead(leg_true, flown + part * length + cross + turn_at)
+        flown += length
+    return ArrivalAhead(leg_true, flown + miles_to_run(last, arrival.final_nm, None))
+
+
+def _star_to_runway(engine, airport: Airport, runway: str) -> None:
+    """The arrival's track to the runway approach gives: its part for that runway, when it has one, in place of the
+    part for the runway the flight plan named. The pilot flies the arrival to the runway it is told to expect."""
+    flight, plan = engine.flight, engine.flight.plan
+    star = flight.star_procedure
+    if not star or not plan or flight.star_runway == runway:
+        return
+    flight.star_runway = runway
+    fixes = restrictions.named_path(engine, star, "STAR", airport, runway, route_fixes(plan.route))
+    if fixes:
+        flight.star_fixes, flight.star_path = fixes, [(lat, lon) for _, lat, lon in fixes]
 
 
 def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: bool):
@@ -928,6 +1076,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
         runway = say.runway(arrival.runway)
         text = f"no instrument approach is available for runway {runway} and the weather is below visual minima, say intentions"
         return _reply(engine, f"{callsign}, {lead}{text}", event="no_approach")
+    _refit_final(engine, arrival, airport, raw)
     safe = (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0
     if arrival.stage in (None, "descend") and position.distance_nm <= PROCEDURE_WITHIN_NM:
         procedural = _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe, faa)
@@ -939,7 +1088,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
         and position.along_nm < arrival.final_nm + EXTEND_UP_TO_NM
         and engine.fit.final(
             raw, airport, arrival.flown, arrival.final_nm + 4, fitting.EXTEND,
-            real_from_nm=max(arrival.final_nm - fitting.EXTEND_INSIDE_NM, 0.0),
+            from_nm=max(arrival.final_nm - fitting.EXTEND_INSIDE_NM, 0.0),
         )
         is not None
     )  # fmt: skip
@@ -948,6 +1097,21 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     vector = next_vector(
         position, arrival.course_true, arrival.platform_ft, _feet(raw), safe, arrival.final_nm, extend, inbound, on_base, vectored
     )
+    star = _arrival_ahead(engine, arrival, airport, raw)
+    if star:
+        # On its arrival, which takes it where the vectors would. It leaves it for the base turn off a downwind leg
+        # of the arrival, and for final where the arrival brings it onto it; until then no heading is given.
+        on_downwind = _apart(star.leg_true, (arrival.course_true + 180) % 360) <= DOWNWIND_WITHIN_DEG
+        if (vector.stage == "base" and on_downwind) or (vector.stage == "intercept" and not on_downwind):
+            star = None
+        else:
+            # Down as the miles it still has to fly allow, round the arrival, not as the distance to the airport
+            # would: abeam the runway on the arrival's downwind leg it is five miles away and thirty from landing.
+            # A level is given the miles it takes to get down to it before it is due, so the aircraft is at it then.
+            target = arrival.platform_ft + 300 * (star.to_run_nm - arrival.final_nm - 5 - STEP_LEAD_NM)
+            level = min(math.ceil(target / 1000) * 1000, math.ceil(_feet(raw) / 1000) * 1000)
+            vector = Vector("descend", None, int(max(pattern_ft(arrival.platform_ft, safe), level)))
+    on_star = star.to_run_nm if star else None
     floor = 0
     # The sector altitude's circle is centred on the airport, not on the runway's threshold, which at a large airport
     # is miles away from it: measured from the threshold, a vector just outside the circle went below the terrain.
@@ -984,7 +1148,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     elif high and arrival.stage == "downwind":
         # Turned out already, or on a downwind leg: it flies on, away from the airport and down to the level it was
         # given, until an intercept from where it is can make the glide path. Nothing new to say meanwhile.
-        return _only_speed(engine, arrival, airport, position, raw, faa, callsign, lead, first)
+        return _only_speed(engine, arrival, airport, position, raw, faa, callsign, lead, first, on_star)
     elif waits and _joins_inside_circle(airport, arrival, position):
         # On a base leg, beyond the circle: turned toward final at the floor, once, without the approach clearance.
         # That comes inside the circle, with the descent to the altitude the approach is joined at. Where final is
@@ -1015,7 +1179,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
         arrival.extended = True
         return _reply(engine, f"{callsign}, extending your downwind for traffic on final, I will call your base turn")
     if arrival.stage is not None and STAGES.index(vector.stage) <= STAGES.index(arrival.stage) and not vector.again and not step:
-        return _only_speed(engine, arrival, airport, position, raw, faa, callsign, lead, first)
+        return _only_speed(engine, arrival, airport, position, raw, faa, callsign, lead, first, on_star)
     arrival.stage = vector.stage
     arrival.closing = closing
 
@@ -1040,9 +1204,8 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
             text += f", {engine._pressure(issue, faa)[0]}"
         parts.append(text)
         expect["altitude"] = vector.altitude_ft
-    speed = _speed(
-        arrival, vector.stage, raw, faa, miles_to_run(position, arrival.final_nm, vector.stage), feet - airport.elev_ft
-    )
+    to_run = on_star if on_star is not None else miles_to_run(position, arrival.final_nm, vector.stage)
+    speed = _speed(arrival, vector.stage, raw, faa, to_run, feet - airport.elev_ft)
     if vector.stage == "intercept":
         parts.append(f"{say.digits(round(position.distance_nm))} miles from touchdown")
         parts.append(f"cleared {arrival.words()}")
@@ -1299,6 +1462,7 @@ def _arrival(engine, intent, station, issue, raw, variation, callsign, hello):
     lead = f"{hello}{_contact_word(faa)}, " if hello else ""
     if flight.plan and flight.plan.destination == station.airport.ident:
         _star(engine, station.airport)
+        _star_to_runway(engine, station.airport, arrival.flown)
     if intent.intent == "request_visual" or (intent.intent == "request_approach" and intent.approach == "visual"):
         return _visual(engine, station, issue, raw, callsign, lead)
     if intent.intent == "request_approach":
@@ -1771,9 +1935,12 @@ def _centre_handoff(engine, raw, callsign, exclude=None, where=None):
     return _reply(engine, text, {"frequency": f"{station.khz / 1000:.3f}"})
 
 
-def _descent_lead_nm(ident: str) -> int:
-    """How much sooner than elsewhere a descent to this airport begins: in the contiguous United States only."""
-    return US_DESCENT_EARLY_NM if len(ident) == 4 and ident.startswith("K") else 0
+def _descent_lead_nm(ident: str, feet: float = 45000) -> int:
+    """How much sooner than elsewhere a descent to this airport begins, from this level: in the contiguous United
+    States only, and the more the higher the cruise."""
+    if len(ident) != 4 or not ident.startswith("K"):
+        return 0
+    return next(miles for below, miles in US_DESCENT_EARLY_NM if feet < below)
 
 
 def _descent_due(engine, station, raw, callsign, destination, remaining: float, gate: float, faa: bool):
@@ -1782,10 +1949,13 @@ def _descent_due(engine, station, raw, callsign, destination, remaining: float, 
     cleared = flight.cleared_ft or 0
     goal = _descent_target(engine, destination, raw)
     # Three degrees is about 300 ft per mile; ten miles in hand for slowing down, and more where descents begin early.
-    margin = gate + 10 + _descent_lead_nm(destination.ident if destination else "")
+    early = _descent_lead_nm(destination.ident if destination else "", _feet(raw))
+    margin = gate + 10 + early
     if not flight.descent_given:
-        if remaining <= (_feet(raw) - goal) / 300 + margin:
-            return _descent(engine, station, raw, callsign, "", faa)
+        needed = (_feet(raw) - goal) / 300 + gate + 10
+        if remaining <= needed + early:
+            # Given before the path needs it: when to start down is the pilot's to choose.
+            return _descent(engine, station, raw, callsign, "", faa, discretion=remaining > needed)
     elif cleared > goal and _near_cleared(engine, raw):
         # The next step waits for the distance too: an aircraft that came down quickly is held at its
         # level until a three degree path needs the next one, not sent lower a hundred miles out.
@@ -2142,7 +2312,13 @@ def tick(engine, station, issue, raw, variation, callsign):
                 strayed = _route_watch(engine, raw, callsign, flight.star_path, flight.star, "arrival")
                 if strayed:
                     return strayed
-            ahead = restrictions.next_ahead(flight.constraints, _feet(raw))
+            # A restriction below the terrain's floor where the aircraft is now is not given from here: a level must be
+            # safe where it is given, not only where it is due (three thousand feet by an approach's first fix, said
+            # in the cruise 118 miles out over mountains). The centre's own descent comes instead, and the
+            # restriction once the aircraft is over lower ground.
+            floor = safe_floor_ft(engine, raw) - 100
+            mine = [c for c in flight.constraints if c.issued or c.altitude_ft >= floor]
+            ahead = restrictions.next_ahead(mine, _feet(raw))
             if ahead and not ahead.issued and restrictions.due(ahead, raw, _feet(raw)):
                 ahead.issued = True
                 word = _fix_word(engine, ahead.fix, ahead.lat, ahead.lon)
@@ -2157,7 +2333,7 @@ def tick(engine, station, issue, raw, variation, callsign):
                 word = _fix_word(engine, limit.fix, limit.lat, limit.lon)
                 star = _announce_star(engine, destination)
                 return _reply(engine, f"{callsign}, cross {word} at {say.digits(limit.speed_kt)} knots or less{star}")
-            if any(not c.passed and c.altitude_ft < restrictions.NO_LEVEL_FT for c in flight.constraints):
+            if any(not c.passed and c.altitude_ft < restrictions.NO_LEVEL_FT for c in mine):
                 return None  # the arrival's restrictions set the pace
             # Only speed limits are left on the arrival, or it has no other restriction at all: they ask for no
             # descent, so the descent is the controller's to give, as on a route with no arrival.

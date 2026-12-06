@@ -792,6 +792,6 @@ def test_a_descent_step_differs_between_clearances_and_is_the_same_on_replay(wor
 def test_descents_begin_earlier_into_the_contiguous_united_states_only():
     from proatc.ifr import US_DESCENT_EARLY_NM, _descent_lead_nm
 
-    assert _descent_lead_nm("KORD") == _descent_lead_nm("KTPA") == US_DESCENT_EARLY_NM > 0
+    assert _descent_lead_nm("KORD") == _descent_lead_nm("KTPA") == US_DESCENT_EARLY_NM[-1][1] > 0
     assert _descent_lead_nm("CYYZ") == _descent_lead_nm("PANC") == _descent_lead_nm("EGLL") == _descent_lead_nm("") == 0
     assert _descent_lead_nm("K34") == 0  # a local code, not an ICAO one

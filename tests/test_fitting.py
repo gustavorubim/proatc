@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import random
+from types import SimpleNamespace
 
 import pytest
 
-from proatc import fitting, traffic
+from proatc import fitting, ifr, traffic
 from proatc.engine import Engine, Phase
 from proatc.fitting import CROSSING, DEPARTURE, EXTEND, INFO, LANDING, WATCH, Fit
 from proatc.intents import INTENTS, Intent
@@ -420,10 +421,18 @@ def test_a_real_aircraft_well_inside_where_final_is_joined_does_not_extend_the_d
     base = engine.tick(approach, ISSUE, ahead)
     assert "heading one eight zero" in base.text and engine.flight.arrival.stage == "base"
 
-    # One of the sim's own there still does, as before.
+    # Nor one of the sim's own there; where the user would join final, it does.
     (tmp_path / "sim").mkdir()
     engine, approach, _, turning_point = downwind(tmp_path / "sim")
-    extended = engine.tick(approach, ISSUE, with_traffic(turning_point, sim_final(6.0, EAST_27, elev_ft=300.0)))
+    base = engine.tick(approach, ISSUE, with_traffic(turning_point, sim_final(3.0, EAST_27, elev_ft=300.0)))
+    assert "heading one eight zero" in base.text and engine.flight.arrival.stage == "base"
+    (tmp_path / "meets").mkdir()
+    engine, approach, _, turning_point = downwind(tmp_path / "meets")
+    joins = engine.flight.arrival.final_nm
+    stream = with_traffic(
+        turning_point, sim_final(joins + 1.0, EAST_27, elev_ft=300.0), sim_final(joins + 3.5, EAST_27, elev_ft=300.0)
+    )
+    extended = engine.tick(approach, ISSUE, stream)
     assert extended.text == f"{CALLSIGN}, extending your downwind for traffic on final, I will call your base turn"
 
 
@@ -432,23 +441,92 @@ def test_an_extension_looks_at_real_aircraft_from_where_final_is_joined_outward(
     own = at(51.1, 5.75, feet=3500, heading=90)
     near, far = final(3.0, EAST_27, elev_ft=300.0), final(10.0, EAST_27, elev_ft=300.0, ident="abc003")
     fit, now = a_fit()
-    assert fit.final(real(own, near), east, "27", 14, EXTEND, real_from_nm=9.0) is None
+    assert fit.final(real(own, near), east, "27", 14, EXTEND, from_nm=9.0) is None
     assert fit.waiting() == {}  # and no wait was begun for it
-    assert fit.final(real(own, far), east, "27", 14, EXTEND, real_from_nm=9.0) == pytest.approx(10.0, abs=0.02)
-    assert fit.final(real(own, near, far), east, "27", 14, EXTEND, real_from_nm=9.0) == pytest.approx(10.0, abs=0.02)
+    assert fit.final(real(own, far), east, "27", 14, EXTEND, from_nm=9.0) == pytest.approx(10.0, abs=0.02)
+    assert fit.final(real(own, near, far), east, "27", 14, EXTEND, from_nm=9.0) == pytest.approx(10.0, abs=0.02)
     assert fit.final(real(own, near), east, "27", 14, EXTEND) == pytest.approx(3.0, abs=0.02)  # unless told, from the threshold
     assert fit.against() == {"abc001": "ahead of you", "abc003": "ahead of you"}
-    # The sim's own are counted wherever they are on final.
+    # The sim's own are counted from there outward too: one about to land is not in the way of a base turn.
     sim = with_traffic(own, sim_final(3.0, EAST_27, elev_ft=300.0))
-    assert fit.final(real(sim, far), east, "27", 14, EXTEND, real_from_nm=9.0) == pytest.approx(3.0, abs=0.02)
+    assert fit.final(real(sim, far), east, "27", 14, EXTEND, from_nm=9.0) == pytest.approx(10.0, abs=0.02)
+    assert fit.final(sim, east, "27", 14, EXTEND, from_nm=9.0) is None
+    assert fit.final(sim, east, "27", 14, EXTEND) == pytest.approx(3.0, abs=0.02)
     assert traffic.on_final(real(own, near, far), east, "27", 14, real=True) == pytest.approx(3.0, abs=0.02)
     assert traffic.final_target(real(own, near, far), east, "27", 14, real=True, from_nm=9.0)[1].ident == "abc003"
     # The wait for those further out has its end too.
     further = real(own, far)
-    assert (
-        first_clear(now, lambda: fit.final(further, east, "27", 14, EXTEND, real_from_nm=9.0), 300.0) == fitting.WAIT_S["extend"]
+    assert first_clear(now, lambda: fit.final(further, east, "27", 14, EXTEND, from_nm=9.0), 300.0) == fitting.WAIT_S["extend"]
+    assert fit.final(real(sim, far), east, "27", 14, EXTEND, from_nm=9.0) is None  # the wait ran out, and the sim's is ahead
+
+
+# ---- the length of final follows the aircraft on final ----------------------------
+
+
+def test_finals_are_longer_the_more_aircraft_are_on_final_and_never_inside_the_glide_path():
+    # Real arrivals that came round a downwind leg: 9.3 miles with nobody landing in the five minutes before, 10.5
+    # behind one, 11.7 behind two, 12.1 behind three or more (docs/how-it-works.md). It was 9 to 18 whatever the traffic.
+    assert [row[4] for row in ifr.JOIN_NM] == [9, 11, 12, 12]  # the medians
+    assert all(list(row) == sorted(row) and len(row) == len(ifr.JOIN_NM[0]) for row in ifr.JOIN_NM)
+    for rank in range(len(ifr.JOIN_NM[0])):  # an arrival keeps its place: more aircraft never shorten its final
+        assert [row[rank] for row in ifr.JOIN_NM] == sorted(row[rank] for row in ifr.JOIN_NM)
+        assert ifr.JOIN_NM[3][rank] >= ifr.JOIN_NM[0][rank] + 2
+    field = SimpleNamespace(elev_ft=300.0)  # only the elevation is looked at
+    assert ifr._join_nm(0, 0, 2500, field) == 7  # joined at 2,500 ft, 2,200 above the field: the path is there at 7
+    assert ifr._join_nm(0, 0, 4500, field) == 14 and ifr._join_nm(8, 9, 2500, field) == 18
+
+
+def test_a_final_grows_behind_aircraft_on_final_and_shrinks_as_they_land_until_the_base_turn(tmp_path):
+    engine, approach, clock, _ = downwind(tmp_path)
+    arrival = engine.flight.arrival
+    rank = arrival.join_rank
+
+    def length(ahead):
+        return max(ifr.JOIN_NM[ahead][rank], 7)
+
+    assert arrival.ahead == 0 and arrival.final_nm == length(0)
+    abeam = at(51.1, 5.4, feet=4000, heading=90)
+    planes = [final(miles, EAST_27, elev_ft=300.0, ident=f"abc00{n}") for n, miles in enumerate((4.0, 8.0, 12.0))]
+    engine.tick(approach, ISSUE, real(abeam, *planes))
+    assert arrival.ahead == 3 and arrival.final_nm == length(3) > length(0)
+    engine.tick(approach, ISSUE, real(abeam, planes[0]))  # two have landed
+    assert arrival.ahead == 1 and arrival.final_nm == length(1)
+    engine.tick(approach, ISSUE, abeam)
+    assert arrival.ahead == 0 and arrival.final_nm == length(0)
+    # The sim's own aircraft count as real ones do.
+    engine.tick(
+        approach, ISSUE, with_traffic(abeam, sim_final(5.0, EAST_27, elev_ft=300.0), sim_final(9.0, EAST_27, elev_ft=300.0))
     )
-    assert fit.final(real(sim, far), east, "27", 14, EXTEND, real_from_nm=9.0) == pytest.approx(3.0, abs=0.02)
+    assert arrival.ahead == 2 and arrival.final_nm == length(2)
+    # One further out than the stream that counts, one on the ground and one flying the other way are not ahead.
+    others = real(
+        abeam, final(24.0, EAST_27, elev_ft=300.0), rolling(0.5, EAST_27, ident="abc008"),
+        final(6.0, EAST_27, elev_ft=300.0, ident="abc009", heading=90.0),
+    )  # fmt: skip
+    engine.tick(approach, ISSUE, others)
+    assert arrival.ahead == 0 and arrival.final_nm == length(0)
+    # Turned onto base for that final: what joins final afterwards does not move it.
+    engine.flight.pending = None
+    turned = engine.tick(approach, ISSUE, at(51.1, 5.37 + (length(0) + 4.5) / 37.76, feet=3500, heading=90))
+    assert "heading one eight zero" in turned.text and arrival.stage == "base"
+    engine.flight.pending = None
+    engine.tick(approach, ISSUE, real(at(51.07, 5.37 + (length(0) + 4.5) / 37.76, feet=3300, heading=180), *planes))
+    assert arrival.final_nm == length(0)
+
+
+def test_the_length_of_final_is_left_alone_with_traffic_switched_off_and_after_a_short_approach(tmp_path):
+    engine, approach, clock, _ = downwind(tmp_path)
+    arrival = engine.flight.arrival
+    quiet = arrival.final_nm
+    abeam = at(51.1, 5.4, feet=4000, heading=90)
+    planes = [final(miles, EAST_27, elev_ft=300.0, ident=f"abc00{n}") for n, miles in enumerate((4.0, 8.0, 12.0))]
+    engine.traffic_enabled = False
+    engine.tick(approach, ISSUE, real(abeam, *planes))
+    assert arrival.ahead == 0 and arrival.final_nm == quiet
+    engine.traffic_enabled = True
+    arrival.final_nm, arrival.short = 7, True  # a short approach was asked for and given
+    engine.tick(approach, ISSUE, real(abeam, planes[2]))  # one, far out: not in the way of the turn
+    assert arrival.final_nm == 7
 
 
 # ---- a clearance stands, and nobody is sent around --------------------------------
@@ -1000,7 +1078,9 @@ def test_with_the_sims_aircraft_only_every_answer_is_the_one_traffic_gave(airpor
                 reach = rng.choice((0.0, 2.5, traffic.FINAL_BLOCKS_NM, traffic.FINAL_NM, 8.0, 14.0))
                 own_nm = rng.choice((None, 0.5, 1.5, 3.0))
                 expected = traffic.on_final(raw, airport, end, reach)
-                assert fit.final(raw, airport, end, reach, purpose, own_nm, real_from_nm=rng.choice((0.0, 9.0))) == expected
+                assert fit.final(raw, airport, end, reach, purpose, own_nm) == expected
+                beyond = traffic.final_target(raw, airport, end, reach, from_nm=9.0)
+                assert fit.final(raw, airport, end, reach, purpose, own_nm, from_nm=9.0) == (beyond[0] if beyond else None)
                 assert fit.occupied(raw, airport, end, purpose, own_nm) is traffic.on_runway(raw, airport, end)
                 on_final += expected is not None
                 on_runway += traffic.on_runway(raw, airport, end)
@@ -1186,7 +1266,7 @@ def test_random_real_traffic_never_breaks_the_questions_the_engine_asks(airports
         json.dumps([fit.against(), fit.waiting()])
         if rng.random() < 0.03:
             fit.reset()
-    assert answers > 90  # the test did find aircraft on final
+    assert answers > 50  # the test did find aircraft on final (fewer when only those nine miles out and beyond count)
 
 
 @pytest.mark.parametrize("block", range(3))
