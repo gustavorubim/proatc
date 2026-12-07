@@ -445,7 +445,12 @@ uv run proatc verify-flights --full --show KMIA-KTPA                           #
 
 Findings: 590 flights level for ten minutes or more, 547 levelled off three times or more, 64 joined final more than 20 miles out, 10 were given nine descents or more, 8 were told they were well above the glide path, 5 were cleared for the approach 500 ft or more above it. With `--stars --seed 1` the figures are within a few of these.
 
-The first thing they showed, on the day they were added: across the world, half of the flights are at the altitude final is joined at with 30 miles still to fly, and stay there. Real arrivals are 7,700 ft above the airport at that point. On the flights read, it is the altitude that comes with the first vector: a flight with no arrival filed is given its first heading 30 miles out, and the pattern's altitude with it (LRIS to EDHI: 3,000 ft from 33 miles to fly to 9, seven minutes level). No sweep had counted it, because the flight lands.
+The first thing they showed, on the day they were added: across the world, half of the flights are at the altitude final is joined at with 30 miles still to fly, and stay there. Real arrivals are 7,700 ft above the airport at that point. Two things do it, and only one is the engine's:
+
+- At an airport with no approach controller (half of the sweep's destinations), the centre hands the flight to the tower 25 miles out and the model pilot flies its own way onto final from there, at the altitude it will join at. That is the pilot.
+- At an airport with one (488 of the 982 flights), the flight is 4,200 ft above the airport with 30 miles to fly and 3,000 ft with 20. It is the altitude that comes with a heading: the first one is given 30 miles out, and the leg's altitude with it, however many miles the leg is (LRIS to EDHI: 3,000 ft from 33 miles to fly to 9, seven minutes level). That is the engine.
+
+No sweep had counted either, because the flight lands.
 
 The sweeps' pilot starts down at once at 2,500 ft a minute and keeps that rate to the ground: below 10,000 ft, at 250 knots, that is about twice as steep as a jet comes down. It reaches each level early, which is what a sweep wants (it meets the floors first), and then waits there, so its level-offs are more and longer than a person's would be. The sweep's figures compare one version with another. For the engine beside real flights there is `proatc bench-real` (under "Benchmarks"), whose pilot comes down as a jet does.
 
