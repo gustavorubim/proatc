@@ -648,6 +648,28 @@ button.link:hover:not(:disabled) {
   font-weight: 400;
 }
 
+.plan-cycle {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.plan-cycle-differs {
+  color: var(--tan);
+  font-weight: 700;
+}
+
+.plan-warning {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--tan);
+  background: var(--panel-2);
+  border-radius: 0 6px 6px 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text);
+}
+
 .route {
   margin-top: 6px;
   font-size: 11px;

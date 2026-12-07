@@ -292,6 +292,25 @@ def _journal_folders() -> list:
     return [PROJECT_DIR / "logs" / "journal", app / "Pro ATC" / "engine" / "logs" / "journal"]
 
 
+def cmd_airac(config) -> int:
+    from . import airac
+    from .navdata import find_apt_dat
+
+    try:
+        root = find_apt_dat(config.sim.xplane_path).parents[3]
+    except FileNotFoundError as error:
+        print(error)
+        return 1
+    check = airac.computer_check(airac.installed(root))
+    if check is None:
+        print(f"No navigation data found in {root}.")
+        return 1
+    print(check["text"])
+    if check["fix"]:
+        print(check["fix"])
+    return 0
+
+
 def cmd_health(config, path: str | None) -> int:
     from pathlib import Path
 
@@ -536,6 +555,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check", help="test the connection to X-Plane and print aircraft state")
     sub.add_parser("devices", help="list audio devices")
+    sub.add_parser("airac", help="show which AIRAC cycle the sim's navigation data is from and whether it is in force")
     sub.add_parser("setup-models", help="download the local voice model files")
     say = sub.add_parser("say", help="speak a sentence through the radio effect")
     say.add_argument("text")
@@ -688,6 +708,7 @@ def main() -> int:
         return {
             "check": cmd_check,
             "devices": cmd_devices,
+            "airac": cmd_airac,
             "setup-models": cmd_setup_models,
             "keytest": cmd_keytest,
             "run": cmd_run,

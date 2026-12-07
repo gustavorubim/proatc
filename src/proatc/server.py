@@ -39,6 +39,7 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 from websockets.sync.server import serve
 
+from . import airac
 from . import phraseology as say
 from .airspace import CONTROLLED
 from .atis import decoded, pressure_shown, runways_in_use, uses_faa_style
@@ -48,6 +49,7 @@ from .flightplan import PlanError, fetch_simbrief, manual
 from .intents import Intent
 from .mapdata import MapData, MapWorker, line_jobs, tile_jobs
 from .navdata import AirportDB, distance_nm
+from .procedures import load as load_procedures
 from .radio import current_station, monitored, observe
 from .routemap import RouteMap
 from .traffic import sim_targets
@@ -356,6 +358,27 @@ def traffic_view(session: Session, db: AirportDB, raw: dict) -> dict | None:
     }
 
 
+def plan_warning(session: Session, plan) -> str:
+    """What there is to say about a flight plan made on another AIRAC cycle than the sim's navigation data
+    (airac.py), worked out once for each plan. The procedures are read from the sim's files and not through the
+    engine: this runs on the window's thread as well."""
+    checked, text = getattr(session, "_plan_warning", (None, ""))
+    if plan is not checked:
+        nav = getattr(session, "navdata", None)
+        text = airac.plan_warning(nav, plan, lambda ident: load_procedures(session.db.xplane_root, ident)) if plan else ""
+        session._plan_warning = (plan, text)
+    return text
+
+
+def navdata_view(session: Session) -> dict | None:
+    """The AIRAC cycle of the sim's navigation data against the calendar and the flight plan. None: no data found."""
+    nav = getattr(session, "navdata", None)
+    if nav is None:
+        return None
+    plan = session.engine.flight.plan if session.ready else None
+    return {**airac.status(nav), "plan": (plan.airac or "") if plan else "", "warning": plan_warning(session, plan)}
+
+
 def _part(failed: list | None, name: str, make, default=None):
     """One part of the window's state. A part that fails is left out, and the rest is still shown: with `failed`,
     the failure is added to it; without (in the tests), it is raised."""
@@ -394,6 +417,7 @@ def build_state(session: Session, db: AirportDB, failed: list | None = None) -> 
         "map": None,
         "traffic": None,
         "datalink": _part(failed, "datalink", lambda: session.datalink.status() if session.datalink else None),
+        "navdata": _part(failed, "navigation data", lambda: navdata_view(session)),
         "settings": {"values": editable_values(config), "options": session.options, "capturing": session.capturing},
         "cost": {**session.usage, "cost": round(session.usage["cost"], 5)},
         "computer": session.computer,
@@ -969,6 +993,9 @@ class AppServer:
             save_settings({"simbrief_user": user})
             session.engine.set_plan(plan)
             self.emit({"type": "info", "text": f"Flight plan loaded from SimBrief: {plan.origin} to {plan.destination}."})
+            warning = plan_warning(session, plan)
+            if warning:
+                self.emit({"type": "info", "text": warning})
         elif name == "plan":
             plan = manual(str(command.get("destination", "")), command.get("cruise"), str(command.get("route", "")),
                           callsign=str(command.get("callsign", ""))[:12])  # fmt: skip
