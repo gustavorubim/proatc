@@ -25,6 +25,7 @@ These links always give the newest version. [All releases](https://github.com/gu
 - **Help when you need it.** "What do I say?" gives you the next call, "Phraseology" turns what you type in your own words into the proper call, and a copilot can do the radio for you.
 - **Real-world traffic.** The real aircraft around you on a live map, with controllers who see them and fit you in. You get the runway they are really using, and you hear them on the frequency. [More below](#real-world-traffic).
 - **Datalink (CPDLC), on trial.** Clearances, levels and hand-offs by text on the aircraft's own screens, for the Zibo 737 and the ToLiss Airbuses. All on your computer, with no network account. [How to use it](docs/cpdlc.md).
+- **Plan and sim on the same data.** Pro ATC shows which navigation data cycle (AIRAC) your sim has and whether it is the current one, and tells you when a SimBrief plan was made on another one, naming a filed departure or arrival the sim does not have.
 - **Review my flight.** After a flight, the app reads its own record of it and tells you in plain words what went wrong: a controller that went quiet, a hand-off far too early, a clearance that never came.
 - **Free.** Voices and speech recognition run on your computer. Understanding what you said uses your own [OpenRouter](https://openrouter.ai) key (about a cent per flight) or a free local model.
 
