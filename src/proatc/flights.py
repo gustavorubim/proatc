@@ -826,7 +826,8 @@ class GateToGate:
             sector = (navfix.airport_safe_ft(airport.ident) if navfix else None) or 0
             runway = self.approach_runway or self.expected_runway
             approaches = engine.procedures(airport.ident).approaches.values() if runway else []
-            heights = [a.platform_ft for a in approaches if a.runway == runway and a.platform_ft]
+            # The lowest altitude an approach to the runway publishes before it: at its final approach fix.
+            heights = [a.faf_ft or a.platform_ft for a in approaches if a.runway == runway and a.platform_ft]
             published = min(heights) if heights else None  # any approach to that runway publishes it
             floor = min(sector, published) if published and sector else (sector or published or 0)
             floor = max(floor, airport.elev_ft + 1000)

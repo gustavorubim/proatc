@@ -23,6 +23,7 @@ approach control for another try, or for a diversion to the alternate.
 
 from __future__ import annotations
 
+import itertools
 import math
 import random
 from dataclasses import dataclass, replace
@@ -43,6 +44,7 @@ from .procedures import (
     spoken_name,
 )
 from .vectors import (
+    APPROACH_FT_PER_NM,
     BASE_BEYOND_NM,
     CLOSE_NM,
     DESCENT_FT_PER_NM,
@@ -84,7 +86,20 @@ DESCENT_STEPS_FT = (6000, 8000, 10000, 10000, 14000)
 # three degree path needs, the cruise was left a median of 19 miles out below flight level 260, 27 from there to 300,
 # 30 to 340 and 45 above. The rule already leaves 13 or so of that everywhere (ten in hand, and the level rounded up).
 # Each pair: from below this level, this many miles more.
-US_DESCENT_EARLY_NM = ((26000, 7), (30000, 14), (34000, 17), (99000, 20))
+# Measured against the rule itself (21,000 jet arrivals in the United States, one day in 2026): from flight level 260
+# to 340 the first descent was where the rule puts it. From a cruise below 260 the real ones left it later than the
+# rule: ten miles later below flight level 240, where the rule's lead is now a little less than none, and later
+# still the further the arrival takes them round (see HIGHER_FT_PER_TRACK_NM).
+US_DESCENT_EARLY_NM = ((24000, -3), (26000, 7), (30000, 14), (34000, 17), (99000, 20))
+LOW_CRUISE_FT = 26000  # a cruise below this leaves its level later when the arrival adds miles; a higher one does not
+# An arrival that flies further than the straight line is higher when it reaches approach: it has those miles to
+# come down in. 45 miles out, real arrivals were 81 ft higher for every mile their track from 60 miles out to the
+# runway was longer than 60 (56 ft in Florida, 125 from a low cruise). The level the centre descends to goes up by
+# this, in whole thousands, and by no more than HIGHER_AT_MOST_FT: the later start that goes with it was measured up
+# to 30 miles added, and no further.
+TRACK_FROM_NM = 60
+HIGHER_FT_PER_TRACK_NM = 90
+HIGHER_AT_MOST_FT = 3000
 BOUNDARY_AHEAD_S = 90  # a centre hands the flight on this long before it leaves the sector
 BOUNDARY_AHEAD_NM = 8  # and never closer to the boundary than this
 TOWER_HANDOFF_NM = 25  # an airport with a tower and no approach controller: within the tower's range
@@ -143,6 +158,8 @@ JOIN_NM = (
 # (Around an ordinary airport the sector altitude is a thousand or two above it: 1,500 ft at Washington Dulles.)
 HIGH_GROUND_ABOVE_FT = 3000
 HIGH_GROUND_JOIN_NM = (9, 10, 10, 11, 12, 13, 14, 16, 18)
+JOIN_WITHIN_NM = 1  # a fix of the final approach this little beyond where final is joined is still to be crossed
+ON_COURSE_WITHIN_NM = 2  # a fix of an approach this near the runway's extended centreline is on the final approach course
 STREAM_NM = 20  # aircraft on final for the runway out to here are the ones an arrival is fitted in behind
 FINAL_MAX_NM = 30  # but never so close in that the joining altitude is above a three degree path, up to this
 EXTEND_UP_TO_NM = 8  # a downwind leg is extended at most this far beyond the usual base turn
@@ -623,12 +640,50 @@ def _departure(engine, intent, station, raw, callsign, hello):
     return _climb(engine, target, station.airport.ident, faa, callsign, lead)
 
 
-def _descent_target(engine, destination: Airport | None, raw: dict | None = None) -> int:
-    """The level to be at when handed to approach: about 9000 ft above where the approach is
-    joined, and never below the minimum off-route altitude of the terrain being crossed."""
+def _extra_track_nm(engine, destination: Airport) -> float:
+    """How many miles more than the straight line the arrival takes over the last TRACK_FROM_NM miles to the runway:
+    along the STAR from where it comes within that distance of the airport, then round the pattern to the runway
+    the plan names (straight to the airport when it names none). Nothing without a STAR, and nothing for one that
+    ends further out: where such a flight will be turned is not known yet."""
+    if not engine.flight.plan:
+        return 0.0
+    _star(engine, destination)
+    path = engine.flight.star_path
+    if not path:
+        return 0.0
+    out = [distance_nm(*point, destination.lat, destination.lon) for point in path]
+    outside = [index for index, miles in enumerate(out) if miles >= TRACK_FROM_NM]
+    if outside and outside[-1] == len(path) - 1:
+        return 0.0
+    if outside:
+        last = outside[-1]  # the leg from this point crosses the circle: counted from where it does
+        share = (TRACK_FROM_NM - out[last + 1]) / (out[last] - out[last + 1])
+        track, straight, rest = distance_nm(*path[last], *path[last + 1]) * share, float(TRACK_FROM_NM), path[last + 1 :]
+    else:
+        track, straight, rest = 0.0, out[0], path  # the arrival begins closer in: counted from its first point
+    track += sum(distance_nm(*a, *b) for a, b in itertools.pairwise(rest))
+    runway = engine._planned_runway(destination, "arrival")
+    if runway:
+        course = next(heading for rw in destination.runways for ident, heading in rw.ends() if ident == runway)
+        position = locate(*rest[-1], engine._threshold(destination, runway), course)
+        lined_up = position.cross_nm <= CLOSE_NM and position.along_nm > 0
+        track += miles_to_run(position, FINAL_NM, "intercept" if lined_up else None)
+    else:
+        track += out[-1]
+    return max(track - straight, 0.0)
+
+
+def _descent_target(engine, destination: Airport | None, raw: dict | None = None, track: bool = True) -> int:
+    """The level to be at when handed to approach: about 9000 ft above where the approach is joined, higher for an
+    arrival that still has a long way round to fly from there (not counted without `track`), and never below the
+    minimum off-route altitude of the terrain being crossed."""
     platform = 3000 + (destination.elev_ft if destination else 0)
     # To approach at 45 miles: 9000 ft above the platform. To a tower at 25: lower, or it cannot get down.
-    target = platform + (9000 if not destination or engine._handoff(destination, "approach") else 4000)
+    to_approach = not destination or engine._handoff(destination, "approach")
+    target = platform + (9000 if to_approach else 4000)
+    if track and destination and to_approach:
+        higher = min(HIGHER_AT_MOST_FT, HIGHER_FT_PER_TRACK_NM * _extra_track_nm(engine, destination))
+        target = math.ceil(target / 1000) * 1000 + round(higher / 1000) * 1000
     if engine.navfix:
         cells = [(destination.lat, destination.lon)] if destination else []
         if raw and "lat" in raw:
@@ -905,14 +960,15 @@ def _setup_arrival(engine, station, issue, raw, intent) -> Arrival | None:
         elif issue is not None and not _weather_allows(issue, VISUAL_VISIBILITY_SM, VISUAL_CEILING_FT):
             unavailable = True
     safe = (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0
-    platform = _platform(approach, airport, safe)
     course = next(heading for rw in airport.runways for ident, heading in rw.ends() if ident == flown)
     rank = engine._rng.choice(range(len(JOIN_NM[0])))
     ahead = _on_final_ahead(engine, raw, airport, flown)
+    threshold = engine._threshold(airport, flown)
+    platform, final_nm = _fit_final(engine, approach, airport, threshold, course, rank, ahead, safe)
     flight.runway, flight.diverting = runway, False
     flight.arrival = Arrival(
-        airport.ident, runway, approach.spoken if approach else "visual", platform, course, engine._threshold(airport, flown),
-        final_nm=_join_nm(rank, ahead, platform, airport, safe), join_rank=rank, ahead=ahead,
+        airport.ident, runway, approach.spoken if approach else "visual", platform, course, threshold,
+        final_nm=final_nm, join_rank=rank, ahead=ahead,
         approach_runway=flown if flown != runway else None,
         missed_ft=approach.missed_ft if approach else None, go_arounds=flight.go_arounds, unavailable=unavailable,
         procedure=approach, variant=approach.variant if approach else None,
@@ -929,6 +985,60 @@ def _platform(approach, airport: Airport, safe: float = 0) -> int:
     if approach and approach.platform_ft:
         return max(approach.platform_ft, floor)
     return max(int(math.ceil((airport.elev_ft + 3000) / 500) * 500), int(math.ceil(safe / 100) * 100))
+
+
+def _published_ft(engine, approach, airport: Airport, threshold, course_true: float, final_nm: float) -> int | None:
+    """The altitude the approach publishes for final joined `final_nm` out: the highest of the one at its final
+    approach fix and those at the fixes of its final segment the aircraft still has to cross from there.
+
+    A fix on the final approach course further out than the joining point is behind an aircraft turned onto final
+    inside it, and its altitude with it. Such a step is published for aircraft flying the whole procedure: 4,000 ft
+    13 miles out at New Orleans 11, where the glide path is met at 2,000. A fix away from the course (an approach that
+    curves in) counts wherever it is: nothing says a straight final is clear of what it was published for. None when
+    the approach names no altitude at its final approach fix, or there is no waypoint data to place its fixes with."""
+    if not approach or not approach.faf_ft or not engine.navfix:
+        return None
+    heights = [approach.faf_ft]
+    for leg in approach.final:
+        if (leg.fix or "").startswith("RW") or leg.role == "M":
+            break  # the runway, or the missed approach point: what follows is the missed approach
+        if not leg.fix or not leg.altitude_ft:
+            continue
+        where = engine.navfix.position(leg.fix, airport.lat, airport.lon, 80)
+        # A fix that cannot be placed counts: nothing says it is behind.
+        at = locate(*where, threshold, course_true) if where else None
+        if at is None or at.cross_nm > ON_COURSE_WITHIN_NM or at.along_nm <= final_nm + JOIN_WITHIN_NM:
+            heights.append(leg.altitude_ft)
+    return max(heights)
+
+
+def _fit_final(engine, approach, airport: Airport, threshold, course_true: float, rank: int, ahead: int, safe: float):
+    """The altitude final is joined at and how far out it is joined, which go together: the further out, the more of
+    the approach's published altitudes are still ahead, and the higher the altitude, the further out it has to be.
+
+    It starts from the altitude at the final approach fix and the length of final that goes with it, and goes up to
+    what is published for that joining point until the two agree: an altitude is taken only with a length of final
+    that has nothing higher left to cross. The highest altitude the approach publishes before the runway holds
+    wherever final is joined, and is what is used when the fixes cannot be placed.
+
+    Over high ground (a sector altitude more than HIGH_GROUND_ABOVE_FT above the altitude at the final approach fix)
+    the highest altitude is kept too. An aircraft there comes off a leg flown at the sector altitude, and the high,
+    long final is what gets it down: joined low and close in, it would arrive far above the glide path."""
+    highest = _platform(approach, airport, safe)
+    floor = int(math.ceil((airport.elev_ft + 1500) / 100) * 100)
+    platform = max(approach.faf_ft, floor) if approach and approach.faf_ft else highest
+    high_ground = pattern_ft(int(platform), int(safe)) > platform + HIGH_GROUND_ABOVE_FT
+    for _ in range(6):
+        if platform >= highest or high_ground:
+            break
+        final_nm = _join_nm(rank, ahead, platform, airport, safe)
+        published = _published_ft(engine, approach, airport, threshold, course_true, final_nm)
+        if published is None:
+            break
+        if published <= platform:
+            return platform, final_nm
+        platform = published
+    return highest, _join_nm(rank, ahead, highest, airport, safe)
 
 
 def _tailwind_kt(airport: Airport, runway: str, issue) -> float:
@@ -1030,7 +1140,9 @@ def _refit_final(engine, arrival: Arrival, airport: Airport, raw: dict) -> None:
     if ahead != arrival.ahead:
         arrival.ahead = ahead
         safe = (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0
-        arrival.final_nm = _join_nm(arrival.join_rank, ahead, arrival.platform_ft, airport, safe)
+        arrival.platform_ft, arrival.final_nm = _fit_final(
+            engine, arrival.procedure, airport, arrival.threshold, arrival.course_true, arrival.join_rank, ahead, safe
+        )
 
 
 @dataclass
@@ -1177,7 +1289,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
             # Down as the miles it still has to fly allow, round the arrival, not as the distance to the airport
             # would: abeam the runway on the arrival's downwind leg it is five miles away and thirty from landing.
             # A level is given the miles it takes to get down to it before it is due, so the aircraft is at it then.
-            target = arrival.platform_ft + 300 * (star.to_run_nm - arrival.final_nm - 5 - STEP_LEAD_NM)
+            target = arrival.platform_ft + APPROACH_FT_PER_NM * (star.to_run_nm - arrival.final_nm - STEP_LEAD_NM)
             level = min(math.ceil(target / 1000) * 1000, math.ceil(_feet(raw) / 1000) * 1000)
             vector = Vector("descend", None, int(max(pattern_ft(arrival.platform_ft, safe), level)))
     on_star = star.to_run_nm if star else None
@@ -1714,8 +1826,13 @@ def _other_approach(engine, intent, station, callsign, lead: str):
     arrival.variant = found.variant
     # The next tick starts again for this approach: by its initial fix if it has one, otherwise by vectors.
     arrival.stage, arrival.heading = ("descend" if arrival.stage else None), None
-    if found.platform_ft:
-        arrival.platform_ft = _platform(found, station.airport)
+    if found.platform_ft and arrival.short:
+        arrival.platform_ft = _platform(found, station.airport)  # the short final it was given stays
+    elif found.platform_ft:
+        safe = (engine.navfix.airport_safe_ft(station.airport.ident) if engine.navfix else None) or 0
+        arrival.platform_ft, arrival.final_nm = _fit_final(
+            engine, found, station.airport, arrival.threshold, arrival.course_true, arrival.join_rank, arrival.ahead, safe
+        )
     return _reply(engine, f"{callsign}, {lead}roger, expect {arrival.words()}")
 
 
@@ -2026,10 +2143,16 @@ def _descent_due(engine, station, raw, callsign, destination, remaining: float, 
     cleared = flight.cleared_ft or 0
     goal = _descent_target(engine, destination, raw)
     # Three degrees is about 300 ft per mile; ten miles in hand for slowing down, and more where descents begin early.
-    early = _descent_lead_nm(destination.ident if destination else "", _feet(raw))
-    margin = gate + 10 + early
+    ident, feet = destination.ident if destination else "", _feet(raw)
+    early = _descent_lead_nm(ident, feet)
+    # The later start below flight level 240 is of flights that cruise there: one on its way down from higher is
+    # stepped down through those levels with the lead it had above them.
+    margin = gate + 10 + _descent_lead_nm(ident, max(feet, US_DESCENT_EARLY_NM[0][0]))
     if not flight.descent_given:
-        needed = (_feet(raw) - goal) / 300 + gate + 10
+        # From a low cruise the level is left later when the arrival adds miles, as the level it goes down to is
+        # higher. From a high one it is not: real crews start down where they would for the straight line.
+        start = goal if feet < LOW_CRUISE_FT else _descent_target(engine, destination, raw, track=False)
+        needed = (feet - start) / 300 + gate + 10
         if remaining <= needed + early:
             # Given before the path needs it: when to start down is the pilot's to choose.
             return _descent(engine, station, raw, callsign, "", faa, discretion=remaining > needed)
