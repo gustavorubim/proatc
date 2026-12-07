@@ -251,3 +251,46 @@ def test_every_day_is_in_exactly_one_cycle_of_twenty_eight_days(day):
     cycle = airac.on(date.fromisoformat(day))
     assert cycle.start <= date.fromisoformat(day) <= cycle.end and (cycle.end - cycle.start).days == 27
     assert airac.named(cycle.ident) == cycle
+
+
+FAA_FILE = "HDR01FAACIFP18      001P01320397409{cycle}  05-NOV-202612:30:21  U.S.A. DOT FAA\nHDR02\n"
+
+
+def test_the_faas_file_of_another_cycle_is_a_fault_because_x_plane_does_not_start_with_it(tmp_path):
+    # X-Plane 12.4.2, with the FAA's current file put beside the data it came with, as X-Plane's own read-me says to:
+    # "Loading navigational data failed: Cycle mismatch between earth_fix.dat (2406) and FAACIFP18 (2604)".
+    root = xplane(tmp_path, shipped="2406")
+    (root / "Custom Data").mkdir()
+    (root / "Custom Data" / "FAACIFP18").write_text(FAA_FILE.format(cycle="2604"), encoding="ascii")
+    found = airac.installed(root)
+    assert (found.cycle, found.faa, found.also, found.refused) == ("2406", "2604", ("FAACIFP18",), True)
+    check = airac.computer_check(found, DAY)
+    assert check["ok"] is False and check["fix"] == airac.FAA_FIX and "Delete the file FAACIFP18" in check["fix"]
+    assert check["text"] == (
+        "X-Plane will not load its navigation data. Custom Data/FAACIFP18 (the FAA's procedures for the United "
+        "States) is from AIRAC 2604, and the rest of the data, the data that came with X-Plane, is from AIRAC 2406. "
+        "X-Plane merges the two only when they are from the same cycle: with these it stops while starting, with "
+        '"Loading navigational data failed".'
+    )
+    # Beside an update that has lapsed, the same.
+    lapsed = airac.computer_check(NavData("2610", "Custom Data", "Navigraph", ("FAACIFP18",), "2612"), DAY)
+    assert lapsed["ok"] is False and "from X-Plane's Custom Data folder (Navigraph), is from AIRAC 2610" in lapsed["text"]
+
+
+def test_the_faas_file_of_the_same_cycle_is_not_a_fault(tmp_path):
+    root = xplane(tmp_path, custom="2612")
+    (root / "Custom Data" / "FAACIFP18").write_text(FAA_FILE.format(cycle="2612"), encoding="ascii")
+    found = airac.installed(root)
+    assert found.faa == "2612" and not found.refused
+    check = airac.computer_check(found, DAY)
+    assert check["ok"] is None and "X-Plane also loads Custom Data/FAACIFP18" in check["text"]
+    # One that does not say its cycle is left as a question, and so is one X-Plane does not read: with a whole
+    # database in earth_424.dat it loads nothing else.
+    assert not NavData("2612", "Custom Data", "Navigraph", ("FAACIFP18",), "").refused
+    assert not NavData("2406", "Custom Data", "", ("earth_424.dat", "FAACIFP18"), "2612").refused
+    assert not NavData("", "Custom Data", "", ("FAACIFP18",), "2612").refused
+
+
+def test_old_data_is_told_the_faas_free_file_is_no_way_to_update_it():
+    old = airac.computer_check(SHIPPED, DAY)
+    assert "FAACIFP18" in old["fix"] and "only beside data of the same cycle" in old["fix"]

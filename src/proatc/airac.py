@@ -14,6 +14,11 @@ on another cycle, which can name a waypoint or an arrival the sim does not have:
 X-Plane can load two more files from `Custom Data` that Pro ATC does not read (`FAACIFP18`, the FAA's procedures
 for the United States, and `earth_424.dat`, a whole database): with one of them there, the FMS can have
 procedures the controllers do not, and that is said.
+
+The FAA's file is free, and it cannot bring older data up to date. X-Plane merges it only with data of its own
+cycle; with one of another cycle it stops while starting ("Loading navigational data failed: Cycle mismatch between
+earth_fix.dat (2406) and FAACIFP18 (2604)"), and the FAA publishes only the cycle in force and the next one. So a
+file of another cycle found there is a fault, and the way out is said: delete it.
 """
 
 from __future__ import annotations
@@ -31,12 +36,19 @@ DAYS = 28
 EPOCH = date(2026, 1, 22)  # the day cycle 2601 took effect; every cycle starts a whole number of cycles from it
 HEADER = re.compile(r"data cycle (\d{4})\b")
 PROVIDER = re.compile(r"Copyright \(c\) \d{4} ([^,.\n]+)")
+FAA_HEADER = re.compile(r"HDR01.{30}(\d{4})")  # the first record of the FAA's file: its cycle is in columns 36 to 39
 NOT_READ = ("earth_424.dat", "FAACIFP18")  # what X-Plane loads from Custom Data and Pro ATC does not
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December")  # fmt: skip
 FIX = (
     "For current data, install a navigation data update in X-Plane's Custom Data folder (Navigraph and others publish "
-    "one every 28 days). Or plan your flights on the cycle the sim has."
+    "one every 28 days). Or plan your flights on the cycle the sim has. The FAA's free file of United States "
+    "procedures (FAACIFP18) cannot be used for this: X-Plane accepts it only beside data of the same cycle, and does "
+    "not start with one of another."
+)
+FAA_FIX = (
+    "Delete the file FAACIFP18 from X-Plane's Custom Data folder. X-Plane then loads the rest of its navigation data "
+    "as before. The FAA's file can be used only beside data of its own cycle."
 )
 
 
@@ -57,6 +69,12 @@ class NavData:
     folder: str  # "Custom Data" or "Resources/default data"
     provider: str = ""  # "Navigraph"; empty when the file does not say
     also: tuple[str, ...] = ()  # files X-Plane loads as well and Pro ATC does not read
+    faa: str = ""  # the cycle of Custom Data/FAACIFP18; empty when there is no such file, or it does not say
+
+    @property
+    def refused(self) -> bool:
+        """X-Plane does not load this data: the FAA's file is from another cycle than the rest."""
+        return bool(self.faa and self.cycle and self.faa != self.cycle and "earth_424.dat" not in self.also)
 
     @property
     def custom(self) -> bool:
@@ -105,8 +123,19 @@ def installed(xplane_root: Path | str | None) -> NavData | None:
             continue
         cycle, provider = HEADER.search(header), PROVIDER.search(header)
         also = tuple(name for name in NOT_READ if (root / FOLDERS[0] / name).is_file())
-        return NavData(cycle.group(1) if cycle else "", folder, provider.group(1).strip() if provider else "", also)
+        faa = _faa_cycle(root / FOLDERS[0] / "FAACIFP18") if "FAACIFP18" in also else ""
+        return NavData(cycle.group(1) if cycle else "", folder, provider.group(1).strip() if provider else "", also, faa)
     return None
+
+
+def _faa_cycle(path: Path) -> str:
+    """The cycle the FAA's file says it is, from its first record; empty when it does not say."""
+    try:
+        with path.open(encoding="ascii", errors="ignore") as file:
+            found = FAA_HEADER.match(file.readline(200))
+    except OSError:
+        return ""
+    return found.group(1) if found else ""
 
 
 def day_text(day: date) -> str:
@@ -139,6 +168,12 @@ def computer_check(nav: NavData | None, day: date | None = None) -> dict | None:
     if cycle is None:
         text = f"The sim's navigation data ({_where(nav)}) does not say which AIRAC cycle it is from."
         return item("navdata", label, None, text + _also(nav))
+    if nav.refused:
+        text = (f"X-Plane will not load its navigation data. Custom Data/FAACIFP18 (the FAA's procedures for the "
+                f"United States) is from AIRAC {nav.faa}, and the rest of the data, {_where(nav)}, is from AIRAC "
+                f"{nav.cycle}. X-Plane merges the two only when they are from the same cycle: with these it stops "
+                'while starting, with "Loading navigational data failed".')  # fmt: skip
+        return item("navdata", label, False, text, FAA_FIX)
     late, now = behind(nav.cycle, day), on(day)
     text = f"AIRAC {nav.cycle}, {_where(nav)}"
     if late == 0:
