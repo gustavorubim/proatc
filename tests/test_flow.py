@@ -257,9 +257,9 @@ def test_a_hold_on_request_lasts_until_the_pilot_is_ready(tmp_path):
     asked = engine.handle(Intent("request_hold"), approach, ISSUE, inbound)
     assert (
         asked.text
-        == f"{CALLSIGN}, hold at Echox as published, descend flight level one one zero, advise when ready for the approach"
+        == f"{CALLSIGN}, hold at Echox as published, descend flight level one zero zero, advise when ready for the approach"
     )
-    engine.handle(Intent("readback", altitude=11000), approach, ISSUE, inbound)
+    engine.handle(Intent("readback", altitude=10000), approach, ISSUE, inbound)
     clock[0] += 7200
     assert engine.tick(approach, ISSUE, at(51.0, 4.95, feet=11000, heading=270)) is None  # no time limit
     ready = engine.handle(Intent("cancel_hold"), approach, ISSUE, at(51.0, 4.95, feet=11000, heading=270))
@@ -313,7 +313,7 @@ def test_vectors_stay_above_the_minimum_safe_altitude():
     assert next_vector(abeam, course, platform, 8000, safe_ft=4200).altitude_ft == 4200
     assert next_vector(abeam, course, platform, 8000, safe_ft=14250).altitude_ft == 14300
     far = locate(51.0, 4.0, threshold, course)
-    assert next_vector(far, course, platform, 20000).altitude_ft == 14000
+    assert next_vector(far, course, platform, 20000).altitude_ft == 12000  # 225 ft a mile from where final is joined
     assert next_vector(far, course, platform, 20000, safe_ft=16000).altitude_ft == 16000  # no lower, however far out
     on_final = locate(51.04, 5.75, threshold, course)
     assert next_vector(on_final, course, platform, 3000, safe_ft=4200).altitude_ft == 2500  # the published approach altitude

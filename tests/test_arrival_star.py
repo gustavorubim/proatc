@@ -172,7 +172,8 @@ def test_on_its_arrival_an_aircraft_comes_down_by_the_miles_it_has_to_fly_not_th
     turn_at = arrival.final_nm + ifr.BASE_BEYOND_NM
     assert ahead.to_run_nm == pytest.approx(21 + 19.6 + turn_at + 6 + turn_at, abs=1.5)
     by_track = first.expect["altitude"]
-    assert by_track == pytest.approx(arrival.platform_ft + 300 * (ahead.to_run_nm - arrival.final_nm - 10), abs=1000)
+    by_miles = ifr.APPROACH_FT_PER_NM * (ahead.to_run_nm - arrival.final_nm - ifr.STEP_LEAD_NM)
+    assert by_track == pytest.approx(arrival.platform_ft + by_miles, abs=1000)
 
     engine.reset()
     engine.set_plan(FlightPlan("EGXX", "LFXX", [], 24000))

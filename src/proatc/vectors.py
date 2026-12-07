@@ -30,6 +30,13 @@ BASE_DRIFT_NM = 1  # on a base leg that drifted in, one more mile: the heading i
 # further out, so that the intercept joins final where it should, not a mile from the runway far above the path.
 BASE_BEYOND_NM = CLOSE_NM / math.tan(math.radians(INTERCEPT_DEG)) - LATEST_JOIN_NM
 GLIDE_FT_PER_NM = 318.4  # a three degree glide path
+# How steeply arrivals come down toward the altitude final is joined at, by the miles they still have to fly. Real
+# jets inside 60 miles are well under a three degree path to the runway, and close to a straight line of 225 ft a
+# mile from about 600 ft: 2,900 ft above the airport with 10 miles to fly, 5,000 with 20, 7,300 with 30, 9,600 with
+# 40, 14,100 with 60 (21,000 arrivals in the United States, ADS-B tracks, one day in 2026). It was 300 ft a mile to a
+# point five miles before final: lower than the real ones inside 30 miles, by a median of 1,100 ft with 20 to fly,
+# then level for miles, and higher than them further out.
+APPROACH_FT_PER_NM = 225
 DESCENT_FT_PER_NM = 400  # a little over three degrees: the steepest descent counted on to reach the glide path
 
 
@@ -81,8 +88,8 @@ def next_vector(
     if position.distance_nm > VECTOR_RANGE_NM and not vectored:
         # Not yet vectored: only a descent this far out. One already on a downwind leg is turned onto base however
         # wide the leg is, or it would fly on with nothing more said.
-        # Roughly three degrees: 300 ft for every mile beyond the point where final is joined.
-        target = platform_ft + 300 * (position.distance_nm - final_nm - 5)
+        # As real arrivals come down: so many feet for every mile beyond the point where final is joined.
+        target = platform_ft + APPROACH_FT_PER_NM * (position.distance_nm - final_nm)
         return Vector("descend", None, max(pattern, min(_round_up(target), _round_up(current_ft))))
 
     far_enough = position.along_nm >= final_nm + BASE_BEYOND_NM

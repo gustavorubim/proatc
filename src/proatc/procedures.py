@@ -50,6 +50,9 @@ APPROACH_FAMILIES = {
     "NDB": "QN",
 }
 APPROACH_IDENT = re.compile(r"([A-Z])(\d\d[LRC]?)-?([A-Z])?")
+# A point on the final approach course that has no name of its own is named for the runway: CF27R, FF09, CI12L, FI04.
+# Waypoints with names of their own begin with the same letters (FFIST, CFVBC, CIVET) and are not such points.
+COURSE_FIX = re.compile(r"(CF|FF|CI|FI)\d\d[A-Z]?")
 
 
 @dataclass
@@ -149,7 +152,8 @@ class Approach:
     ident: str  # I27R
     kind: str  # I
     runway: str  # 27R
-    platform_ft: int | None = None  # altitude at which the final approach is intercepted
+    platform_ft: int | None = None  # the highest altitude published on the final approach, before the runway
+    faf_ft: int | None = None  # the altitude published at the final approach fix
     missed_ft: int | None = None  # the altitude the published missed approach climbs to
     missed_fix: str | None = None  # where the missed approach ends (usually a hold)
     transitions: dict[str, list[Leg]] = field(default_factory=dict)  # initial approach fix -> legs to the final segment
@@ -254,7 +258,7 @@ def parse_cifp(lines) -> Procedures:
                 elif f[NAME] not in past_runway:
                     approach.final.append(leg)
                     if leg.role == FAF_ROLE and leg.fix:
-                        approach.faf = leg.fix
+                        approach.faf, approach.faf_ft = leg.fix, altitude or approach.faf_ft
                 if f[ROUTE_TYPE] != "A":
                     if f[NAME] in past_runway:
                         if altitude:
@@ -268,7 +272,7 @@ def parse_cifp(lines) -> Procedures:
                 # carry the altitude the approach is joined at.
                 if altitude and f[ROUTE_TYPE] != "A" and not f[FIX].startswith("RW"):
                     finals.setdefault(f[NAME], []).append(altitude)
-                elif altitude and f[FIX][:2] in ("CF", "FF", "CI", "FI"):
+                elif altitude and COURSE_FIX.fullmatch(f[FIX]):
                     finals.setdefault(f[NAME], []).append(altitude)
                 del approach
                 continue
