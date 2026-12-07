@@ -19,6 +19,9 @@ BASE_AT_NM = 12  # how far out a downwind leg runs before the base turn
 CLOSE_NM = 3.5  # lateral distance at which base becomes the intercept heading
 VECTOR_RANGE_NM = 30  # further out than this, only a descent is given
 INTERCEPT_DEG = 30
+ON_COURSE_NM = 0.3  # this close to the centreline the aircraft is on it, and the final course is its heading
+NEARLY_NM = 0.7  # nearly on it: a shallow cut, not the final course, on which it would fly on beside the centreline
+SHALLOW_DEG = 20
 DOGLEG_DEG = 45
 DOGLEG_BEYOND_NM = 4  # this much further out than the joining point, a dogleg replaces the base leg
 LATEST_JOIN_NM = 2  # an intercept joins final no closer in than this inside where it is usually joined
@@ -85,7 +88,7 @@ def next_vector(
     far_enough = position.along_nm >= final_nm + BASE_BEYOND_NM
     latest = final_nm - LATEST_JOIN_NM - (BASE_DRIFT_NM if on_base else 0)
     if position.cross_nm <= CLOSE_NM and joins_at(position) >= latest:
-        turn = 0 if position.cross_nm < 0.7 else INTERCEPT_DEG
+        turn = 0 if position.cross_nm < ON_COURSE_NM else SHALLOW_DEG if position.cross_nm < NEARLY_NM else INTERCEPT_DEG
         return Vector("intercept", (course_true + toward * turn) % 360, platform_ft)
     if on_base and position.along_nm < latest:
         # Drifted in so far that no intercept from here would join final in time: out again, for a new base.
@@ -132,7 +135,7 @@ def too_high_ft(position: Position, current_ft: float, joining_ft: int, elevatio
 
 def joins_at(position: Position) -> float:
     """How far out a 30 degree intercept given now meets the final approach course (straight in when nearly on it)."""
-    if position.cross_nm < 0.7:
+    if position.cross_nm < NEARLY_NM:
         return position.along_nm
     return position.along_nm - position.cross_nm / math.tan(math.radians(INTERCEPT_DEG))
 

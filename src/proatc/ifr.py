@@ -1073,7 +1073,7 @@ def _star_to_runway(engine, airport: Airport, runway: str) -> None:
         return
     flight.star_runway = runway
     fixes = restrictions.named_path(engine, star, "STAR", airport, runway, route_fixes(plan.route))
-    if fixes:
+    if fixes and fixes != flight.star_fixes:  # the same track is left as it is
         flight.star_fixes, flight.star_path = fixes, [(lat, lon) for _, lat, lon in fixes]
 
 
@@ -1927,23 +1927,29 @@ def _approach_missed(engine, station) -> bool:
     return flight.told_approach and flight.arrival is None and flight.approach_told_by != station.key
 
 
-def _centre_handoff(engine, raw, callsign, exclude=None, where=None):
-    """'Contact the next centre': the one at `where`, or where the aircraft is."""
+def _centre_handoff(engine, raw, callsign, exclude=None, where=None, khz=None):
+    """'Contact the next centre': the one at `where`, or where the aircraft is. `khz` is the frequency the
+    flight is on, when it is with a centre."""
     if not engine.centers:
         return None
     lat, lon = where or (raw["lat"], raw["lon"])
     center = engine.centers.at(lat, lon, _feet(raw))
-    if center is None or center is exclude or engine.flight.told_sector == center.name:
+    if center is None or center is exclude:
+        return None
+    # Two sectors can carry one name with different frequencies (a centre's lower and upper airspace, or a
+    # piece of it apart): the flight is with that centre already only if the frequency it is on is worked there.
+    if engine.flight.told_sector == center.name and (khz is None or center.has_frequency(khz)):
         return None
     left = engine.flight.left_sector
     if left:
         since = distance_nm(raw["lat"], raw["lon"], left[1], left[2])
+        came_from = left[0] == center.name and (len(left) < 4 or left[3] is None or center.has_frequency(left[3]))
         # Along a ragged boundary, or where sectors are split by level: not back to the centre it has just
         # come from, and no second hand-off on the heels of the first.
-        if since < MIN_STAY_NM or (left[0] == center.name and since < BACK_AGAIN_NM):
+        if since < MIN_STAY_NM or (came_from and since < BACK_AGAIN_NM):
             return None
     if exclude is not None:
-        engine.flight.left_sector = (exclude.name, raw["lat"], raw["lon"])
+        engine.flight.left_sector = (exclude.name, raw["lat"], raw["lon"], khz)
     engine.flight.told_sector = center.name
     engine.flight.sector_ahead = center.name if where else None
     station = engine.centers.station_for(center)
@@ -2149,8 +2155,22 @@ def _flying_procedure(engine, arrival: Arrival, raw: dict) -> bool:
         # runway than the fix is not a test of having passed it.
         here = distance_nm(raw["lat"], raw["lon"], *arrival.threshold)
         near = distance_nm(raw["lat"], raw["lon"], *fix) <= FIX_REACHED_NM
-        arrival.via_reached = near or here < distance_nm(*fix, *arrival.threshold) - 1.0
+        # Nor of having reached it, with the fix still ahead: the way to a fix beyond the runway passes nearer
+        # the runway than the fix is, and across final.
+        to_fix = bearing(raw["lat"], raw["lon"], *fix)
+        behind = abs((to_fix - raw.get("heading_true", to_fix + 180) + 180) % 360 - 180) > 90
+        arrival.via_reached = near or (behind and here < distance_nm(*fix, *arrival.threshold) - 1.0)
     return arrival.via_reached
+
+
+def _before_initial_fix(engine, arrival: Arrival, raw: dict) -> bool:
+    """Cleared via an initial fix and not there yet. On the way to it the aircraft is not on final, even where its
+    track crosses final: the procedure begins at the fix."""
+    if arrival.stage != "procedure" or not arrival.via or not engine.navfix:
+        return False
+    if engine.navfix.position(arrival.via, arrival.threshold[0], arrival.threshold[1], 100) is None:
+        return False
+    return not _flying_procedure(engine, arrival, raw)
 
 
 def watch_level(flight, raw: dict) -> None:
@@ -2223,7 +2243,7 @@ def tick(engine, station, issue, raw, variation, callsign):
             if descent:
                 return descent
         if not station.center.contains(raw["lat"], raw["lon"]):
-            return _centre_handoff(engine, raw, callsign, exclude=station.center)
+            return _centre_handoff(engine, raw, callsign, exclude=station.center, khz=station.khz)
         return None
     noticed = _watch(engine, station, raw, callsign)
     if noticed:
@@ -2293,7 +2313,12 @@ def tick(engine, station, issue, raw, variation, callsign):
         if leaving and station.center.contains(*_ahead(raw, CLIP_NM)):
             leaving = False  # only crossing a corner of the next centre's airspace: nobody is called for that
         if leaving:
-            handed = _centre_handoff(engine, raw, callsign, exclude=station.center, where=ahead if inside else None)
+            on = {"exclude": station.center, "khz": station.khz}
+            handed = _centre_handoff(engine, raw, callsign, where=ahead if inside else None, **on)
+            if handed is None and not inside and engine.centers.at(raw["lat"], raw["lon"], _feet(raw)) is None:
+                # Out of the sector and over nobody's: a gap the sim's data leaves between two centres. The one
+                # beyond it is given before its boundary too, while this controller is still heard.
+                handed = _centre_handoff(engine, raw, callsign, where=ahead, **on)
             if handed or not inside:
                 return handed
         cruise = plan.cruise_ft if plan else None
@@ -2367,7 +2392,7 @@ def tick(engine, station, issue, raw, variation, callsign):
     if not arrival or arrival.airport != station.airport.ident or arrival.stage in (None, "tower"):
         return None
     if arrival.stage in ON_APPROACH:
-        position = _on_final(arrival, raw)
+        position = None if _before_initial_fix(engine, arrival, raw) else _on_final(arrival, raw)
         if position is not None:
             above = _feet(raw) - (station.airport.elev_ft + position.along_nm * GLIDE_FT_PER_NM)
             if above > HIGH_ON_FINAL_FT and position.along_nm > HIGH_TOLD_BEYOND_NM:

@@ -7,12 +7,15 @@ runway where the arrival's is six. And the centre's descent came 115 miles out, 
 aircraft's own top of descent, as an instruction to start down.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from proatc import ifr
 from proatc.centers import CenterIndex, parse_atc
 from proatc.engine import Engine
 from proatc.flightplan import FlightPlan
+from proatc.flights import GateToGate
 from proatc.intents import Intent
 from proatc.navdata import AirportDB, build_index
 from proatc.navfix import NavFix
@@ -187,6 +190,27 @@ def test_the_arrival_is_flown_to_the_runway_approach_gives_not_the_one_in_the_fl
     check_in(db, engine, at(50.75, 4.50, feet=13000, heading=320))  # the wind is from the west: runway 27 is given
     assert engine.flight.arrival.runway == "27"
     assert [name for name, _, _ in engine.flight.star_fixes] == ["INBND", "SPLIT", "TURNP", "LEFTY"]
+
+
+def test_an_arrival_laid_again_as_it_was_is_the_same_track_and_the_model_pilot_does_not_turn_back(arrivals):
+    # Found by the flights that file an arrival (into Chicago Executive): told the runway it had filed, the same
+    # arrival was laid again as a new track, and the model pilot began it again at a waypoint behind the aircraft.
+    db, engine = arrivals
+    file(engine, "FORK1A", "INBND", runway="27")
+    ifr._star(engine, db.airport("LFXX"))
+    track = engine.flight.star_path
+    check_in(db, engine, at(50.75, 4.50, feet=13000, heading=320))  # runway 27, as filed: the same legs
+    assert engine.flight.arrival.runway == "27" and engine.flight.star_path is track
+    pilot = SimpleNamespace(
+        stars=True, star_seen=list(track), lateral=("route", [track[-1]]), plane=SimpleNamespace(lat=51.1, lon=5.0),
+        destination=SimpleNamespace(lat=51.0, lon=5.35), engine=SimpleNamespace(flight=SimpleNamespace(star_path=list(track))),
+    )  # fmt: skip
+    GateToGate._arrival_to_the_runway(pilot)  # equal, though not the same list: nothing to fly differently
+    assert pilot.lateral == ("route", [track[-1]])
+    other = [(50.55, 4.80), (51.10, 4.20), (51.00, 4.60)]  # the part for the other runway: flown from where it is
+    pilot.engine.flight.star_path, pilot.plane = other, SimpleNamespace(lat=50.83, lon=4.49)
+    GateToGate._arrival_to_the_runway(pilot)
+    assert pilot.lateral == ("route", [(51.10, 4.20), (51.00, 4.60), (51.0, 5.35)])
 
 
 def test_an_arrival_that_ends_beside_final_is_flown_to_its_end_and_counted_straight_in_from_there(arrivals):

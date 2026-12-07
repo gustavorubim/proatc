@@ -462,7 +462,9 @@ class GateToGate:
         path = self.engine.flight.star_path
         if not self.stars or path is self.star_seen:
             return
-        self.star_seen = path
+        same, self.star_seen = path == self.star_seen, path
+        if same:
+            return  # laid again as it was: nothing to fly differently (and not back to a waypoint behind)
         ahead = ifr.points_ahead(path, self.plane.lat, self.plane.lon) if len(path) > 1 else None
         if ahead is not None:
             self.lateral = ("route", [*ahead[1], (self.destination.lat, self.destination.lon)])
@@ -1212,7 +1214,8 @@ class GateToGate:
             while value and distance_nm(plane.lat, plane.lon, *value[0]) < WAYPOINT_NM:
                 value.pop(0)
                 self.past_iaf = self.past_iaf or mode == "procedure"
-            if mode == "procedure" and (self._joins_final() or not value):
+            # Not before the initial fix: the way to it can cross final, and the procedure begins at the fix.
+            if mode == "procedure" and ((self.past_iaf and self._joins_final()) or not value):
                 self.lateral = ("final", None)
                 return self._wanted_heading()
             if not value:
