@@ -144,6 +144,8 @@ class Flight:
     cleared_ft: int | None = None  # last altitude or level cleared to
     arrival: object | None = None  # ifr.Arrival, once an approach controller has taken the flight
     descent_given: bool = False
+    descent_discretion: bool = False  # the last descent was given "at pilot's discretion": when to start is the pilot's
+    via_arrival: bool = False  # cleared to "descend via" the arrival: its restrictions are the pilot's to meet
     told_approach: bool = False
     told_sector: str | None = None  # last centre the flight was sent to
     approach_told_by: str | None = None  # the station that last said "contact approach"

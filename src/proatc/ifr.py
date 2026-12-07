@@ -510,7 +510,7 @@ AT_LEVEL_FT = 300  # nearer its level than this, an aircraft is at it: what an a
 
 
 def _climb(engine, target: int, ident: str | None, faa: bool, callsign: str, lead: str):
-    engine.flight.cleared_ft = target
+    engine.flight.cleared_ft, engine.flight.via_arrival, engine.flight.descent_discretion = target, False, False
     verb = "climb and maintain" if faa else "climb"
     if engine.last_raw and abs(target - _feet(engine.last_raw)) <= AT_LEVEL_FT:
         verb = "maintain"  # there already: an aircraft that checks in level at its cruise is not told to climb to it
@@ -537,11 +537,56 @@ def _descend(
 ):
     flight = engine.flight
     flight.cleared_ft, flight.descent_given = target, True
+    flight.descent_discretion, flight.via_arrival = discretion, False  # a level of the controller's own ends a "descend via"
     tail = f"{_destination_pressure(engine, ident, target, faa)}{tail}"
-    verb = "descend and maintain" if faa else "descend"
-    if discretion:
-        verb = "descend at pilot's discretion, maintain" if faa else "when ready, descend"
+    verb = _descend_verb(faa, discretion)
     return _reply(engine, f"{callsign}, {lead}{verb} {_level(engine, target, ident, faa)}{tail}", {"altitude": target})
+
+
+def _descend_verb(faa: bool, discretion: bool) -> str:
+    if discretion:
+        return "descend at pilot's discretion, maintain" if faa else "when ready, descend"
+    return "descend and maintain" if faa else "descend"
+
+
+def _via(engine, raw, destination) -> tuple:
+    """The arrival and the altitude a "descend via" would clear down to, or (None, None) when it cannot be given."""
+    plan = engine.flight.plan
+    if not destination or not plan or "lat" not in raw:
+        return None, None
+    star = _star(engine, destination)
+    if not star:
+        return None, None
+    bottom = restrictions.bottom_ft(engine, star, destination, plan.arrival_runway, route_fixes(plan.route), raw)
+    if bottom is None or bottom >= _feet(raw) - 500 or bottom < safe_floor_ft(engine, raw) - 100:
+        return None, None
+    return star, bottom
+
+
+def _descend_via(engine, raw, callsign, lead: str, faa: bool, destination):
+    """'Descend via the Blfrg three arrival': down the arrival to the lowest altitude it publishes ahead, every
+    restriction on the way the pilot's to meet and the start of the descent the pilot's to choose. Elsewhere than
+    under the FAA the level is said too ("descend via the Inpip one Echo arrival, flight level seven zero").
+
+    None when there is nothing to descend via: no arrival, none of its waypoints ahead has a published altitude, the
+    aircraft is already down to it, or that altitude is below what the terrain allows where the aircraft is now (a
+    level must be safe where it is given: the arrival's own altitudes on the way are not all in the sim's data)."""
+    flight = engine.flight
+    star, bottom = _via(engine, raw, destination)
+    if star is None:
+        return None
+    for constraint in flight.constraints or []:
+        if not constraint.passed and not constraint.issued:
+            # Given with the clearance, all of them: none is said again, and one crossed too high or too fast is.
+            constraint.issued, constraint.notice_nm = True, constraint.miles(raw)
+    flight.cleared_ft, flight.descent_given, flight.descent_discretion, flight.via_arrival = bottom, True, True, True
+    flight.star = star.name
+    name = spoken_name(star, engine.navaids, destination.lat, destination.lon)
+    level = "" if faa else f", {_level(engine, bottom, destination.ident, faa)}"
+    pressure = _destination_pressure(engine, destination.ident, bottom, faa)
+    # Under the FAA no level is said, so there is none to read back: the arrival is.
+    expect = {"via": star.name} if faa else {"altitude": bottom}
+    return _reply(engine, f"{callsign}, {lead}descend via the {name} arrival{level}{pressure}", expect)
 
 
 def _climb_goal(engine, station) -> int | None:
@@ -699,6 +744,13 @@ def _center(engine, intent, station, raw, callsign, hello):
 
         return answers.approach_preference(engine, intent, station, raw, callsign, lead)
     if intent.intent == "request_descent":
+        if intent.via_arrival or (flight.via_arrival and not intent.altitude):
+            # Asked for by name, or asked again once cleared: the arrival, not a level of the controller's own.
+            via = _descend_via(engine, raw, callsign, lead, faa, destination)
+            if via:
+                return via
+            if intent.via_arrival:
+                lead = f"{lead}unable descend via, "  # nothing published to descend via: the controller's own descent
         if intent.altitude and intent.altitude < _feet(raw) - 500:
             # A level the pilot asks for is checked against the terrain like any other.
             wanted, floor = int(intent.altitude), int(math.ceil(safe_floor_ft(engine, raw) / 1000) * 1000)
@@ -710,8 +762,9 @@ def _center(engine, intent, station, raw, callsign, hello):
             return _descend(engine, floor, None, faa, callsign, f"{lead}unable {_level(engine, wanted, None, faa)} due terrain, ")
         if flight.descent_given and flight.cleared_ft is not None and flight.cleared_ft < _feet(raw) - 500:
             # Already cleared down and not there yet: the same level again, not a new one worked out from here.
+            # Given at the pilot's discretion, it still is: asking does not turn it into "start down now".
             level = _level(engine, flight.cleared_ft, destination.ident if destination else None, faa)
-            verb = "descend and maintain" if faa else "descend"
+            verb = _descend_verb(faa, flight.descent_discretion)
             return _reply(engine, f"{callsign}, {lead}{verb} {level}", {"altitude": flight.cleared_ft})
         return _descent(engine, station, raw, callsign, lead, faa) or _level_request(
             engine, intent, station, raw, callsign, lead, faa
@@ -1223,7 +1276,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     to_run = on_star if on_star is not None else miles_to_run(position, arrival.final_nm, vector.stage)
     speed = _speed(arrival, vector.stage, raw, faa, to_run, feet - airport.elev_ft)
     if vector.stage == "intercept":
-        parts.append(f"{say.digits(round(position.distance_nm))} miles from touchdown")
+        parts.append(f"{say.miles(position.distance_nm)} from touchdown")
         parts.append(f"cleared {arrival.words()}")
         arrival.cleared_nm = position.along_nm
         if speed:
@@ -2504,6 +2557,11 @@ def suggestions(engine, station, raw, add, callsign) -> None:
     if part == "center":
         if not flight.descent_given:
             add("Request descent", "request descent", "request_descent")
+        destination = engine.db.airport(plan.destination) if plan and plan.destination else None
+        star = None if flight.via_arrival or station.center.oceanic else _via(engine, raw, destination)[0]
+        if star:
+            name = spoken_name(star, engine.navaids, destination.lat, destination.lon)
+            add("Descend via arrival", f"request descent via the {name} arrival", "request_descent", via_arrival=True)
         add("Request climb", "request higher", "request_climb")
     if flight.following:
         add("Cancel radar service", "cancel radar service" if not faa else "cancel flight following", "cancel_flight_following")

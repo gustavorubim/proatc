@@ -112,6 +112,30 @@ def build(engine, star: Procedure, destination: Airport, runway: str | None = No
     return sorted(found.values(), key=lambda c: -distance_nm(c.lat, c.lon, destination.lat, destination.lon))
 
 
+def bottom_ft(engine, star: Procedure, destination: Airport, runway: str | None, route: list[str] | None, raw: dict):
+    """The lowest altitude the arrival publishes at a waypoint still ahead: what "descend via" clears down to. An
+    "at or above" counts (it is how low the arrival may be flown there), and of a "between" its lower limit. None
+    when it publishes none ahead, or the legs flown for this runway and route cannot be told apart from the rest:
+    there is then nothing to descend via, and the descent is the controller's to give."""
+    if not engine.navfix or "lat" not in raw:
+        return None
+    flown, ordered = _legs(star, "STAR", runway, route)
+    if not ordered:
+        return None
+    to_go = distance_nm(raw["lat"], raw["lon"], destination.lat, destination.lon)
+    lowest = None
+    for leg in flown:
+        position = engine.navfix.position(leg.fix, destination.lat, destination.lon, 300) if leg.fix and leg.altitude_ft else None
+        if not position or leg.alt_descr == "-":
+            continue  # an "at or below" says how high, not how low
+        here = distance_nm(raw["lat"], raw["lon"], *position)
+        if here > PASSING_NM and to_go < distance_nm(*position, destination.lat, destination.lon) - PASSING_NM:
+            continue  # behind the aircraft
+        level = leg.altitude2_ft if leg.alt_descr == "B" and leg.altitude2_ft else leg.altitude_ft
+        lowest = level if lowest is None else min(lowest, level)
+    return lowest
+
+
 def build_sid(engine, sid: Procedure, airport: Airport, runway: str | None = None, route: list[str] | None = None):
     """The SID's crossing restrictions that can be placed, in the order flown: at or above, at or below, at, between."""
     if not engine.navfix:

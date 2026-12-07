@@ -201,7 +201,7 @@ def advisory(raw: dict, seen: dict[int, float], now: float, called: list | None 
         level = "same altitude"
     else:
         level = f"{say.altitude(abs(gap))} feet {'above' if gap > 0 else 'below'}"
-    return f"traffic, {CLOCK[hour]} o'clock, {say.digits(max(1, round(miles)))} miles, {direction}, {level}"
+    return f"traffic, {CLOCK[hour]} o'clock, {say.miles(max(1, round(miles)))}, {direction}, {level}"
 
 
 def _runway_for(airport: Airport, ident: str) -> Runway | None:
