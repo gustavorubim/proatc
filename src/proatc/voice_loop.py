@@ -19,7 +19,7 @@ import time
 from contextlib import nullcontext
 from dataclasses import asdict
 
-from . import flightreview, phrasing, questions, realtraffic, resolver, soundcheck, system_check
+from . import airac, flightreview, phrasing, questions, realtraffic, resolver, soundcheck, system_check
 from . import report as problem_report
 from .airspace import open_airspace
 from .airways import open_airways
@@ -127,6 +127,8 @@ class Session:
         self._followed: tuple | None = None  # (frequency, hand-off number) the copilot has already tuned
         self._keyed_khz: int | None = None  # the frequency the microphone was last keyed on
         self.computer: list[dict] = []  # what could be checked about this computer (system_check.py)
+        self.navdata = None  # the navigation data the sim loads and its AIRAC cycle (airac.py)
+        self._plan_warning: tuple = (None, "")  # the plan last checked against it, and what there was to say
         self._checking = False  # a sound check is queued or running
         self._answers: queue.Queue = queue.Queue()  # the person's answers to the sound check's questions
         checked = soundcheck.last(PROJECT_DIR / "logs")
@@ -314,7 +316,9 @@ class Session:
         self.second_radio.start()
         self.ptt = PushToTalk(config.ptt.key, on_down=self._key_down, on_up=self._key_up)
         self.ptt.start()
+        self.navdata = airac.installed(root)
         self.computer = system_check.this_computer(self.ptt.listening())
+        self.computer += [check for check in [airac.computer_check(self.navdata)] if check]
         for note in system_check.startup_notes(self.computer):
             emit({"type": "info", "text": note})
         self.joystick = JoystickButtons(self._joystick_button, config.ptt.joystick, config.ptt.joystick_button)

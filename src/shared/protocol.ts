@@ -192,6 +192,28 @@ export interface MapLines {
   airspace: { kind: string; name: string; floor_ft: number; ceiling_ft: number | null; points: number[] }[] | null
 }
 
+/**
+ * The AIRAC cycle of the navigation data the sim loads (airac.py), against the calendar and the flight plan.
+ * Nothing is downloaded: the cycle in force follows from the date.
+ */
+export interface NavData {
+  /** "2612"; empty when the sim's files do not say. */
+  cycle: string
+  /** The first and the last day it is in force, "2026-11-26"; empty with an empty cycle. */
+  from: string
+  to: string
+  /** The cycle in force today. */
+  current: string
+  /** How many cycles the sim's data is behind that one: 0 when it is the one in force, negative for one to come. */
+  behind: number | null
+  /** 'custom': an update in X-Plane's Custom Data folder. 'default': what came with X-Plane. */
+  source: 'custom' | 'default'
+  /** The cycle the flight plan was made on, when its planner says; empty otherwise. */
+  plan: string
+  /** Empty, or what to know about a plan made on another cycle than the sim's data. */
+  warning: string
+}
+
 /** One thing checked about this computer without the person (system_check.py). ok null: could not be told. */
 export interface ComputerCheck {
   id: string
@@ -303,7 +325,11 @@ export interface EngineState {
     sid?: string
     star?: string
     source?: string
+    /** The navigation data cycle it was made on, "2612", when the planner says (SimBrief does). */
+    airac?: string
   } | null
+  /** null: no navigation data was found in the X-Plane folder. */
+  navdata?: NavData | null
   /** Controlled or restricted airspace the aircraft is inside, smallest first. */
   airspace?: { kind: string; name: string; floor_ft: number; ceiling_ft: number | null }[]
   /** In the air: the en-route centre for where the aircraft is. */

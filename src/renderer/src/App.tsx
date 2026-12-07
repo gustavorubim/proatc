@@ -6,6 +6,7 @@ import logo from './assets/logo.svg'
 import { ControllerRail, ControllerTimeline } from './Controllers'
 import { FlightStrip } from './FlightStrip'
 import { controllers, formatLevel, KIND_LABEL, type Layout, rememberLayout, savedLayout } from './layout'
+import { PlanCycle, PlanWarning } from './PlanAirac'
 import { SettingsDialog } from './Settings'
 import { StartupProgress } from './StartupProgress'
 import { fillDestination, initialStore, type Line, reduce, stillOffered } from './store'
@@ -365,6 +366,8 @@ function PlanCard({ engine, send }: { engine: EngineState | null; send: (command
           {plan.cruise_ft ? <span className="chip">{formatLevel(plan.cruise_ft)}</span> : null}
         </div>
         {plan.route && <div className="route mono">{plan.route}</div>}
+        <PlanCycle engine={engine} />
+        <PlanWarning engine={engine} />
       </section>
     )
   }

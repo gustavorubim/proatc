@@ -27,6 +27,7 @@ class FlightPlan:
     callsign: str | None = None  # as filed, e.g. BAW123
     alternate: str | None = None
     source: str = "manual"
+    airac: str | None = None  # the navigation data cycle it was made on, "2612", when the planner says
 
     def summary(self) -> dict:
         data = asdict(self)
@@ -49,6 +50,8 @@ def from_simbrief(data: dict) -> FlightPlan:
     alternate = data.get("alternate")
     alternate = alternate[0] if isinstance(alternate, list) and alternate else alternate
     alternate = _text(alternate.get("icao_code")) if isinstance(alternate, dict) else None
+    params = data.get("params")
+    airac = _text(params.get("airac")) if isinstance(params, dict) else None
     return FlightPlan(
         origin=origin["icao_code"].upper(),
         destination=destination["icao_code"].upper(),
@@ -61,6 +64,7 @@ def from_simbrief(data: dict) -> FlightPlan:
         callsign=_text((data.get("atc") or {}).get("callsign")),
         alternate=alternate.upper() if alternate else None,
         source="simbrief",
+        airac=airac if airac and len(airac) == 4 and airac.isascii() and airac.isdigit() else None,
     )
 
 

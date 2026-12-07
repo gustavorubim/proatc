@@ -60,6 +60,7 @@ Then copy `.env.example` to `.env` and paste your OpenRouter key. Without a key 
 | `uv run proatc devices` | Lists microphones and speakers |
 | `uv run proatc say "text"` | Speaks a sentence through the radio effect |
 | `uv run proatc airport EGGW` | Shows an airport's runways and frequencies from the sim's data |
+| `uv run proatc airac` | Shows which AIRAC cycle the sim's navigation data is from and whether it is in force |
 | `uv run proatc atis EGGW --say` | Prints and speaks the ATIS (live sim weather, or sample weather if the sim is off) |
 | `uv run proatc keytest` | Shows key names, to choose a push-to-talk key |
 | `uv run proatc run` | Starts the push-to-talk loop (default key: right Ctrl) |
@@ -75,6 +76,7 @@ Most settings are changed in the app's settings screen and remembered in `settin
 - `src/proatc/weather.py`, `atis.py`, `phraseology.py`: surface weather, ATIS text, radio pronunciation
 - `src/proatc/engine.py`, `ifr.py`, `vectors.py`: the rules engine, the instrument-flight logic and radar vectors
 - `src/proatc/procedures.py`, `centers.py`, `flightplan.py`, `taxi.py`: SIDs/STARs/approaches, en-route centres, the filed plan, taxi routes
+- `src/proatc/airac.py`: the AIRAC cycle of the sim's navigation data, the one in force by the calendar, and the warning for a plan made on another
 - `src/proatc/radio.py`: station on the tuned frequency, controller briefing, ATIS broadcast thread
 - `src/proatc/stt.py`, `tts.py`, `radio_fx.py`, `audio_io.py`, `ptt.py`: audio chain
 - `src/proatc/llm.py`: OpenRouter or local-model client and the free-form controller prompt
