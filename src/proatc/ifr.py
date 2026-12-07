@@ -58,6 +58,7 @@ from .vectors import (
     miles_to_run,
     next_vector,
     pattern_ft,
+    place,
     too_high_ft,
     turn_direction,
     turn_out,
@@ -114,6 +115,8 @@ REPORTED_CROSS_NM = 2.0  # a pilot who reports established this near the centrel
 PROFILE_MARGIN_FT = 300  # below a three degree path by more than this is low, cleared for the approach or not
 IAF_FT_PER_NM = 400  # a little over three degrees: the steepest an approach from its initial fix is given
 MSA_RADIUS_NM = 25  # a minimum sector altitude covers this far from the airport
+WAY_IN_EVERY_NM = 2.5  # the ways an aircraft may be taken to the runway are looked at this often along them
+DRIFTS_TO_NM = 4  # an aircraft closer to the centreline than this is taken this far off it for its downwind leg
 LOW_AGL_FT = 1000  # descending below this height above the ground, away from the approach, draws an alert
 FIX_REACHED_NM = 2.5  # this close to an approach's initial fix, the aircraft has reached it (turns are anticipated)
 BUST_FT = 400  # how far through a cleared level before the controller says something
@@ -288,6 +291,71 @@ def _reply(engine, text: str, expect: dict | None = None, event: str = ""):
     from .engine import Reply
 
     return Reply(text, expect or {}, event=event)
+
+
+def _variation(raw: dict) -> float:
+    """Magnetic minus true, where the aircraft is."""
+    return raw.get("heading_mag", 0.0) - raw["heading_true"] if "heading_true" in raw else 0.0
+
+
+def _way_in(engine, raw: dict, threshold: tuple[float, float], course_true: float) -> list[tuple[float, float]]:
+    """Positions along every way the aircraft may still be taken from where it is to the runway: the rest of its
+    arrival if it is on one, then a downwind leg on its side out to where the longest final is turned onto, a base
+    leg from anywhere along that, a straight or slanting line to final from out on the approach side, and final
+    in to where the shortest one is joined. Further in the aircraft is on the approach, at the altitudes it publishes.
+    The minimum sector altitude that holds for the aircraft is the one that holds along all of them.
+
+    An aircraft close to the runway's extended centreline may yet be taken round either side of the airport: it has
+    the legs of both."""
+    here = (raw["lat"], raw["lon"])
+    route = [here]
+    ahead = points_ahead(engine.flight.star_path, *here) if engine.flight.star_path else None
+    if ahead:
+        route += ahead[1]
+    start = locate(*route[-1], threshold, course_true)
+    along, cross = start.along_nm, start.cross_nm
+    shortest = min(row[0] for row in JOIN_NM)
+    nearest = shortest + BASE_BEYOND_NM  # the closest in a base leg is turned
+    furthest = max(max(row) for row in (*JOIN_NM, HIGH_GROUND_JOIN_NM)) + BASE_BEYOND_NM
+    legs = []  # in the runway's frame: (miles out, miles off the centreline)
+    if along < furthest:
+        wide = cross if along >= nearest else max(cross, DRIFTS_TO_NM)
+        legs.append(((along, cross), (furthest, wide)))
+        turn = max(along, nearest)
+        while turn <= furthest:
+            legs.append(((turn, wide), (turn, 0.0)))
+            turn += 2 * WAY_IN_EVERY_NM
+    if along >= nearest:
+        legs += [((along, cross), (join, 0.0)) for join in (along, (along + shortest) / 2, shortest)]
+    legs.append(((max(along, furthest), 0.0), (shortest, 0.0)))
+    sides = ("left", "right") if cross < DRIFTS_TO_NM else (start.side,)
+    points = []
+    for first, second in itertools.pairwise(route):
+        steps = max(int(distance_nm(*first, *second) / WAY_IN_EVERY_NM), 1)
+        points += [tuple(a + (b - a) * step / steps for a, b in zip(first, second, strict=True)) for step in range(steps)]
+    for (out, off), (out_to, off_to) in legs:
+        steps = max(int(math.hypot(out_to - out, off_to - off) / WAY_IN_EVERY_NM), 1)
+        for step in range(steps + 1):
+            at = out + (out_to - out) * step / steps, off + (off_to - off) * step / steps
+            points += [place(threshold, course_true, *at, side) for side in sides]
+    return points
+
+
+def _safe_ft(engine, airport: Airport, raw: dict | None = None, threshold=None, course_true: float | None = None) -> int:
+    """The minimum sector altitude for an aircraft on its way to this runway: the highest of the sectors it is in
+    and may still be taken through, where the airport's sectors are published. Etna puts 13,300 ft on the sector
+    north of Catania, and an aircraft coming in from the east over the sea is in one of 2,400 ft.
+
+    The highest sector altitude round the airport when the sectors are not known, the aircraft's position is not,
+    or part of its way in lies where nothing published covers it."""
+    navfix = engine.navfix
+    highest = (navfix.airport_safe_ft(airport.ident) if navfix else None) or 0
+    if not highest or not raw or "lat" not in raw or threshold is None or course_true is None:
+        return highest
+    centre = (airport.lat, airport.lon)
+    points = [p for p in _way_in(engine, raw, threshold, course_true) if distance_nm(*p, *centre) <= MSA_RADIUS_NM]
+    found = navfix.sector_safe_ft(airport.ident, centre, points, _variation(raw)) if points else None
+    return highest if found is None else min(found, highest)
 
 
 def safe_floor_ft(engine, raw: dict) -> int:
@@ -959,11 +1027,11 @@ def _setup_arrival(engine, station, issue, raw, intent) -> Arrival | None:
             approach, flown, runway = other, other.runway, other.runway
         elif issue is not None and not _weather_allows(issue, VISUAL_VISIBILITY_SM, VISUAL_CEILING_FT):
             unavailable = True
-    safe = (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0
     course = next(heading for rw in airport.runways for ident, heading in rw.ends() if ident == flown)
     rank = engine._rng.choice(range(len(JOIN_NM[0])))
     ahead = _on_final_ahead(engine, raw, airport, flown)
     threshold = engine._threshold(airport, flown)
+    safe = _safe_ft(engine, airport, raw, threshold, course)
     platform, final_nm = _fit_final(engine, approach, airport, threshold, course, rank, ahead, safe)
     flight.runway, flight.diverting = runway, False
     flight.arrival = Arrival(
@@ -1139,7 +1207,7 @@ def _refit_final(engine, arrival: Arrival, airport: Airport, raw: dict) -> None:
     ahead = _on_final_ahead(engine, raw, airport, arrival.flown)
     if ahead != arrival.ahead:
         arrival.ahead = ahead
-        safe = (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0
+        safe = _safe_ft(engine, airport, raw, arrival.threshold, arrival.course_true)
         arrival.platform_ft, arrival.final_nm = _fit_final(
             engine, arrival.procedure, airport, arrival.threshold, arrival.course_true, arrival.join_rank, ahead, safe
         )
@@ -1190,7 +1258,7 @@ def _arrival_ahead(engine, arrival: Arrival, airport: Airport, raw: dict) -> Arr
         return None
     # Over high ground the downwind leg is flown at the sector altitude, thousands of feet above the altitude final is
     # joined at, and the long way round the controller's own pattern is what gets the aircraft down. Left on an arrival that ends beside final, it arrived there at the sector altitude, far too high.
-    safe = (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0
+    safe = _safe_ft(engine, airport, raw, arrival.threshold, arrival.course_true)
     if pattern_ft(arrival.platform_ft, safe) > arrival.platform_ft + HIGH_GROUND_ABOVE_FT:
         return None
     here = (raw["lat"], raw["lon"])
@@ -1258,7 +1326,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
         text = f"no instrument approach is available for runway {runway} and the weather is below visual minima, say intentions"
         return _reply(engine, f"{callsign}, {lead}{text}", event="no_approach")
     _refit_final(engine, arrival, airport, raw)
-    safe = (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0
+    safe = _safe_ft(engine, airport, raw, arrival.threshold, arrival.course_true)
     if arrival.stage in (None, "descend") and position.distance_nm <= PROCEDURE_WITHIN_NM:
         procedural = _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe, faa)
         if procedural:
@@ -1784,7 +1852,7 @@ def _short_approach(engine, station, issue, raw, variation, callsign, lead: str)
         return _reply(engine, f"{callsign}, {lead}unable, continue the {arrival.words()}")
     if arrival.hold or arrival.unavailable:
         return _reply(engine, f"{callsign}, {lead}unable short approach")
-    safe = (engine.navfix.airport_safe_ft(airport.ident) if engine.navfix else None) or 0
+    safe = _safe_ft(engine, airport, raw, arrival.threshold, arrival.course_true)
     if pattern_ft(arrival.platform_ft, safe) > arrival.platform_ft + SHORT_PATTERN_ABOVE_FT:
         # High ground: the downwind leg is flown far above the altitude final is joined at, and the miles of a long
         # final are what gets the aircraft down from there. None of them are given away.
@@ -1829,7 +1897,7 @@ def _other_approach(engine, intent, station, callsign, lead: str):
     if found.platform_ft and arrival.short:
         arrival.platform_ft = _platform(found, station.airport)  # the short final it was given stays
     elif found.platform_ft:
-        safe = (engine.navfix.airport_safe_ft(station.airport.ident) if engine.navfix else None) or 0
+        safe = _safe_ft(engine, station.airport, engine.last_raw, arrival.threshold, arrival.course_true)
         arrival.platform_ft, arrival.final_nm = _fit_final(
             engine, found, station.airport, arrival.threshold, arrival.course_true, arrival.join_rank, arrival.ahead, safe
         )
