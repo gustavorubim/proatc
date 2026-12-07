@@ -917,7 +917,7 @@ def test_traffic_calls_are_rationed_while_real_aircraft_are_about():
     far_away = entry("abc001", 51.5, 3.0, feet=30000.0)  # nobody's conflict, but real aircraft are about
     busy = real(crowd(), far_away)
     gap, window = fitting.CALL_GAP_S, fitting.CALL_WINDOW_S
-    assert fit.advisory(busy, seen, 0.0) == "traffic, twelve o'clock, one miles, opposite direction, same altitude"
+    assert fit.advisory(busy, seen, 0.0) == "traffic, twelve o'clock, one mile, opposite direction, same altitude"
     for too_soon in (1.0, 30.0, gap - 1):
         assert fit.advisory(busy, seen, too_soon) is None
     assert seen == {1: 0.0}  # and an aircraft not called is not taken as called
@@ -939,7 +939,7 @@ def test_traffic_calls_are_not_rationed_with_the_sims_aircraft_only():
         seen: dict = {}
         calls = [fit.advisory(sims, seen, float(when)) for when in range(0, 30, 5)]
         assert all(calls) and len(set(calls)) == 6 and len(seen) == 6
-        assert calls[0] == "traffic, twelve o'clock, one miles, opposite direction, same altitude"
+        assert calls[0] == "traffic, twelve o'clock, one mile, opposite direction, same altitude"
         assert calls[5] == "traffic, twelve o'clock, six miles, opposite direction, same altitude"
         assert fit.advisory(sims, seen, 31.0) is None  # all called, none again yet
 

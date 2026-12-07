@@ -108,7 +108,7 @@ def _position_words(airport: Airport, raw: dict) -> str:
     """'eight miles south' of the airport."""
     miles = distance_nm(raw["lat"], raw["lon"], airport.lat, airport.lon)
     direction = compass(bearing(airport.lat, airport.lon, raw["lat"], raw["lon"]))
-    return f"{say.digits(max(1, round(miles)))} miles {direction}"
+    return f"{say.miles(max(1, round(miles)))} {direction}"
 
 
 def _not_above(space: Airspace | None, airport: Airport, feet: float) -> int:
@@ -499,7 +499,7 @@ def airspace_watch(engine, station, raw, callsign, faa: bool):
         ]
         target = engine._handoff(towers[0], "tower") if towers and space.surface and space.kind != "B" else None
         what = _zone_words(space, faa)
-        distance = f"{say.digits(miles)} miles ahead"
+        distance = f"{say.miles(miles)} ahead"
         if target:
             text = f"{callsign}, {what} {distance}, for entry contact {target[0]} {target[1]}, otherwise remain outside"
             return Reply(text, {"frequency": target[2]})
@@ -511,7 +511,7 @@ def airspace_watch(engine, station, raw, callsign, faa: bool):
     space, miles = index.ahead(lat, lon, track, feet, AHEAD_NM, tuple(SPECIAL), flight.airspace_called)
     if space is not None and space.area <= SPECIAL_MAX_AREA:
         flight.airspace_called.add(space.name)
-        return Reply(f"{callsign}, caution, {SPECIAL[space.kind]} {say.digits(miles)} miles ahead on your present track")
+        return Reply(f"{callsign}, caution, {SPECIAL[space.kind]} {say.miles(miles)} ahead on your present track")
     return None
 
 

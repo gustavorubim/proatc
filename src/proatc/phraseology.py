@@ -16,6 +16,12 @@ def digits(value) -> str:
     return " ".join(DIGITS[int(c)] for c in str(value) if c.isdigit())
 
 
+def miles(value) -> str:
+    """5 -> 'five miles'; 1 -> 'one mile'."""
+    whole = int(round(value))
+    return f"{digits(whole)} mile{'' if whole == 1 else 's'}"
+
+
 def letter(char: str) -> str:
     return PHONETIC[char.upper()]
 

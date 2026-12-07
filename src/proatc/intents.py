@@ -109,6 +109,7 @@ FIELDS_TEMPLATE = """Keys:
 - "compass": a direction of flight or of the aircraft from the airfield, as "north", "north east", "east", "south east", "south", "south west", "west" or "north west", or null
 - "approach": the type of approach asked for or read back: "ILS", "LOC", "RNAV", "VOR", "NDB" or "visual", or null; followed by its letter when one is said ("RNAV Z" for "R NAV Zulu" or "RNAV Z", "ILS Y" for "I L S Yankee")
 - "touch_and_go": true if a touch and go is requested or read back, else false
+- "via_arrival": true if the pilot asks to descend via the arrival or the STAR ("request descent via the arrival", "can we descend via the Blfrg three"), else false
 - "item": for "request_information" or "say_again", the one thing asked about: one of {items}; or null. "Confirm cleared level" is "altitude"; "runway in use", "expected runway", "which runway am I landing on" and "request runway assignment" are "runway"; "current approach in use" is "approach"; "which transition", "how will I join the approach", "vectors or own navigation" and "which initial approach fix" are "transition"; "track miles" is "distance"
 
 Rules:
@@ -143,6 +144,7 @@ class Intent:
     frequency: str | None = None
     position: str | None = None
     touch_and_go: bool = False
+    via_arrival: bool = False  # a descent asked for "via the arrival": down its published altitudes
     altitude: float | None = None
     heading: float | None = None
     speed: float | None = None  # knots
@@ -240,6 +242,7 @@ def _clean(data: dict) -> Intent:
     if points.strip() in ("north", "north east", "east", "south east", "south", "south west", "west", "north west"):
         intent.compass = points.strip()
     intent.touch_and_go = data.get("touch_and_go") is True
+    intent.via_arrival = data.get("via_arrival") is True
     item = str(data.get("item", "")).lower().strip()
     item = {"level": "altitude", "cleared level": "altitude", "altimeter": "qnh", "pressure": "qnh", "taxi": "route",
             "taxi route": "route", "clearance limit": "clearance", "track miles": "distance", "information": "atis",
