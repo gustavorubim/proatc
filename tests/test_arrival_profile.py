@@ -82,6 +82,9 @@ def test_never_cleared_from_above_the_floor_beyond_the_sector_altitude_circle(wo
         def position(self, *args):
             return None
 
+        def sector_safe_ft(self, *args):
+            return None  # no sectors in this data: the one altitude all round
+
     engine.navfix = Floors()
     engine, approach, first = arrive(world, out(28, 12000))
     assert "cleared" not in first.text
@@ -104,6 +107,9 @@ def test_the_sector_altitude_circle_is_measured_from_the_airport_not_the_thresho
         def position(self, *args):
             return None
 
+        def sector_safe_ft(self, *args):
+            return None  # no sectors in this data: the one altitude all round
+
     engine.navfix = Floors()
     # 24.5 miles from the threshold of 27, which is east of the airport's reference point: over 25 from the airport.
     engine, approach, first = arrive(world, out(24.5, 9000))
@@ -123,6 +129,9 @@ def test_a_leg_given_beyond_the_sector_altitude_circle_is_brought_down_inside_it
 
         def position(self, *args):
             return None
+
+        def sector_safe_ft(self, *args):
+            return None  # no sectors in this data: the one altitude all round
 
     engine.navfix = Floors()
     south = 5 / 60  # five miles south of the extended centreline
@@ -169,6 +178,9 @@ def test_a_base_leg_beyond_the_circle_is_turned_toward_final_and_cleared_inside_
         def position(self, *args):
             return None
 
+        def sector_safe_ft(self, *args):
+            return None  # no sectors in this data: the one altitude all round
+
     engine.navfix = Floors()
     north = 12 / 60
     engine, approach, first = arrive(world, at(51.0 + north, THRESHOLD[1] + 26 * NM_LON, feet=9000, heading=180))
@@ -210,6 +222,9 @@ class HighGround:  # a low sector altitude, and high ground beyond its circle
     def position(self, *args):
         return None
 
+    def sector_safe_ft(self, *args):
+        return None  # no sectors in this data: the one altitude all round
+
 
 def test_where_final_is_joined_beyond_the_circle_the_approach_is_cleared_as_it_is(world):  # noqa: F811
     db, engine, _ = world
@@ -248,6 +263,9 @@ def test_the_approach_is_not_cleared_from_the_terrains_floor_but_inside_the_circ
 
         def position(self, *args):
             return None
+
+        def sector_safe_ft(self, *args):
+            return None  # no sectors in this data: the one altitude all round
 
     engine.navfix = Floors()
     engine, approach, first = arrive(world, out(29.5, 9400))  # low enough to reach the path from 7,800 ft: that is not enough

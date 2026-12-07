@@ -269,6 +269,9 @@ class HighGround:
     def position(self, *args):
         return None
 
+    def sector_safe_ft(self, *args):
+        return None  # no sectors in this data: the one altitude all round
+
 
 def test_no_short_approach_over_high_ground_where_the_downwind_leg_is_far_above_the_joining_altitude(world):  # noqa: F811
     # Found by the flights of a pilot who asks: at an airport in the mountains the downwind leg is flown at the sector

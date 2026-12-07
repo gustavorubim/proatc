@@ -8,7 +8,7 @@ Files, looked for in `Custom Data` first (Navigraph) and then in `Resources/defa
     earth_msa.dat   type IDENT region airport M (bearing alt radius)... 000 000 0
     earth_mora.dat  +LL +LLL then thirty one-degree cells, hundreds of feet
 
-Everything is parsed once and cached in data/navfix-v1.pickle until a source file changes.
+Everything is parsed once and cached in data/navfix-v2.pickle until a source file changes.
 """
 
 from __future__ import annotations
@@ -19,11 +19,20 @@ from pathlib import Path
 
 from . import cache as cached
 from .config import PROJECT_DIR
-from .navdata import distance_nm
+from .navdata import bearing, distance_nm
 
 FOLDERS = ("Custom Data", "Resources/default data")
 FILES = ("earth_fix.dat", "earth_nav.dat", "earth_hold.dat", "earth_msa.dat", "earth_mora.dat")
-CACHE = PROJECT_DIR / "data" / "navfix-v1.pickle"
+CACHE = PROJECT_DIR / "data" / "navfix-v2.pickle"
+# A minimum sector altitude is published round a point: the airport, a runway, a navaid or a waypoint.
+MSA_AIRPORT, MSA_RUNWAY = "1", "10"
+MSA_CENTRE_WITHIN_NM = 30  # a navaid or waypoint further from the airport than this is not the one meant
+# A position is counted in every sector within so many miles of it, and so many degrees to either side. Round an
+# airport or a runway the point the sectors are drawn from is known to a mile or two only (it is taken at the
+# airport's centre). A navaid or a waypoint is where the data says it is, and what is left is the bearing: the sectors
+# are drawn with the station's own magnetic variation, read here as the one where the aircraft is.
+MSA_NEAR_NM, MSA_BEARING_DEG = 2.5, 5
+MSA_NAVAID_NEAR_NM, MSA_NAVAID_BEARING_DEG = 1.0, 3
 
 
 @dataclass
@@ -43,6 +52,9 @@ class NavFix:
     fixes: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     holds: dict[str, list[Hold]] = field(default_factory=dict)
     msa: dict[str, int] = field(default_factory=dict)  # airport -> highest sector altitude, feet
+    # airport -> what is published round each point: (kind of point, its name, ((from bearing, feet, miles), ...)).
+    # A sector runs clockwise from its bearing to the next one's; the bearings are magnetic, toward the point.
+    sectors: dict[str, list[tuple[str, str, tuple[tuple[int, int, int], ...]]]] = field(default_factory=dict)
     mora: dict[tuple[int, int], int] = field(default_factory=dict)  # (lat, lon) of a cell's south-west corner -> feet
 
     # ---- lookups ------------------------------------------------------------
@@ -70,6 +82,50 @@ class NavFix:
     def airport_safe_ft(self, airport: str) -> int | None:
         """The highest minimum sector altitude within 25 NM of the airport."""
         return self.msa.get(airport.upper())
+
+    def sector_safe_ft(
+        self, airport: str, centre: tuple[float, float], points, variation: float = 0.0, margin: bool = True
+    ) -> int | None:
+        """The minimum sector altitude that holds at every one of these positions: the highest of the sectors they
+        are in. `centre` is the airport, `variation` magnetic minus true where the aircraft is. With a margin, a
+        position near the edge of a sector is counted in the one next to it as well; without, it is in one sector.
+
+        An airport can have several published, round different points and cut into different sectors: each holds
+        on its own, so a position has the lowest of those that cover it. None when one of the positions is covered
+        by nothing published, or none is: the caller then has only the highest altitude round the airport.
+
+        The circle is drawn round a navaid a mile or two from the airport's centre, and the engine counts its 25
+        miles from the centre: a circle is taken to reach as far beyond its radius as its point lies from the
+        centre, up to `MSA_NEAR_NM`, so that the two cover the same ground. Every sector altitude clears the terrain
+        for four or five miles beyond its edge."""
+        published = []
+        for kind, name, sectors in self.sectors.get(airport.upper(), []):
+            if kind in (MSA_AIRPORT, MSA_RUNWAY):
+                published.append((centre, sectors, 0.0, MSA_NEAR_NM, MSA_BEARING_DEG))
+                continue
+            where = self.position(name, *centre, MSA_CENTRE_WITHIN_NM)
+            if where:
+                reach = min(distance_nm(*where, *centre), MSA_NEAR_NM)
+                published.append((where, sectors, reach, MSA_NAVAID_NEAR_NM, MSA_NAVAID_BEARING_DEG))
+        highest = None
+        for point in points:
+            covering = []
+            for where, sectors, reach, near_nm, either_side_deg in published:
+                miles = distance_nm(*point, *where)
+                if miles > max(radius for _, _, radius in sectors) + reach:
+                    continue
+                if not margin:
+                    spread = 0.0
+                elif miles <= near_nm:
+                    spread = 180.0
+                else:
+                    spread = either_side_deg + math.degrees(math.asin(near_nm / miles))
+                toward = (bearing(*point, *where) + variation) % 360
+                covering.append(max(_sectors_at(sectors, toward, spread)))
+            if not covering:
+                return None
+            highest = max(highest or 0, min(covering))
+        return highest
 
     def grid_safe_ft(self, lat: float, lon: float) -> int | None:
         """The minimum off-route altitude of the one-degree cell containing a position."""
@@ -124,6 +180,42 @@ def parse_holds(lines) -> dict[str, list[Hold]]:
         except (ValueError, IndexError, KeyError, OverflowError):
             continue  # a malformed row is skipped, not fatal
     return holds
+
+
+def _sectors_at(sectors, toward: float, spread: float) -> list[int]:
+    """The altitudes of the sectors a bearing toward the point lies in, give or take `spread` degrees."""
+    if len(sectors) == 1 or spread >= 180:
+        return [feet for _, feet, _ in sectors]
+    found = []
+    for index, (start, feet, _) in enumerate(sectors):
+        width = (sectors[(index + 1) % len(sectors)][0] - start) % 360 or 360
+        # In the sector, or within the spread of one of its two edges.
+        inside = (toward - start) % 360 < width
+        near_edge = min((toward - start) % 360, (start - toward) % 360, abs((toward - start - width + 180) % 360 - 180))
+        if inside or near_edge <= spread:
+            found.append(feet)
+    return found or [feet for _, feet, _ in sectors]
+
+
+def parse_msa_sectors(lines) -> dict[str, list[tuple[str, str, tuple[tuple[int, int, int], ...]]]]:
+    """Every minimum sector altitude published for an airport, with its sectors."""
+    published: dict[str, list] = {}
+    for line in lines:
+        try:
+            t = line.split()
+            if len(t) < 8 or t[4] != "M":
+                continue
+            sectors = []
+            for index in range(5, len(t) - 2, 3):
+                start, altitude, radius = t[index : index + 3]
+                if start == "000" and altitude == "000":
+                    break
+                sectors.append((int(start) % 360, int(altitude) * 100, int(radius)))
+            if sectors and all(radius > 0 for _, _, radius in sectors):
+                published.setdefault(t[3], []).append((t[0], t[1], tuple(sectors)))
+        except (ValueError, IndexError, KeyError, OverflowError):
+            continue  # a malformed row is skipped, not fatal
+    return published
 
 
 def parse_msa(lines) -> dict[str, int]:
@@ -187,6 +279,7 @@ def open_navfix(xplane_root: Path | None, cache: Path = CACHE) -> NavFix:
         fixes=parse_fixes(_lines(paths["earth_fix.dat"]), _lines(paths["earth_nav.dat"])),
         holds=parse_holds(_lines(paths["earth_hold.dat"])),
         msa=parse_msa(_lines(paths["earth_msa.dat"])),
+        sectors=parse_msa_sectors(_lines(paths["earth_msa.dat"])),
         mora=parse_mora(_lines(paths["earth_mora.dat"])),
     )
     cached.save(cache, stamp, data)

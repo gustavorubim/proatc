@@ -823,7 +823,11 @@ class GateToGate:
         airport = self.destination if self.engine.flight.has_been_airborne else self.origin
         near = distance_nm(plane.lat, plane.lon, airport.lat, airport.lon) <= 27  # the sector altitude's 25, and its runways
         if near:
-            sector = (navfix.airport_safe_ft(airport.ident) if navfix else None) or 0
+            # The sector the aircraft is in, where the airport's sectors are published: read here from the position
+            # alone, with no allowance to either side, apart from how the engine arrives at the altitude it gives.
+            here = [(plane.lat, plane.lon)]
+            sector = navfix.sector_safe_ft(airport.ident, (airport.lat, airport.lon), here, margin=False) if navfix else None
+            sector = sector or (navfix.airport_safe_ft(airport.ident) if navfix else None) or 0
             runway = self.approach_runway or self.expected_runway
             approaches = engine.procedures(airport.ident).approaches.values() if runway else []
             # The lowest altitude an approach to the runway publishes before it: at its final approach fix.

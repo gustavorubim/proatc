@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .navdata import bearing, distance_nm
+from .navdata import bearing, distance_nm, wrap_lon
 
 FINAL_NM = 10  # where the final approach course is joined, from the threshold
 BASE_AT_NM = 12  # how far out a downwind leg runs before the base turn
@@ -55,6 +55,19 @@ def locate(lat: float, lon: float, threshold: tuple[float, float], course_true: 
     offset = math.radians(bearing(*threshold, lat, lon) - (course_true + 180))
     along, cross = distance * math.cos(offset), distance * math.sin(offset)
     return Position(distance, along, abs(cross), "left" if cross > 0 else "right")
+
+
+def _moved(lat: float, lon: float, heading: float, miles: float) -> tuple[float, float]:
+    track = math.radians(heading)
+    east = miles / 60 * math.sin(track) / max(math.cos(math.radians(lat)), 0.05)
+    return lat + miles / 60 * math.cos(track), wrap_lon(lon + east)
+
+
+def place(threshold: tuple[float, float], course_true: float, along_nm: float, cross_nm: float = 0.0, side: str = "left"):
+    """Where a position in the runway's frame of reference is on the ground: `locate` the other way round."""
+    out = (course_true + 180) % 360
+    on_centreline = _moved(*threshold, out, along_nm)
+    return _moved(*on_centreline, (out + (90 if side == "left" else -90)) % 360, cross_nm)
 
 
 @dataclass
