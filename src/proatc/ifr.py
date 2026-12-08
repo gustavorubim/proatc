@@ -23,7 +23,6 @@ approach control for another try, or for a diversion to the alternate.
 
 from __future__ import annotations
 
-import itertools
 import math
 import random
 from dataclasses import dataclass, replace
@@ -300,47 +299,18 @@ def _variation(raw: dict) -> float:
     return raw.get("heading_mag", 0.0) - raw["heading_true"] if "heading_true" in raw else 0.0
 
 
-def _way_in(engine, raw: dict, threshold: tuple[float, float], course_true: float) -> list[tuple[float, float]]:
-    """Positions along every way the aircraft may still be taken from where it is to the runway: the rest of its
-    arrival if it is on one, then a downwind leg on its side out to where the longest final is turned onto, a base
-    leg from anywhere along that, a straight or slanting line to final from out on the approach side, and final
-    in to where the shortest one is joined. Further in the aircraft is on the approach, at the altitudes it publishes.
-    The minimum sector altitude that holds for the aircraft is the one that holds along all of them.
-
-    An aircraft close to the runway's extended centreline may yet be taken round either side of the airport: it has
-    the legs of both."""
+def _way_in(engine, raw: dict, threshold: tuple[float, float], course_true: float) -> arrivalplan.Ways:
+    """Every way the aircraft may still be taken from where it is to the runway (`arrivalplan.Ways`): the rest of
+    its arrival if it is on one, and from there the legs of every final a controller here may choose, the shortest
+    to the longest. The minimum sector altitude that holds for the aircraft is the one that holds along all of them."""
     here = (raw["lat"], raw["lon"])
     route = [here]
     ahead = points_ahead(engine.flight.star_path, *here) if engine.flight.star_path else None
     if ahead:
         route += ahead[1]
-    start = locate(*route[-1], threshold, course_true)
-    along, cross = start.along_nm, start.cross_nm
     shortest = min(row[0] for row in JOIN_NM)
-    nearest = shortest + BASE_BEYOND_NM  # the closest in a base leg is turned
-    furthest = max(max(row) for row in (*JOIN_NM, HIGH_GROUND_JOIN_NM)) + BASE_BEYOND_NM
-    legs = []  # in the runway's frame: (miles out, miles off the centreline)
-    if along < furthest:
-        wide = cross if along >= nearest else max(cross, DRIFTS_TO_NM)
-        legs.append(((along, cross), (furthest, wide)))
-        turn = max(along, nearest)
-        while turn <= furthest:
-            legs.append(((turn, wide), (turn, 0.0)))
-            turn += 2 * WAY_IN_EVERY_NM
-    if along >= nearest:
-        legs += [((along, cross), (join, 0.0)) for join in (along, (along + shortest) / 2, shortest)]
-    legs.append(((max(along, furthest), 0.0), (shortest, 0.0)))
-    sides = ("left", "right") if cross < DRIFTS_TO_NM else (start.side,)
-    points = []
-    for first, second in itertools.pairwise(route):
-        steps = max(int(distance_nm(*first, *second) / WAY_IN_EVERY_NM), 1)
-        points += [tuple(a + (b - a) * step / steps for a, b in zip(first, second, strict=True)) for step in range(steps)]
-    for (out, off), (out_to, off_to) in legs:
-        steps = max(int(math.hypot(out_to - out, off_to - off) / WAY_IN_EVERY_NM), 1)
-        for step in range(steps + 1):
-            at = out + (out_to - out) * step / steps, off + (off_to - off) * step / steps
-            points += [place(threshold, course_true, *at, side) for side in sides]
-    return points
+    longest = max(max(row) for row in (*JOIN_NM, HIGH_GROUND_JOIN_NM))
+    return arrivalplan.ways(route, threshold, course_true, shortest, longest, DRIFTS_TO_NM, 2 * WAY_IN_EVERY_NM)
 
 
 def _safe_ft(engine, airport: Airport, raw: dict | None = None, threshold=None, course_true: float | None = None) -> int:
@@ -355,7 +325,8 @@ def _safe_ft(engine, airport: Airport, raw: dict | None = None, threshold=None, 
     if not highest or not raw or "lat" not in raw or threshold is None or course_true is None:
         return highest
     centre = (airport.lat, airport.lon)
-    points = [p for p in _way_in(engine, raw, threshold, course_true) if distance_nm(*p, *centre) <= MSA_RADIUS_NM]
+    ways = _way_in(engine, raw, threshold, course_true)
+    points = [p for p in ways.positions(WAY_IN_EVERY_NM) if distance_nm(*p, *centre) <= MSA_RADIUS_NM]
     found = navfix.sector_safe_ft(airport.ident, centre, points, _variation(raw)) if points else None
     return highest if found is None else min(found, highest)
 
@@ -721,26 +692,16 @@ def _extra_track_nm(engine, destination: Airport) -> float:
     path = engine.flight.star_path
     if not path:
         return 0.0
-    out = [distance_nm(*point, destination.lat, destination.lon) for point in path]
-    outside = [index for index, miles in enumerate(out) if miles >= TRACK_FROM_NM]
-    if outside and outside[-1] == len(path) - 1:
-        return 0.0
-    if outside:
-        last = outside[-1]  # the leg from this point crosses the circle: counted from where it does
-        share = (TRACK_FROM_NM - out[last + 1]) / (out[last] - out[last + 1])
-        track, straight, rest = distance_nm(*path[last], *path[last + 1]) * share, float(TRACK_FROM_NM), path[last + 1 :]
-    else:
-        track, straight, rest = 0.0, out[0], path  # the arrival begins closer in: counted from its first point
-    track += sum(distance_nm(*a, *b) for a, b in itertools.pairwise(rest))
     runway = engine._planned_runway(destination, "arrival")
+    threshold = course = None
     if runway:
         course = next(heading for rw in destination.runways for ident, heading in rw.ends() if ident == runway)
-        position = locate(*rest[-1], engine._threshold(destination, runway), course)
-        lined_up = position.cross_nm <= CLOSE_NM and position.along_nm > 0
-        track += miles_to_run(position, FINAL_NM, "intercept" if lined_up else None)
-    else:
-        track += out[-1]
-    return max(track - straight, 0.0)
+        threshold = engine._threshold(destination, runway)
+    found = arrivalplan.counted(path, (destination.lat, destination.lon), TRACK_FROM_NM, threshold, course, FINAL_NM)
+    if found is None:
+        return 0.0
+    legs, straight = found
+    return max(arrivalplan.miles(legs) - straight, 0.0)
 
 
 def _descent_target(engine, destination: Airport | None, raw: dict | None = None, track: bool = True) -> int:
@@ -1220,7 +1181,11 @@ class ArrivalAhead:
     """What is left of its arrival (STAR) for an aircraft that is flying it."""
 
     leg_true: float  # the direction of the leg it is on
-    to_run_nm: float  # the miles to the runway: along the arrival to where it is left, across to final and in
+    plan: arrivalplan.Plan  # the way to the runway: along the arrival to where it is left, across to final and in
+
+    @property
+    def to_run_nm(self) -> float:
+        return self.plan.to_run_nm
 
 
 def _apart(one: float, other: float) -> float:
@@ -1283,20 +1248,12 @@ def _arrival_ahead(engine, arrival: Arrival, airport: Airport, raw: dict) -> Arr
     )
     if not (ends_downwind or last.along_nm >= turn_at or onto_final):
         return None
-    # The miles to run: along the arrival to where a downwind leg of it comes to the base turn, or to its end.
-    flown = 0.0
-    for a, b, length in zip(points, points[1:], lengths):
-        if length > 0.1 and _apart(bearing(*a, *b), reciprocal) <= DOWNWIND_WITHIN_DEG:
-            start, end = (locate(*point, arrival.threshold, arrival.course_true) for point in (a, b))
-            if start.along_nm >= turn_at:
-                return ArrivalAhead(leg_true, flown + start.cross_nm + start.along_nm)
-            if end.along_nm >= turn_at:
-                part = (turn_at - start.along_nm) / (end.along_nm - start.along_nm)
-                cross = start.cross_nm + part * (end.cross_nm - start.cross_nm)
-                return ArrivalAhead(leg_true, flown + part * length + cross + turn_at)
-        flown += length
-    # From its end: straight onto final where it ends beside it, else round the pattern the vectors make from there.
-    return ArrivalAhead(leg_true, flown + miles_to_run(last, arrival.final_nm, "intercept" if onto_final else None))
+    # The way to the runway: along the arrival to where a downwind leg of it comes to the base turn, or to its end,
+    # and from there straight onto final where it ends beside it, else round the pattern the vectors make from there.
+    plan = arrivalplan.on_arrival(
+        arrival.flown, points, arrival.threshold, arrival.course_true, arrival.final_nm, DOWNWIND_WITHIN_DEG
+    )
+    return ArrivalAhead(leg_true, plan)
 
 
 def _held_up_further_out(engine, arrival: Arrival, airport: Airport, position, vector: Vector, safe: float) -> bool:
@@ -1313,10 +1270,12 @@ def _held_up_further_out(engine, arrival: Arrival, airport: Airport, position, v
     return max(safe, out_there) > vector.altitude_ft
 
 
-def _plan(engine, arrival: Arrival, airport: Airport, raw: dict, position, stage: str | None, on_arrival: bool, safe):
+def _plan(
+    engine, arrival: Arrival, airport: Airport, raw: dict, position, stage: str | None, star: ArrivalAhead | None, safe
+) -> arrivalplan.Plan:
     """The way in as it stands at this look: the rest of the arrival and the turn onto final from it for an aircraft
-    left on its arrival, else the pattern the vectors make from where it is (`arrivalplan`). Kept for the journal
-    and for the sweeps, which set its miles to run beside the miles then flown. Nothing said depends on it.
+    left on its arrival, else the pattern the vectors make from where it is (`arrivalplan`). Kept on the arrival,
+    for the journal and for the sweeps, which set its miles to run beside the miles then flown.
 
     An aircraft still coming in, whose approach will be flown from an initial fix once it is close enough to be
     cleared for it, has that way in already: the controller has told it which approach to expect."""
@@ -1325,12 +1284,8 @@ def _plan(engine, arrival: Arrival, airport: Airport, raw: dict, position, stage
         if found:
             direct = arrival.procedure.kind in PROCEDURAL_KINDS or not _star(engine, airport)
             return _plan_via(engine, arrival, airport, raw, found[0], found[2], direct)
-    ahead = points_ahead(engine.flight.star_path, raw["lat"], raw["lon"]) if on_arrival else None
-    if ahead:
-        points = [(raw["lat"], raw["lon"]), *ahead[1]]
-        plan = arrivalplan.on_arrival(
-            arrival.flown, points, arrival.threshold, arrival.course_true, arrival.final_nm, DOWNWIND_WITHIN_DEG
-        )
+    if star is not None:
+        plan = star.plan
     else:
         here = (raw["lat"], raw["lon"])
         plan = arrivalplan.vectored(arrival.flown, here, arrival.threshold, arrival.course_true, arrival.final_nm, stage)
@@ -1418,7 +1373,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
             level = min(math.ceil(target / 1000) * 1000, math.ceil(_feet(raw) / 1000) * 1000)
             vector = Vector("descend", None, int(max(pattern_ft(arrival.platform_ft, safe), level)))
     on_star = star.to_run_nm if star else None
-    arrival.plan = _plan(engine, arrival, airport, raw, position, vector.stage, star is not None, safe)
+    arrival.plan = _plan(engine, arrival, airport, raw, position, vector.stage, star, safe)
     floor = 0
     # The sector altitude's circle is centred on the airport, not on the runway's threshold, which at a large airport
     # is miles away from it: measured from the threshold, a vector just outside the circle went below the terrain.
