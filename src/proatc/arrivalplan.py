@@ -20,7 +20,9 @@ from .vectors import BASE_BEYOND_NM, CLOSE_NM, LATEST_JOIN_NM, joins_at, locate,
 
 @dataclass(frozen=True)
 class Leg:
-    kind: str  # "arrival" (a leg of the STAR), "downwind", "base", "intercept" or "final"
+    # "arrival" (a leg of the STAR), "downwind", "base", "intercept" or "final"; for an approach flown from an
+    # initial fix, "direct" (to the fix) and "approach" (its published legs)
+    kind: str
     start: tuple[float, float]  # latitude, longitude
     end: tuple[float, float]
     miles: float
@@ -118,3 +120,19 @@ def on_arrival(
     onto_final = last.cross_nm <= CLOSE_NM and last.along_nm >= final_nm - LATEST_JOIN_NM
     stage = "intercept" if onto_final else None
     return Plan(runway, stage, final_nm, (*legs, *pattern(points[-1], threshold, course_true, final_nm, stage)))
+
+
+def via_fix(
+    runway: str, route: list[tuple[float, float]], published: list[tuple[float, float]], threshold: tuple[float, float],
+    final_nm: float, direct: bool,
+) -> Plan:  # fmt: skip
+    """The plan of an aircraft cleared for an approach from one of its initial fixes. `route`: where it is, then
+    the way to the fix (the fix alone when it is sent direct, else what is left of its arrival, which ends there).
+    `published`: the approach's legs from the fix to the last fix before the runway. Nobody vectors this aircraft:
+    the plan is the published track, curved legs taken as straight lines between their fixes."""
+    to_fix = tuple(
+        Leg("direct" if direct else "arrival", a, b, distance_nm(*a, *b)) for a, b in itertools.pairwise(route) if a != b
+    )
+    rest = [route[-1], *published, threshold]
+    legs = tuple(Leg("approach", a, b, distance_nm(*a, *b)) for a, b in itertools.pairwise(rest) if a != b)
+    return Plan(runway, "procedure", final_nm, (*to_fix, *legs))
