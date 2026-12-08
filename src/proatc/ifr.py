@@ -81,6 +81,9 @@ STEP_LEAD_NM = 5  # the next step down comes this far before a three degree path
 # arrivals at Tampa and Atlanta from ADS-B tracks (2026). A descent step from the cruise had a median of 8,000 to
 # 10,000 ft, and half were between 5,000 and 14,000.
 DESCENT_STEPS_FT = (6000, 8000, 10000, 10000, 14000)
+# A centre's step that would leave less than the smallest of those to its hand-off level goes all the way down to it:
+# FL240 to 14,000 in one clearance, not to 18,000 and then 14,000 two minutes later (found flying Miami to Tampa).
+DESCENT_REST_FT = DESCENT_STEPS_FT[0]
 # Swedish arrivals were cleared down about where a three degree path with the margin below begins, and so were
 # arrivals at the busiest airports elsewhere, Canada included (37,000 arrivals at 100 airports, ADS-B tracks, 2026).
 # At the 45 airports in the contiguous United States the cruise was left a median of 20 miles before that: 40 to 70
@@ -122,6 +125,11 @@ DRIFTS_TO_NM = 4  # an aircraft closer to the centreline than this is taken this
 LOW_AGL_FT = 1000  # descending below this height above the ground, away from the approach, draws an alert
 FIX_REACHED_NM = 2.5  # this close to an approach's initial fix, the aircraft has reached it (turns are anticipated)
 BUST_FT = 400  # how far through a cleared level before the controller says something
+# Level, and off its cleared level by more than BUST_FT on the wrong side, for this long: a bust too, though it is no
+# longer climbing or descending through anything (an altitude set wrong in the autopilot; a sim sped up, through the
+# level between two looks).
+LEVEL_OFF_S = 15.0
+LEVEL_RATE_FPM = 300  # slower than this, up or down, the aircraft is level
 HEADING_GRACE_S = 45  # time to roll onto an assigned heading before being asked about it
 TURN_DEG_PER_S = 3  # and the time the turn itself takes, at rate one: a turn back the other way takes a minute
 STAGES = ["descend", "downwind", "base", "intercept", "procedure", "tower"]
@@ -363,6 +371,17 @@ def _fix_word(engine, fix: str, lat: float, lon: float) -> str:
 # ---- clearance --------------------------------------------------------------
 
 
+def standard_initial_ft(airport, faa: bool) -> int:
+    """The initial altitude given with no departure procedure to say one. It is above the airport: at a field 5,500 ft
+    high, 5,000 ft would be under the runway."""
+    return max(5000 if faa else 6000, int(math.ceil((airport.elev_ft + 3000) / 1000) * 1000))
+
+
+def climb_words(engine, feet: int, ident: str | None, faa: bool) -> str:
+    """'climb and maintain five thousand' (FAA), 'climb altitude six thousand feet' (ICAO)."""
+    return f"climb and maintain {_level(engine, feet, ident, faa)}" if faa else f"climb {_level(engine, feet, ident, faa)}"
+
+
 def clearance(engine, station, issue, raw, callsign, hello, faa, atis_part, on_correct):
     """IFR clearance from the filed plan: destination, SID, initial altitude, squawk."""
     from .engine import Reply, _squawk
@@ -378,9 +397,7 @@ def clearance(engine, station, issue, raw, callsign, hello, faa, atis_part, on_c
     # failing that, the SID's highest such restriction; failing that, a standard initial altitude.
     flown = sid.chain("SID", runway, route_fixes(plan.route)) if sid else []
     held = next((leg.altitude_ft for leg in flown if leg.altitude_ft and leg.alt_descr in ("", "@", "-", "B")), None)
-    # The standard altitude is above the airport: at a field 5,500 ft high, 5,000 ft would be under the runway.
-    standard = max(5000 if faa else 6000, int(math.ceil((airport.elev_ft + 3000) / 1000) * 1000))
-    initial = held or (sid.top_altitude() if sid else None) or standard
+    initial = held or (sid.top_altitude() if sid else None) or standard_initial_ft(airport, faa)
     if plan.cruise_ft:
         initial = min(initial, plan.cruise_ft)
     flight.rules, flight.destination, flight.runway = "IFR", where, runway
@@ -498,13 +515,14 @@ def _with_squawk_check(engine, reply, raw, hello):
 # ---- levels -----------------------------------------------------------------
 
 
-def _next_level(current_cleared: float, feet: float, goal: int, size: int = STEP_FT) -> int:
-    """One step from where the aircraft is (or is cleared to) toward the goal."""
+def _next_level(current_cleared: float, feet: float, goal: int, size: int = STEP_FT, rest: int = 3000) -> int:
+    """One step from where the aircraft is (or is cleared to) toward the goal. A step that would leave less than
+    `rest` to the goal goes all the way: no separate clearance for the last sliver."""
     if goal > feet:
         step = math.ceil((max(current_cleared, feet) + size) / 1000) * 1000
-        return int(step) if goal - step >= 3000 else goal  # no separate clearance for the last sliver
+        return int(step) if goal - step >= rest else goal
     step = math.floor((min(current_cleared, feet) - size) / 1000) * 1000
-    return int(step) if step - goal >= 3000 else goal
+    return int(step) if step - goal >= rest else goal
 
 
 def _descent_step_ft(engine, from_ft: float) -> int:
@@ -759,7 +777,7 @@ def _descent(engine, station, raw, callsign, lead: str, faa: bool, discretion: b
     goal = _descent_target(engine, destination, raw)
     if goal >= _feet(raw) - 500:
         return None
-    target = _next_level(_feet(raw), _feet(raw), goal, _descent_step_ft(engine, _feet(raw)))
+    target = _next_level(_feet(raw), _feet(raw), goal, _descent_step_ft(engine, _feet(raw)), DESCENT_REST_FT)
     tail = _announce_star(engine, destination) if destination and plan else ""
     del flight
     return _descend(engine, target, destination.ident if destination else None, faa, callsign, lead, tail, discretion)
@@ -2283,7 +2301,7 @@ def _descent_due(engine, station, raw, callsign, destination, remaining: float, 
         # The next step waits for the distance too: an aircraft that came down quickly is held at its
         # level until a three degree path needs the next one, not sent lower a hundred miles out.
         if remaining <= (cleared - goal) / 300 + margin + STEP_LEAD_NM:
-            target = _next_level(cleared, _feet(raw), goal, _descent_step_ft(engine, cleared))
+            target = _next_level(cleared, _feet(raw), goal, _descent_step_ft(engine, cleared), DESCENT_REST_FT)
             return _descend(engine, target, destination.ident, faa, callsign, "")
     return None
 
@@ -2483,7 +2501,7 @@ def watch_level(flight, raw: dict) -> None:
     if flight.cleared_ft != flight.level_seen:
         # Given since the last look: the altitude at that look is where it was given from. With no look before, the
         # level stands alone, as when the watch begins on an aircraft already level.
-        flight.level_seen, flight.level_from_ft = flight.cleared_ft, flight.seen_ft
+        flight.level_seen, flight.level_from_ft, flight.off_level_since = flight.cleared_ft, flight.seen_ft, None
     if flight.cleared_ft is not None and abs(feet - flight.cleared_ft) <= BUST_FT:
         flight.level_from_ft = None  # reached: any way out of it from here is a bust
     flight.seen_ft = feet
@@ -2500,11 +2518,18 @@ def _safety(engine, station, raw, callsign):
     cleared_approach = arrival is not None and arrival.stage in (*ON_APPROACH, "tower") and _on_profile(arrival, raw)
     if cleared is not None and flight.bust_called_for != cleared:
         start = flight.level_from_ft if flight.level_from_ft is not None and flight.level_seen == cleared else cleared
-        climbing_through = feet > max(cleared, start) + BUST_FT and rate > 300
+        gone_above = feet > max(cleared, start) + BUST_FT
+        climbing_through = gone_above and rate > LEVEL_RATE_FPM
         on_procedure = arrival is not None and _flying_procedure(engine, arrival, raw)
         gone_below = feet < min(cleared, start) - BUST_FT
-        descending_through = gone_below and rate < -300 and not cleared_approach and not on_procedure
-        if climbing_through or descending_through:
+        descending_through = gone_below and rate < -LEVEL_RATE_FPM and not cleared_approach and not on_procedure
+        level_off = (gone_above or (gone_below and not cleared_approach and not on_procedure)) and abs(rate) < LEVEL_RATE_FPM
+        if not level_off:
+            flight.off_level_since = None
+        elif flight.off_level_since is None:
+            flight.off_level_since = engine.now()
+        held_off = level_off and engine.now() - flight.off_level_since >= LEVEL_OFF_S
+        if climbing_through or descending_through or held_off:
             flight.bust_called_for = cleared
             text = f"{callsign}, check your {'altitude' if faa else 'level'}, cleared {_level(engine, cleared, ident, faa)}"
             return _reply(engine, text, event="level_bust")  # a prompt to correct, not an instruction to read back

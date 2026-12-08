@@ -188,7 +188,7 @@ describe('store', () => {
     ])
     expect(store.log.map((line) => line.text).slice(1)).toEqual([
       'No controller at Santa Paula: your call went out to other traffic on the frequency.',
-      'Readback correct. The controller stays silent.'
+      'The controller stays silent.'
     ])
   })
 
@@ -437,6 +437,8 @@ describe("the traffic map's background, as kept", () => {
     ])
     const again = feed([{ type: 'info', text: 'New flight: clearances and contacts cleared.' }], store)
     expect(again.contacts).toEqual([])
+    expect(store.lastInstruction).not.toBeNull()
+    expect(again.lastInstruction).toBeNull() // the "Now" line was the last flight's
     expect(feed([{ type: 'info', text: 'COM1 tuned to 119.450' }], store).contacts).toHaveLength(3)
   })
 })

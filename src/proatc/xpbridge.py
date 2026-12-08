@@ -15,6 +15,7 @@ import time
 from dataclasses import dataclass
 
 import httpx
+from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
 from .phraseology import spoken_callsign
@@ -125,8 +126,54 @@ def magnetic_variation(state: dict) -> float:
     return 0.0
 
 
+# No value from the sim for this long, with the socket still open: the data shown is stale. X-Plane is taken to
+# send only values that change (not verified against the sim), so a paused sim may go quiet as a frozen one does;
+# the snapshot's "paused" tells the two apart.
+STALE_S = 5.0
+
+# The Web API version the dataref names and messages are written for: X-Plane 12.4 and newer.
+API_VERSION = "v3"
+NEEDS = "X-Plane 12.4 or newer (Web API v3)"
+
+# What the window is told when the sim cannot be read, by kind. "version" and "other" carry their own text.
+PROBLEMS = {
+    "refused": "X-Plane is not running, or its Web API is off (Settings > Network: incoming traffic must be allowed).",
+    "no_flight": "X-Plane is running, but no flight is loaded: it lists no datarefs until one is.",
+    "timeout": "X-Plane did not answer in time: it may be loading or busy.",
+    "lost": "The connection to X-Plane was lost: the sim was closed or restarted. Trying again.",
+}
+
+
 class SimUnavailable(RuntimeError):
-    pass
+    """The sim cannot be read or written. `kind` says why, for the window: a key of PROBLEMS, "version" or "other"."""
+
+    def __init__(self, message: str = "", kind: str = "other"):
+        super().__init__(message)
+        self.kind = kind
+
+
+def _short(text: str, limit: int = 160) -> str:
+    line = text.strip().splitlines()[0] if text.strip() else ""
+    return line if len(line) <= limit else line[: limit - 3].rstrip() + "..."
+
+
+def problem_of(error: BaseException, data_flowed: bool = False) -> dict:
+    """What went wrong with the sim, as a kind the window can act on and a sentence it can show."""
+    if isinstance(error, SimUnavailable):
+        return {"kind": error.kind, "text": str(error)}
+    # Data had come in on this connection: whatever broke it, the sim was there and has gone.
+    if data_flowed and isinstance(error, (ConnectionClosed, OSError, httpx.TransportError)):
+        return {"kind": "lost", "text": PROBLEMS["lost"]}
+    if isinstance(error, (httpx.ConnectError, ConnectionRefusedError)):
+        return {"kind": "refused", "text": PROBLEMS["refused"]}
+    if isinstance(error, (httpx.TimeoutException, TimeoutError)):
+        return {"kind": "timeout", "text": PROBLEMS["timeout"]}
+    return {"kind": "other", "text": f"Could not read X-Plane: {_short(str(error)) or type(error).__name__}."}
+
+
+def _unavailable(error: BaseException) -> SimUnavailable:
+    problem = problem_of(error)
+    return SimUnavailable(problem["text"], kind=problem["kind"])
 
 
 @dataclass
@@ -196,6 +243,11 @@ class XPBridge:
         self.missing: list[str] = []
         self.last_update = 0.0
         self.connected = False
+        # Why the sim cannot be read, as {"kind", "text"} (see problem_of); None once data comes in.
+        self.problem: dict | None = None
+        # The sim's answer to /api/capabilities, kept for one connection attempt only: the sim may be another
+        # version after a restart.
+        self._caps: dict | None = None
         # What is added to every snapshot that does not come from the sim: the real aircraft around it, when
         # the user has switched them on (realtraffic.RealTraffic.observe). The bridge still only reads the sim.
         self.overlay = None
@@ -203,33 +255,63 @@ class XPBridge:
     # ---- REST -------------------------------------------------------------
 
     def capabilities(self) -> dict:
+        """What the sim's Web API says about itself, asked once per connection attempt."""
+        if self._caps is not None:
+            return self._caps
         try:
             response = httpx.get(self.capabilities_url, timeout=3)
             response.raise_for_status()
-            return response.json()
-        except httpx.HTTPError as error:
+            caps = response.json()
+        except httpx.HTTPStatusError as error:
             raise SimUnavailable(
-                "X-Plane Web API not reachable. Is X-Plane 12.1.1+ running, and is "
-                "Settings > Network not set to 'Disable Incoming Traffic'?"
+                f"Something answered at {self.capabilities_url}, but not as X-Plane's Web API "
+                f"(HTTP {error.response.status_code}).",
+                kind="other",
             ) from error
+        except httpx.HTTPError as error:
+            raise _unavailable(error) from error
+        except ValueError as error:  # an answer that is not JSON
+            raise SimUnavailable(
+                f"Something answered at {self.capabilities_url}, but not as X-Plane's Web API.", kind="other"
+            ) from error
+        self._caps = caps if isinstance(caps, dict) else {}
+        return self._caps
+
+    def check_version(self) -> None:
+        """Refuse a sim whose Web API has no v3: every dataref lookup would fail, and look like no flight loaded."""
+        caps = self.capabilities()
+        api = caps.get("api")
+        versions = api.get("versions") if isinstance(api, dict) else None
+        if not isinstance(versions, list) or API_VERSION in versions:
+            return  # v3, or the sim does not say: the lookup will tell
+        sim = caps.get("x-plane")
+        version = sim.get("version") if isinstance(sim, dict) else None
+        who = f"X-Plane {version}" if version else "This X-Plane"
+        raise SimUnavailable(f"{who} is too old for Pro ATC: it needs {NEEDS}.", kind="version")
 
     def resolve(self) -> None:
         """Look up the session id of every dataref we need. Ids change each sim launch."""
         self._refs.clear()
         self.missing.clear()
+        self.check_version()
+        refused: list[int] = []  # HTTP codes of lookups the sim turned down, as opposed to found nothing for
         with httpx.Client(timeout=5, headers={"Accept": "application/json"}) as client:
             for key, name in DATAREFS.items():
                 try:
                     response = client.get(f"{self.rest}/datarefs", params={"filter[name]": name})
                 except httpx.HTTPError as error:
-                    raise SimUnavailable(str(error)) from error
+                    raise _unavailable(error) from error
+                if response.status_code != 200:
+                    refused.append(response.status_code)
                 if response.status_code != 200 or not response.json().get("data"):
                     self.missing.append(name)
                     continue
                 item = response.json()["data"][0]
                 self._refs[item["id"]] = _Ref(key, item["id"], item["value_type"])
         if not self._refs:
-            raise SimUnavailable("No datarefs found. X-Plane lists none until a flight is loaded.")
+            if len(refused) == len(DATAREFS):  # not one lookup answered: that is not an empty sim
+                raise SimUnavailable(f"X-Plane's Web API refused the dataref lookup (HTTP {refused[0]}).", kind="other")
+            raise SimUnavailable(PROBLEMS["no_flight"], kind="no_flight")
 
     def write(self, key: str, value) -> None:
         """Set one dataref. Used only to tune a COM radio when the pilot asks for it in the app."""
@@ -276,6 +358,18 @@ class XPBridge:
         overlay = self.overlay
         return overlay(state) if overlay is not None and state else state
 
+    def status(self) -> dict:
+        """The connection as the window shows it. `connected` keeps its meaning (data has come in on the open
+        socket); `stale` adds that nothing has come for STALE_S seconds, as when the sim freezes or pauses."""
+        connected = self.connected
+        age = time.monotonic() - self.last_update if self.last_update else None
+        return {
+            "connected": connected,
+            "age_s": None if age is None else round(age, 1),
+            "stale": bool(connected and age is not None and age > STALE_S),
+            "problem": self.problem,
+        }
+
     def wait_for_data(self, timeout: float = 5.0) -> bool:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -286,6 +380,7 @@ class XPBridge:
 
     def _run(self) -> None:
         while not self._stop.is_set():
+            before = self.last_update  # moved by the time it fails: data had flowed, so the sim was lost
             try:
                 if not self._refs:
                     self.resolve()
@@ -305,10 +400,12 @@ class XPBridge:
                         except TimeoutError:
                             continue
                         self._handle(message)
-            except Exception:
+            except Exception as error:
                 # Sim closed, restarted or not up yet: ids are per session, so look them up again.
+                self.problem = problem_of(error, data_flowed=self.last_update != before)
                 self.connected = False
                 self._refs.clear()
+                self._caps = None
                 with self._lock:
                     self._state.clear()
                 if self._stop.wait(3):
@@ -330,3 +427,4 @@ class XPBridge:
                         self._state[ref.key] = value
         self.last_update = time.monotonic()
         self.connected = True
+        self.problem = None

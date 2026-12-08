@@ -80,6 +80,15 @@ GENERIC_CALLS = (
 )  # fmt: skip
 
 
+NEW_FLIGHT = "New flight: clearances and contacts cleared."  # the app clears its contacts on it (store.ts)
+
+
+def this_flight(entries: list[dict]) -> list[dict]:
+    """The records since the last flight began: a debrief is of one flight, not of every flight since the app opened."""
+    starts = [i for i, entry in enumerate(entries) if entry.get("type") == "info" and entry.get("text") == NEW_FLIGHT]
+    return entries[starts[-1] + 1 :] if starts else entries
+
+
 def what_to_say(suggestions: list[dict]) -> list[dict]:
     """The calls worth suggesting next: the answers to the controller's question first, never a generic one."""
     answers = [call for call in suggestions if call.get("answers")]
@@ -297,6 +306,7 @@ class Session:
             airways=open_airways(root), real_atis=RealAtis() if config.atc.real_atis else None,
         )  # fmt: skip
         self.engine.clock = self.engine.now
+        self.engine.on_new_flight = lambda: emit({"type": "info", "text": NEW_FLIGHT})
         self.use_real_traffic(config.atc.real_traffic)
         startup.step("radios")
         radio_db = AirportDB()  # the background thread's own connection
@@ -638,7 +648,7 @@ class Session:
 
     def debrief(self) -> dict:
         """Review the radio work so far; with a language model, add the instructor's remarks."""
-        result = review(self.log.entries())
+        result = review(this_flight(self.log.entries()))
         if self.controller and result["transmissions"] >= 5:  # too little to say anything useful about
             try:
                 facts = {key: result[key] for key in ("minutes", "transmissions", "readbacks", "say_again", "stations")}

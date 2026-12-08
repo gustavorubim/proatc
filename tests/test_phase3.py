@@ -125,19 +125,25 @@ def test_ifr_departure_from_clearance_to_handoff(db):
     )
     clearance = engine.handle(Intent("request_clearance", destination="Paris", atis="C"), delivery, ISSUE, here)
     squawk = engine.flight.squawk
+    # Paris is not an airport in this test's data: the clearance is to the name, with an initial altitude.
     assert clearance.text == (
-        f"Golf Alfa Bravo Charlie Delta, cleared to Paris as filed, departure runway two seven, squawk {say.digits(squawk)}"
+        "Golf Alfa Bravo Charlie Delta, cleared to Paris as filed, departure runway two seven, "
+        f"climb altitude six thousand feet, squawk {say.digits(squawk)}"
     )
-    assert clearance.expect == {"squawk": squawk} and engine.flight.rules == "IFR"
+    assert clearance.expect == {"squawk": squawk, "altitude": 6000} and engine.flight.rules == "IFR"
+    assert engine.flight.cleared_ft == 6000 and engine.flight.plan is None
 
-    wrong = engine.handle(Intent("readback", squawk="1111"), delivery, ISSUE, here)
+    wrong = engine.handle(Intent("readback", squawk="1111", altitude=6000), delivery, ISSUE, here)
     assert wrong.text.startswith("Golf Alfa Bravo Charlie Delta, negative, cleared to Paris as filed")
-    right = engine.handle(Intent("readback", squawk=squawk), delivery, ISSUE, here)
+    right = engine.handle(Intent("readback", squawk=squawk, altitude=6000), delivery, ISSUE, here)
     assert right.text == (
         "Golf Alfa Bravo Charlie Delta, readback correct, contact Testfield Ground "
         "one two one decimal seven when ready for push and start"
     )
-    assert engine.handle(Intent("readback"), delivery, ISSUE, here).text == ""  # nothing outstanding: silence
+    # The frequency that answer sends the flight to is the hand-off to follow: the app offers to tune it.
+    assert engine.summary()["next_frequency"] == "121.700"
+    silence = engine.handle(Intent("readback"), delivery, ISSUE, here)
+    assert silence.text == "" and silence.note.startswith("No instruction is waiting for a readback")
 
     assert (
         engine.handle(Intent("request_pushback"), ground, ISSUE, here).text
@@ -280,10 +286,11 @@ def test_suggested_calls_follow_the_flight_and_carry_their_intent(db):
 
     engine.handle(Intent("request_clearance", destination="Paris"), delivery, ISSUE, here)
     readback = engine.suggestions(delivery, ISSUE, here)[0]
-    assert readback["label"] == "Read back" and readback["intent"] == {"intent": "readback", "squawk": engine.flight.squawk}
+    assert readback["label"] == "Read back"
+    assert readback["intent"] == {"intent": "readback", "squawk": engine.flight.squawk, "altitude": 6000}
     assert readback["text"] == (
-        f"Cleared to Paris as filed, departure runway two seven, squawk {say.digits(engine.flight.squawk)}, "
-        "Golf Alfa Bravo Charlie Delta"
+        "Cleared to Paris as filed, departure runway two seven, climb altitude six thousand feet, "
+        f"squawk {say.digits(engine.flight.squawk)}, Golf Alfa Bravo Charlie Delta"
     )
     # Clicking it is a correct readback by construction.
     from proatc.server import to_intent
@@ -340,9 +347,9 @@ def test_a_flight_that_starts_on_the_runway_gets_its_clearance_from_tower(db):
     engine.flight.pending = None
     clearance = engine.handle(Intent("request_clearance", destination="Paris"), tower, ISSUE, on_runway)
     assert clearance.text.startswith(
-        "Golf Alfa Bravo Charlie Delta, cleared to Paris as filed, departure runway two seven, squawk"
+        "Golf Alfa Bravo Charlie Delta, cleared to Paris as filed, departure runway two seven, climb altitude"
     )
-    done = engine.handle(Intent("readback", squawk=engine.flight.squawk), tower, ISSUE, on_runway)
+    done = engine.handle(Intent("readback", squawk=engine.flight.squawk, altitude=6000), tower, ISSUE, on_runway)
     assert done.text == "Golf Alfa Bravo Charlie Delta, readback correct, report ready for departure"
     assert "Request IFR clearance…" not in [item["label"] for item in engine.suggestions(tower, ISSUE, on_runway)]
     assert "cleared for takeoff" in engine.handle(Intent("ready_for_departure"), tower, ISSUE, on_runway).text
@@ -360,7 +367,7 @@ def test_a_flight_that_starts_on_the_runway_is_not_pushed_back_or_taxied(db):
     assert engine._standing_on(airport, {**state(51.0010, -0.9800), "heading_true": 180.0}) is None  # holding short
 
     engine.handle(Intent("request_clearance", destination="Paris"), delivery, ISSUE, lined_up)
-    done = engine.handle(Intent("readback", squawk=engine.flight.squawk), delivery, ISSUE, lined_up)
+    done = engine.handle(Intent("readback", squawk=engine.flight.squawk, altitude=6000), delivery, ISSUE, lined_up)
     assert done.text == (
         "Golf Alfa Bravo Charlie Delta, readback correct, contact Testfield Tower one one eight decimal one when ready for departure"
     )

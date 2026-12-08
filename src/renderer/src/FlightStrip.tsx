@@ -1,5 +1,6 @@
 import type { EngineState } from '../../shared/protocol'
 import { formatLevel } from './layout'
+import { approachLabel } from './status'
 
 /** The cells of the strip: the flight's own, then what the plan and the clearances have given so far. */
 export function stripCells(engine: EngineState | null): { label: string; value: string }[] {
@@ -19,7 +20,12 @@ export function stripCells(engine: EngineState | null): { label: string; value: 
     ['Squawk', flight?.assigned_squawk, true],
     ['Runway', flight?.assigned_runway, true],
     ['STAR', flight?.star, false],
-    ['Approach', flight?.approach, false],
+    [
+      'Approach',
+      flight?.approach ? `${approachLabel(flight.approach)}${flight.approach_cleared ? '' : ' (expect)'}` : undefined,
+      false
+    ],
+    ['Next', flight?.next_frequency, false],
     ['Cruise', plan?.cruise_ft ? formatLevel(plan.cruise_ft) : undefined, false]
   ]
   // The flight's own cells are always there, with a dash until they are known; the others once they are.
@@ -31,6 +37,7 @@ export function stripAlert(engine: EngineState | null): string {
   const flight = engine?.flight
   if (flight?.emergency) return flight.emergency.toUpperCase()
   if (flight?.hold_short) return `HOLD SHORT ${flight.hold_short}`
+  if (flight?.holding_for_traffic) return 'HELD FOR TRAFFIC'
   if (flight?.holding) return `HOLD ${flight.holding}`
   return ''
 }
