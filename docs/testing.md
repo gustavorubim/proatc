@@ -453,6 +453,21 @@ The first thing they showed, on the day they were added: across the world, half 
 
 No sweep had counted either, because the flight lands.
 
+0.44.0 changed the second (the altitude that comes with a heading goes by the miles still to fly: `vectors.with_the_miles`), and the same 1,000 flights, compared flight by flight with `--against`, are how it was measured. Over the 487 flights that landed in both and were worked by an approach controller:
+
+| Measure (median) | 0.43.1 | 0.44.0 |
+|---|---|---|
+| Ft above the airport, 60 miles to fly | 10,345 | 12,642 |
+| 40 miles to fly | 6,606 | 8,972 |
+| 30 miles to fly | 4,177 | 6,733 |
+| 20 miles to fly | 2,966 | 3,281 |
+| Seconds level in the last 50 miles | 460 | 360 |
+| Descent clearances from approach (mean) | 3.32 | 3.41 |
+
+The price is in the last line: 138 flights were given one descent more by approach, or two, and 89 fewer. Over all 981 flights the findings are 588 level for ten minutes or more, 532 levelled off three times or more, 66 joined final more than 20 miles out, 8 told they were well above the glide path, 4 given nine descents or more, 2 cleared 500 ft or more above the path. The problems: 41 flights (42), with one flight that no longer has one (LTAL to UBBN) and one that failed before and now fails earlier (TKPK to SKGB, in the Andes: handed to the tower 31 miles out, beyond its reach).
+
+Two faults were found by reading that comparison, not by the count of problems, and both were in the new rule: a descent on a leg slanting in to final repeated the leg's heading as it is worked out afresh, which for an aircraft already on a base leg is another one (15 flights joined final up to ten miles further out); and over high ground an aircraft kept high on its downwind leg was held up by the terrain's floor beyond the 25 mile circle (one flight, into Mazatlan, turned onto final 2,700 ft above the path). Each has a test in `tests/test_descents_ahead.py`.
+
 The sweeps' pilot starts down at once at 2,500 ft a minute and keeps that rate to the ground: below 10,000 ft, at 250 knots, that is about twice as steep as a jet comes down. It reaches each level early, which is what a sweep wants (it meets the floors first), and then waits there, so its level-offs are more and longer than a person's would be. The sweep's figures compare one version with another. For the engine beside real flights there is `proatc bench-real` (under "Benchmarks"), whose pilot comes down as a jet does.
 
 ### A pilot who makes mistakes
@@ -683,6 +698,24 @@ The file is your own. It is not part of the app and nothing here downloads or sh
 | Ft above the airport where final was joined | 2,355 | 2,562 | -475 (-862 to 75) |
 
 What it shows. On these pairs, which all file an arrival into a large airport, the path is close to the real one: the cruise is left within a few miles of where real flights leave it, the heights from 40 miles in are within a few hundred feet, final is as long. The way down is not as smooth: the engine's flight is level for seven minutes where a real one is for two. About half of that is one long hold at the level the centre hands the flight to approach at, which this pilot reaches long before the hand-off because it starts down the moment a descent is given; the rest is a minute or two at a time at the steps below it. 32 of the 84 flights levelled off three times or more, 19 were level for ten minutes or more. That is the next thing to change, and this table is what the change is measured against.
+
+0.44.0, the same pairs:
+
+| Measure | 0.43.1 | With Miami Center's fix alone | 0.44.0 | Real |
+|---|---|---|---|---|
+| Descent clearances | 6 (5 to 8) | 6 (4 to 7) | 6 (5 to 7) | |
+| of which from approach | 4 (3 to 5) | 4 (3 to 5) | 4 (3 to 5) | |
+| Level-offs of a minute or more on the way down | 2 (1 to 3) | 2 (1 to 3) | 2 (1 to 3) | 1 (0 to 2) |
+| Seconds level on the way down | 418 | 420 | 430 | 112 |
+| Seconds level in the last 50 miles | 154 | 158 | 162 | 66 |
+| Ft above the airport, 60 miles to fly, minus real | -2,219 | -2,841 | -2,841 | |
+| 40 miles to fly | -809 | -1,173 | -511 | |
+| 30 miles to fly | -72 | -72 | +296 | |
+| 20 miles to fly | -573 | -251 | +41 | |
+| Final joined, miles out | 9.7 | 9.6 | 9.6 | 10.2 |
+| Ft above the airport where final was joined, minus real | -475 | -475 | -400 | |
+
+Two changes are in it, and the middle column separates them. Miami Center's airspace below flight level 180 is no longer "Miami Radio" (see "Oceanic airspace" in how-it-works): the flights into and out of Florida, a third of these pairs, are now brought down by a radar centre as everywhere else in the United States, which is earlier than the real ones come down, and they are lower with 60 and 40 miles to fly than they were. The altitude that comes with a heading then puts the flights within a few hundred feet of the real ones from 40 miles in. Neither changes the time level: an aircraft that comes down more steeply than the line real arrivals follow, as this pilot does and most pilots do when cleared, reaches each level early and waits. Steps of different sizes (2,000 and 3,000 ft, drawn by the flight's seed) were measured for that: one descent fewer a flight, and 482 seconds level with 304 of them in the last 50 miles. They were not kept.
 
 The same flights by the sweeps' pilot (`--descent 2500`): three level-offs a flight (2 to 4) and two in the last 50 miles (1 to 3), 506 seconds level. The difference between the two is the pilot, not the engine, which is why this command does not fly that one.
 

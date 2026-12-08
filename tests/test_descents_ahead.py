@@ -5,6 +5,10 @@ from the centreline flew all of it at the altitude final is joined at, seven min
 7,700 ft above the airport. The sweeps did not count it, because the flight lands; their measures did.
 """
 
+from types import SimpleNamespace
+
+from proatc.ifr import _held_up_further_out
+from proatc.intents import Intent
 from proatc.vectors import (
     APPROACH_FT_PER_NM,
     BASE_BEYOND_NM,
@@ -17,6 +21,7 @@ from proatc.vectors import (
     pattern_ft,
     with_the_miles,
 )
+from tests.test_ifr import CALLSIGN, ISSUE, at, world  # noqa: F401 (world is a fixture)
 
 PLATFORM, FINAL = 3000, 10
 
@@ -69,3 +74,49 @@ def test_far_out_the_descent_goes_by_the_miles_to_fly_not_the_distance():
     assert straight_in.altitude_ft == 10000  # 225 ft a mile for the thirty miles beyond where final is joined
     assert the_long_way.altitude_ft > straight_in.altitude_ft + 5000
     assert next_vector(behind, 270.0, PLATFORM, 9000).altitude_ft == 9000  # and never a climb
+
+
+def test_a_leg_that_leaves_the_circle_for_higher_ground_is_given_its_own_altitude_inside_it():
+    # Over high ground final is long, and the base turn lies outside the sector altitude's circle, where the floor
+    # is the terrain's. An aircraft kept high on its downwind leg for the miles it has to fly was held up by that
+    # floor out there, and turned onto final thousands of feet above it.
+    class Floors:
+        def __init__(self, outside_ft):
+            self.outside_ft = outside_ft
+
+        def grid_safe_ft(self, lat, lon):
+            return self.outside_ft
+
+    threshold, course = (51.0, 5.37), 270.0
+    airport = SimpleNamespace(lat=51.0, lon=5.35)
+    downwind = Vector("downwind", 90.0, 9000)
+    abeam = downwind_leg(5.0, cross_nm=8.0)
+
+    def held_up(final_nm: float, outside_ft: int, safe: float = 0) -> bool:
+        arrival = SimpleNamespace(final_nm=final_nm, threshold=threshold, course_true=course)
+        return _held_up_further_out(SimpleNamespace(navfix=Floors(outside_ft)), arrival, airport, abeam, downwind, safe)
+
+    assert held_up(26, 12900)  # the base turn thirty miles out, and 12,900 ft below it: down to the leg's altitude now
+    assert not held_up(26, 5000)  # flat out there: by the miles
+    assert not held_up(10, 12900)  # a base turn inside the circle: the sector altitude is the floor all the way
+    assert held_up(26, 5000, safe=9500)  # the sector altitude itself is above the leg's
+    arrival = SimpleNamespace(final_nm=26, threshold=threshold, course_true=course)
+    assert not _held_up_further_out(SimpleNamespace(navfix=None), arrival, airport, abeam, downwind, 0)  # no terrain data
+
+
+def test_a_descent_on_the_leg_being_flown_leaves_the_heading_as_it_was_given(world):  # noqa: F811
+    db, engine, _ = world
+    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.cleared_ft = True, "EGXX", 12000
+    approach = db.station(124300, 51.0, 5.0)
+    # From out on the approach side, high: a leg slanting in to final, at 45 degrees to it.
+    engine.handle(Intent("check_in"), approach, ISSUE, at(51.25, 6.1, feet=12000, heading=270))
+    engine.flight.pending = None
+    slanting = engine.tick(approach, ISSUE, at(51.23, 6.07, feet=11000, heading=270))
+    assert slanting.expect == {"heading": 225, "altitude": 9000} and engine.flight.arrival.stage == "base"
+    engine.flight.pending = None
+    # Along it, the next level down, and nothing else. The leg is worked out afresh at every look, and for an
+    # aircraft already on a base leg it is one square to final: said with the descent, that turned the aircraft away
+    # from final ("turn left heading zero three five") and back again, and it joined final ten miles further out.
+    lower = engine.tick(approach, ISSUE, at(51.17, 5.99, feet=9000, heading=225))
+    assert lower.text == f"{CALLSIGN}, descend flight level zero seven zero" and lower.expect == {"altitude": 7000}
+    assert engine.flight.arrival.heading == 225

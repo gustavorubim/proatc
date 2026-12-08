@@ -1298,6 +1298,20 @@ def _arrival_ahead(engine, arrival: Arrival, airport: Airport, raw: dict) -> Arr
     return ArrivalAhead(leg_true, flown + miles_to_run(last, arrival.final_nm, "intercept" if onto_final else None))
 
 
+def _held_up_further_out(engine, arrival: Arrival, airport: Airport, position, vector: Vector, safe: float) -> bool:
+    """Whether the leg takes the aircraft out of the sector altitude's circle, to where the terrain's floor is above
+    the leg's altitude, before it turns in. Such an aircraft comes down to the leg's altitude inside the circle,
+    while it may: kept high for the miles it still has to fly, it is held up by the floor out there and turned
+    onto a long final thousands of feet above it (Mazatlan, runway 08: 12,900 ft outside the circle, and a final
+    joined at 8,000)."""
+    turn = max(position.along_nm, arrival.final_nm + BASE_BEYOND_NM)
+    corner = place(arrival.threshold, arrival.course_true, turn, position.cross_nm, position.side)
+    if distance_nm(*corner, airport.lat, airport.lon) <= MSA_RADIUS_NM:
+        return False
+    out_there = (engine.navfix.grid_safe_ft(*corner) if engine.navfix else None) or 0
+    return max(safe, out_there) > vector.altitude_ft
+
+
 def _star_to_runway(engine, airport: Airport, runway: str) -> None:
     """The arrival's track to the runway approach gives: its part for that runway, when it has one, in place of the
     part for the runway the flight plan named. The pilot flies the arrival to the runway it is told to expect."""
@@ -1372,7 +1386,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
         vector = replace(vector, altitude_ft=max(vector.altitude_ft, floor))
     feet = _feet(raw)
     cleared = flight.cleared_ft if flight.cleared_ft is not None else feet
-    if vector.stage in ("downwind", "base"):
+    if vector.stage in ("downwind", "base") and not _held_up_further_out(engine, arrival, airport, position, vector, safe):
         # A leg with many miles still to fly is flown higher than the leg's own altitude, by those miles.
         level = with_the_miles(vector, position, arrival.platform_ft, arrival.final_nm, min(feet, cleared))
         if vector.altitude_ft < level and level > cleared - STEP_DOWN_FT:
@@ -1444,8 +1458,10 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     if vector.heading_true is not None:
         heading = round(((vector.heading_true + variation) % 360) / 5) * 5 % 360 or 360
         current = raw.get("heading_mag", heading)
-        # A further descent on the leg it is flying: the heading it has is not said again.
-        if not (step and heading == arrival.heading):
+        # A further descent on the leg it is flying: the heading it has is not said again, and is not changed. (A
+        # leg slanting in to final is worked out afresh at every look, as a base leg square to it once the aircraft
+        # is on one: said with a descent, that turned the aircraft away from final and back.)
+        if not (step and arrival.heading is not None):
             if abs((heading - current + 180) % 360 - 180) < 8:
                 parts.append(f"fly heading {say.heading(heading)}")  # already pointing that way
             else:
