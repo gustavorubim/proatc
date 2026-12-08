@@ -383,6 +383,37 @@ def _say_now(line: str) -> None:
     print(line, flush=True)
 
 
+def cmd_bench_real(config, path: str, show: str | None = None, dump: str | None = None, descent: float | None = None) -> int:
+    """The engine's flights of given city pairs beside real ones (`realcheck.py`). `show`: one pair's radio work.
+    `descent`: the model pilot's rate down below 10,000 ft, in place of a jet's."""
+    from . import flown, realcheck
+    from .flights import shared_data
+    from .navdata import AirportDB
+
+    sys.stdout.reconfigure(errors="replace")
+    db = AirportDB.open(config.sim.xplane_path)
+    source, cases = realcheck.load_cases(path)
+    if show:
+        wanted = [case for case in cases if show.lower() in (case.get("label") or f"{case['origin']}-{case['dest']}").lower()]
+        if not wanted:
+            print(f"no case named like '{show}' in {path}")
+            return 1
+        shared = shared_data(db)
+        for case in wanted:
+            for seed in case.get("seeds", (1, 2, 3)):
+                record, said = realcheck.fly_case(db, shared, case, seed, descent)
+                print(f"--- {record['label']}, seed {seed}")
+                print("\n".join(line for line in said if not line.startswith(("clearance", "push", "taxi"))))
+                print(flown.measures_summary([record]))
+        return 0
+    records = realcheck.fly_cases(db, cases, progress=_say_now, low_fpm=descent)
+    print(realcheck.summary(source, cases, records))
+    if dump:
+        flown.dump(records, dump)
+        print(f"one line a flight written to {dump}")
+    return 0
+
+
 def cmd_verify_data(config, count: int) -> int:
     from .navdata import AirportDB
     from .verify import pick_airports, sweep
@@ -403,13 +434,16 @@ def cmd_verify_flights(
     asks: bool = False,
     stream: int = 0,
     stars: bool = False,
+    aircraft: str = "A20N",
+    dump: str | None = None,
+    against: str | None = None,
 ) -> int:
     from .flights import fly, pick_flights, shared_data, sweep_flights
     from .navdata import AirportDB
 
     db = AirportDB.open(config.sim.xplane_path)
     if full or mistakes is not None:
-        return _verify_full(db, count, show, mistakes, seed, asks, stream, stars)
+        return _verify_full(db, count, show, mistakes, seed, asks, stream, stars, aircraft, dump, against)
     if show:
         problems, said = fly(db, shared_data(db), *show.upper().split("-")[:2])
         print("\n".join(said))
@@ -422,36 +456,51 @@ def cmd_verify_flights(
 
 def _verify_full(
     db, count: int, show: str | None, mistakes: int | None = None, seed: int = 1, asks: bool = False, stream: int = 0,
-    stars: bool = False,
+    stars: bool = False, aircraft: str = "A20N", dump: str | None = None, against: str | None = None,
 ) -> int:  # fmt: skip
     """Gate to gate: clearance, taxi, takeoff, the climb, the cruise, the approach, landing and taxi to a stand.
     `mistakes`: by a pilot who makes one or two mistakes a flight, chosen from this seed. `seed`: the engine's, which
     decides what differs between two flights of the same pair (where the arrival is slowed, how long its final is). `asks`: by a pilot who also asks for a short approach
     and for normal speed, once each. `stream`: with this many other aircraft kept on final for the landing runway. `stars`: filing an
-    arrival (STAR) where the destination has one from the flight's side, and flying it as published."""
+    arrival (STAR) where the destination has one from the flight's side, and flying it as published. `aircraft`: the
+    type the flights say they are ("mixed": one of several for each). `dump`: a file to write one line a flight to.
+    `against`: such a file from an earlier sweep of the same flights, to compare with flight by flight."""
     from functools import partial
 
-    from .flights import fly_full, full_summary, pick_flights, shared_data, sweep_full
+    from . import flown
+    from .flights import fly_recorded, full_summary, pick_flights, shared_data, sweep_full
     from .mistakes import fly_mistaken, mistakes_summary
 
     sys.stdout.reconfigure(errors="replace")  # station names in any language, to a console that may not have them
     fly = (
-        partial(fly_full, seed=seed, asks=asks, stream=stream, stars=stars)
+        partial(fly_recorded, seed=seed, asks=asks, stream=stream, stars=stars, aircraft=aircraft)
         if mistakes is None
         else partial(fly_mistaken, seed=mistakes)
     )
     if show:
-        problems, said = fly(db, shared_data(db), *show.upper().split("-")[:2])
+        problems, said, *record = fly(db, shared_data(db), *show.upper().split("-")[:2])
         print("\n".join(said))
         print("problems:" if problems else "problems: none")
         for kind, detail in problems:
             print(f"  {kind}: {detail}")
+        if record and record[0].get("landed"):
+            print(flown.measures_summary(record))
+            for level in record[0].get("levels", ()):
+                print(f"  level at {level[0]:,.0f} ft for {level[3]} s, from {level[1]:.0f} to {level[2]:.0f} miles to fly")
         return 1 if problems else 0
     # Both ends need a tower: the flight starts and ends on the ground, with someone to talk to there.
-    results, seconds = sweep_full(db, pick_flights(db, count, towered=True), progress=_say_now, fly=fly)
+    records: list[dict] = []
+    results, seconds = sweep_full(db, pick_flights(db, count, towered=True), progress=_say_now, fly=fly, records=records)
     print(full_summary(results, seconds))
     if mistakes is not None:
         print(mistakes_summary(results))
+    else:
+        print(flown.measures_summary(records))
+    if dump:
+        flown.dump(records, dump)
+        print(f"one line a flight written to {dump}")
+    if against:
+        print(flown.against(records, flown.load(against)))
     return 1 if any(problems for _, problems, _ in results) else 0
 
 
@@ -600,6 +649,15 @@ def main() -> int:
         "bench-off-script", help="measure how off-script calls are understood, with the second reading (uses the model)"
     )
     sub.add_parser("bench-intents", help="measure how well the language model understands a fixed set of calls (uses the model)")
+    real_check = sub.add_parser(
+        "bench-real", help="fly given city pairs and set the engine's flights beside real ones (needs a file of your own)"
+    )
+    real_check.add_argument("file", help="the city pairs and what real flights of each did (JSON: see realcheck.py)")
+    real_check.add_argument("--show", metavar="LABEL", help="print the radio work of the pairs whose label contains this")
+    real_check.add_argument("--dump", metavar="FILE", help="write one line a flight (measures, findings)")
+    real_check.add_argument(
+        "--descent", type=float, metavar="FPM", help="the model pilot's rate down below 10,000 ft (1500; the sweeps' pilot: 2500)"
+    )
     verify = sub.add_parser("verify-data", help="run the engine over many real airports of this X-Plane and report problems")
     verify.add_argument("--airports", type=int, default=300)
     flights = sub.add_parser("verify-flights", help="fly whole flights between real airports worldwide and report what broke")
@@ -625,8 +683,19 @@ def main() -> int:
         help="with --full: N other aircraft are kept on final for the landing runway while the flight is vectored in",
     )  # fmt: skip
     flights.add_argument(
-        "--stars", action="store_true",
+        "--stars",
+        action="store_true",
         help="with --full: the flights file an arrival (STAR) where the destination has one, and fly it as published",
+    )
+    flights.add_argument(
+        "--aircraft",
+        default="A20N",
+        metavar="TYPE",
+        help="with --full: the ICAO type the flights say they are (default A20N), or 'mixed' for one of several each",
+    )
+    flights.add_argument("--dump", metavar="FILE", help="with --full: write one line a flight (problems, measures, findings)")
+    flights.add_argument(
+        "--against", metavar="FILE", help="with --full: compare flight by flight with the --dump of an earlier sweep",
     )  # fmt: skip
     real = sub.add_parser("traffic", help="real-world traffic: save a few minutes of it, or look at a saved feed")
     real_sub = real.add_subparsers(dest="action", required=True)
@@ -697,8 +766,11 @@ def main() -> int:
             return 0 if right >= total * 0.9 else 1
         if args.command == "verify-flights":
             return cmd_verify_flights(
-                config, args.flights, args.show, args.full, args.mistakes, args.seed, args.asks, args.stream, args.stars
-            )
+                config, args.flights, args.show, args.full, args.mistakes, args.seed, args.asks, args.stream, args.stars,
+                args.aircraft, args.dump, args.against,
+            )  # fmt: skip
+        if args.command == "bench-real":
+            return cmd_bench_real(config, args.file, args.show, args.dump, args.descent)
         if args.command == "verify-data":
             return cmd_verify_data(config, args.airports)
         if args.command == "airport":

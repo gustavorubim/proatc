@@ -27,7 +27,7 @@ import zlib
 from collections import Counter
 from dataclasses import dataclass
 
-from . import ifr, restrictions, vfr
+from . import flown, ifr, restrictions, vfr
 from . import phraseology as say
 from .airways import open_airways
 from .atis import Issue
@@ -264,6 +264,16 @@ RECENT = 5  # lines of radio work given with a problem
 JOIN_NM = 8  # flying an approach from its initial fix, the pilot joins final this far out
 # Winds a flight may have, (from, knots): light, a strong crosswind for most runways, a tailwind for others.
 WINDS = ((270, 9), (90, 14), (200, 30), (330, 22), (45, 18), (160, 25))
+AIRCRAFT = "A20N"  # the type every flight says it is, unless told otherwise
+DESCENT_FPM = 2500.0  # the model pilot comes down at this rate: at once, and as steeply as an airliner can
+# ...and the rate a jet comes down at below 10,000 ft, at 250 knots or less, when nothing hurries it. The sweeps keep
+# the steep one, which reaches every level early and so meets the floors first; beside real flights (`realcheck.py`)
+# the pilot flies this one, or it would wait level at every step where a real aircraft is still coming down.
+JET_LOW_FPM = 1500.0
+# `--aircraft mixed`: one of these for each flight, by its city pair, so the rules that read the type (the runway
+# an aircraft needs, its stand) meet a heavy, a new narrowbody, a turboprop, a business jet and a light single. The
+# model aircraft flies the same whatever it says it is: only what the controllers are told changes.
+MIXED_AIRCRAFT = ("A20N", "B77W", "B38M", "AT76", "C25C", "C172")
 # Events by which a controller says the pilot did something wrong. A pilot that does as told should hear none.
 COMPLAINTS = ("readback_missed", "readback_incomplete", "level_bust", "heading_not_flown", "off_route",
               "runway_incursion", "low_altitude", "restriction_missed")  # fmt: skip
@@ -363,9 +373,16 @@ class GateToGate:
 
     def __init__(
         self, db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, seed: int = 1, asks: bool = False,
-        stream: int = 0, stars: bool = False,
+        stream: int = 0, stars: bool = False, aircraft: str = AIRCRAFT, cruise: int | None = None,
+        route: list[str] | None = None, wind: tuple[float, float] | None = None, low_fpm: float = DESCENT_FPM,
     ):  # fmt: skip
+        """`aircraft`: the ICAO type the flight says it is ("mixed": one of several, by the city pair). `cruise`,
+        `route` ([first waypoint, arrival]) and `wind` ((from, knots), the same for the whole flight) fly one given
+        flight instead of the sweep's own: `proatc bench-real`. `low_fpm`: the rate down below 10,000 ft."""
         self.db = db
+        self.low_fpm = low_fpm
+        pair = f"{origin_ident}-{destination_ident}"
+        self.aircraft = MIXED_AIRCRAFT[zlib.crc32(pair.encode()) % len(MIXED_AIRCRAFT)] if aircraft == "mixed" else aircraft
         # A flight that files an arrival (STAR) where the destination has one from its side, and flies it as
         # published, to the runway it is told to expect, until it is given a heading.
         self.stars, self.star_seen = stars, None
@@ -379,10 +396,15 @@ class GateToGate:
         # and where the arrival is slowed down. The same seed flies the same flight.
         self.engine = Engine(db, seed=seed, clock=lambda: self.t, **shared)
         self.total = distance_nm(self.origin.lat, self.origin.lon, self.destination.lat, self.destination.lon)
-        self.cruise = 36000 if self.total > 300 else 24000 if self.total > 160 else 12000
-        route = self._star_route() if stars else []
+        self.cruise = cruise or (36000 if self.total > 300 else 24000 if self.total > 160 else 12000)
+        route = list(route) if route else self._star_route() if stars else []
+        self.stars = self.stars or bool(route)  # a route given is an arrival filed
+        self.filed = route
         self.engine.set_plan(FlightPlan(origin_ident, destination_ident, route, self.cruise, star=route[1] if route else None))
         self.first_weather, self.second_weather = _weathers(origin_ident, destination_ident)
+        if wind is not None:
+            given = Weather(wind_dir_true=wind[0], wind_kt=wind[1], clouds=[Cloud(0.4, 3500)], qnh_hpa=1009)
+            self.first_weather, self.second_weather = given, None
         self.problems: list[tuple[str, str]] = []
         self.said: list[str] = []
         self.stage, self.stage_since = "clearance", 0.0  # what the pilot is doing: see _next_call
@@ -416,6 +438,14 @@ class GateToGate:
         self.arrival_nm = 0.0
         self.stopped_at: float | None = None  # when the landing roll ended
         self.seen_kinds: set[tuple[str, str]] = set()
+        # What the flight looked like, for the measures (`flown.py`): none of it changes what the pilot does.
+        self.track: list[tuple[float, float, float]] = []  # (seconds, feet, miles flown) while airborne
+        self.flown_nm = 0.0
+        self.descents: list[tuple[str, float, float]] = []  # (kind of station, feet when said, level given)
+        self.joined: tuple[float, float] | None = None  # (miles out, feet) where final was joined
+        self.above_path_ft: float | None = None  # above a three degree path when cleared for the approach
+        self.high_said = 0  # "you appear well above the glide path"
+        self.landed = False
         self.plane = self._parked_at_origin()
         self.watch = ReplyWatch(self.engine, self.problem, self._ground_airport)  # between the pilot and the controllers
 
@@ -556,7 +586,7 @@ class GateToGate:
             "tail_number": "N123AB", "lat": plane.lat, "lon": plane.lon, "on_ground": int(plane.on_ground),
             "elevation_m": plane.feet * 0.3048, "agl_m": max(plane.feet - self._ground_elevation(), 0.0) * 0.3048,
             "groundspeed_ms": plane.knots / 1.944, "heading_true": plane.heading, "heading_mag": plane.heading,
-            "ias_kt": plane.knots if plane.on_ground else self._ias(), "vs_fpm": plane.vs_fpm, "aircraft_type": "A20N",
+            "ias_kt": plane.knots if plane.on_ground else self._ias(), "vs_fpm": plane.vs_fpm, "aircraft_type": self.aircraft,
             "zulu_seconds": 43200.0 + self.t,
         }  # fmt: skip
         if self.khz:
@@ -708,6 +738,8 @@ class GateToGate:
             self.problem("reads wrong", reply.text)
         if reply.event in COMPLAINTS:
             self.problem(f"controller says the pilot erred ({reply.event})", reply.text)
+        if reply.event == "high_on_approach":
+            self.high_said += 1
         if reply.correction:
             self.problem("a correct readback is refused", reply.text)
             flight.pending = None
@@ -739,7 +771,10 @@ class GateToGate:
             self._approach_words(station, text)
         if "altitude" in expect:
             self._check_altitude(float(expect["altitude"]), text)
-            self.cleared = float(expect["altitude"])
+            given, held = float(expect["altitude"]), self.cleared if self.cleared is not None else plane.feet
+            if not plane.on_ground and self.engine.flight.has_been_airborne and given < min(held, plane.feet) - 100:
+                self.descents.append((station.kind, plane.feet, given))
+            self.cleared = given
         # A speed limit at a waypoint ("speed two five zero knots or less at Kelto", "cross Haven at two five zero
         # knots or less") is flown from where it is said: slow early, never fast at the waypoint.
         said = (
@@ -850,6 +885,7 @@ class GateToGate:
         joins = position.along_nm if angle < 5 else position.along_nm - position.cross_nm / math.tan(math.radians(angle))
         feet = min(self.cleared or self.plane.feet, self.plane.feet)
         above = feet - self.destination.elev_ft - max(joins, 0.0) * GLIDE_FT_PER_NM
+        self.above_path_ft = above
         if joins < 4 or above > 1000:
             self.problem("intercept too close or too high", f"joins final {joins:.1f} NM out, {above:,.0f} ft above the path")
 
@@ -1331,12 +1367,20 @@ class GateToGate:
         plane.knots = min(480.0, self._ias() * (1 + plane.feet / 1000 * 0.017))
         miles = plane.knots * step / 3600
         plane.lat, plane.lon = _moved(plane.lat, plane.lon, plane.heading, miles)
+        self.flown_nm += miles
+        if self.lateral[0] == "final" and self.joined is None:
+            position = self._final_position()
+            if position is not None:
+                self.joined = (position.along_nm, plane.feet)
         target = self._target_feet()
         climbing = 2500.0 if plane.feet < 10000 else 1800.0
-        descending = 1500.0 if self.lateral[0] == "final" else 2500.0  # no more than a stable approach allows
+        descending = self.low_fpm if plane.feet < 10000 else DESCENT_FPM
+        if self.lateral[0] == "final":
+            descending = min(descending, 1500.0)  # no more than a stable approach allows
         change = max(-descending * step / 60, min(climbing * step / 60, target - plane.feet))
         plane.feet += change
         plane.vs_fpm = change * 60 / step
+        self.track.append((self.t, plane.feet, self.flown_nm))
         if plane.feet - self._ground_elevation() < 0:
             self.problem("flown into the ground", f"{plane.feet:,.0f} ft, as cleared", stop=True)
         if self.stage == "arrival":
@@ -1398,8 +1442,33 @@ class GateToGate:
         plane.heading, plane.feet, plane.on_ground, plane.vs_fpm = course, self.destination.elev_ft, True, 0.0
         plane.knots = LANDING_KT - 10
         self.lateral = ("hold", None)
+        self.landed = True
         self.note("pilot", f"landed runway {runway}")
         self.set_stage("landing roll")
+
+    # ---- what the flight looked like --------------------------------------------------------------------------------
+
+    def record(self) -> dict:
+        """The flight in one line: its problems by kind and, when it landed, its measures and findings (`flown.py`)."""
+        found = {
+            "flight": f"{self.origin.ident}-{self.destination.ident}", "aircraft": self.aircraft, "cruise": self.cruise,
+            "problems": sorted({kind for kind, _ in self.problems}), "landed": self.landed,
+        }  # fmt: skip
+        if self.filed:
+            found["arrival"] = self.filed[1]
+        if not self.landed:
+            return found
+        found.update(flown.measure(self.track, self.cruise, self.destination.elev_ft))
+        found["clearances"] = len(self.descents)
+        found["from_approach"] = sum(1 for kind, _, _ in self.descents if kind != "center")
+        found["runway"] = self.landing_runway
+        if self.joined is not None:
+            found["final_nm"], found["join_ft"] = round(self.joined[0], 1), round(self.joined[1] - self.destination.elev_ft)
+        if self.above_path_ft is not None:
+            found["above_path_ft"] = round(self.above_path_ft)
+        found["high_said"] = self.high_said
+        found["findings"] = flown.findings(found)
+        return found
 
 
 TURN_PAD_NM = 0.08  # where the pilot turns round at the end of a backtrack: 150 m in from the threshold
@@ -1413,11 +1482,19 @@ def fly_full(
     return GateToGate(db, shared, origin_ident, destination_ident, seed, asks, stream, stars).run()
 
 
+def fly_recorded(db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, **how) -> tuple[list, list[str], dict]:
+    """`fly_full`, and the flight's record with it: (problems, radio work, record). `how` is what `GateToGate` takes."""
+    flight = GateToGate(db, shared, origin_ident, destination_ident, **how)
+    problems, said = flight.run()
+    return problems, said, flight.record()
+
+
 def sweep_full(
-    db: AirportDB, pairs: list[tuple[str, str]], progress=None, fly=None
+    db: AirportDB, pairs: list[tuple[str, str]], progress=None, fly=None, records: list[dict] | None = None
 ) -> tuple[list[tuple[str, list, list]], float]:
     """Fly each pair gate to gate. Returns ([(flight, problems, radio work)], seconds). `fly` flies one flight:
-    `fly_full`, or `mistakes.fly_mistaken` for a pilot who makes mistakes."""
+    `fly_full`, `fly_recorded`, or `mistakes.fly_mistaken` for a pilot who makes mistakes. `records` is filled with
+    one record a flight (`GateToGate.record`; the problems alone from a `fly` that gives no record)."""
     shared = shared_data(db)
     started = time.perf_counter()
     results = []
@@ -1425,8 +1502,11 @@ def sweep_full(
         if progress and number and number % PROGRESS_EVERY == 0:
             failed = sum(1 for _, problems, _ in results if problems)
             progress(how_far(number, len(pairs), failed, time.perf_counter() - started))
-        problems, said = (fly or fly_full)(db, shared, origin, destination)
+        problems, said, *record = (fly or fly_full)(db, shared, origin, destination)
         results.append((f"{origin}-{destination}", problems, said))
+        if records is not None:
+            kinds = sorted({kind for kind, _ in problems})
+            records.append(record[0] if record else {"flight": f"{origin}-{destination}", "problems": kinds})
     return results, time.perf_counter() - started
 
 

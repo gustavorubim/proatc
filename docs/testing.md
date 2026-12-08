@@ -64,6 +64,7 @@ The "CI passed" job prints whether macOS was checked. Have it back as soon as th
 | Flights across a made-up world | `tests/test_world.py` | Whole flights are handed all the way to their destination, through zigzag boundaries, shared frequencies, cities with several airports, airports without approach, a coverage hole and an ocean | That the sim's real data has no surprise of another kind |
 | Real flights worldwide | `proatc verify-flights` | The same, between hundreds of real airport pairs on this machine's X-Plane data | Needs X-Plane; not in CI |
 | Gate to gate | `tests/test_world_full.py`, `proatc verify-flights --full` | Whole flights from stand to stand: clearance, taxi and crossings, takeoff, vectors to final, landing, the taxi in, every call from the suggested ones | That a person flies like the model pilot does |
+| What a flight looked like | `tests/test_flown.py`, `proatc verify-flights --full` (`--dump`, `--against`), `proatc bench-real` | Each flight that landed is measured on its way down (descent clearances, level-offs, heights by the miles to fly, where final was joined); two sweeps are compared flight by flight; the engine's flights are set beside real ones of the same city pairs | A finding is a flight to read, not a fault; the model pilot comes down faster than an airliner |
 | A pilot who makes mistakes | `tests/test_mistakes.py`, `proatc verify-flights --mistakes` | A wrong frequency, a missed hand-off, a faulty readback or a call out of order is put right by what the controller says, and the flight still reaches its stand | Two people's mistakes are not alike: it makes eleven kinds |
 | Datalink | `tests/test_datalink.py`, `tests/test_datalink_aircraft.py`, `tests/test_certificate.py` | What an aircraft may ask, the written answers, wilco and unable, a hand-off written and followed in the timed radio; the server answers only the aircraft; the X-Plane script against stand-in datarefs; the hosts file keeps everything else in it; the ToLiss's https answered with a certificate for Hoppie's names only, an untrusting aircraft noticed; on Windows, the authority trusted and taken out again in a store of the test's own, another program's left alone | That the Zibo and the ToLiss accept the wording, and that the ToLiss (WinHTTP) accepts the certificate: only a flight with each shows it. The administrator's step itself (hosts file and Windows' trusted authorities) runs only when a person presses Connect |
 | Datalink, hardened | `tests/test_datalink_protocol.py`, `tests/test_datalink_requests.py`, `tests/test_datalink_flights.py`, `tests/test_datalink_server.py` | Thousands of random requests, sensible and not, are each answered with messages the Zibo's script can read, numbered after the last; a station name, a message number or a weather request cannot break a message; the standard CPDLC downlink messages are each read as the request they are, or as none, and answered once; every golden line is written in figures; whole flights across the made-up world are worked by text, logged on to every centre, every written level and hand-off wilco'd with nothing left waiting; every airport gives its clearance by CPDLC and by telex, or says plainly it cannot; many aircraft at once lose no message, an idle or half-sent connection holds up nobody, nonsense on the secure port is not taken for a refused certificate, TLS older than 1.2 is refused | The same as above: the aircraft's own acceptance of each wording is shown only in a flight |
@@ -79,7 +80,7 @@ The "CI passed" job prints whether macOS was checked. Have it back as soon as th
 | Timing tests | `tests/test_session_timing.py`, `tests/sim.py` | The session's job loop, the ATIS broadcaster and the second radio, run together: hand-offs, readbacks and tuning end right when they overlap | Real audio devices, a real sim's tuning delays |
 | Log replay | `proatc replay flight-….json` | A saved flight gives the same answers again, or shows exactly which changed | Timing closer than the twenty-second trace |
 | Kept flights | `proatc journals check` | Real flights kept on this machine still go the way a person last accepted | Needs X-Plane and kept journals; not in CI |
-| Benchmarks | `proatc bench-speech`, `proatc bench-intents` | Numbers for hearing and understanding, to compare before and after a change | How well it hears a real person |
+| Benchmarks | `proatc bench-speech`, `proatc bench-intents`, `proatc bench-real` | Numbers for hearing and understanding, and for how a flight comes down beside real ones, to compare before and after a change | How well it hears a real person; `bench-real` needs X-Plane and a file of real figures of your own |
 | App tests | `npm run test` | The window's state for each engine message; launcher and updater decisions | The window itself |
 | Start-up bar | `tests/test_startup.py`, `src/renderer/src/loading.test.ts`, `StartupProgress.test.tsx` | The percentage follows the real steps of start-up and the bytes of each download within them (the first run's libraries, the airport index, both speech models), never goes back, and says nothing of what is loading; those lines go to the engine's log and the journal; a failed start is said in plain words | How smoothly a real first run moves on a slow line: the speech-to-text download was checked once against the hub with a small model |
 | Window layouts | `src/renderer/src/layout.test.ts`, `FlightStrip.test.tsx`, `Settings.test.tsx`, `store.test.ts` | The controllers of the flight are listed in order (left, tuned, told to call next) and start again with a new flight; the flight strip shows what the plan and the clearances have given, and what must not be missed at its head; the layout chosen in the settings is kept | How either layout looks: that is checked by eye, on pictures of the built window |
@@ -404,6 +405,55 @@ The first model pilot hid faults: it took the approach and the runway from the e
 
 What was left before backtracks (on 300 flights, before the review fixes): 40 flights from or to an airport whose taxiways reach the runway in use only along a runway (cleared as a backtrack since 0.18); 14 arrivals over high ground (the Andes, the Himalaya, the Alps) where, with only the sector altitude to vector by, final is joined too high to land; 3 stands that no taxiway comes within 300 metres of. Not modelled by the pilot: holds, circling (it is put on the circling runway's threshold), missed approaches, STAR speed restrictions, wind drift and other traffic.
 
+### What a flight looked like: measures and findings
+
+A problem says a flight could not be completed. It says nothing about a flight that could: one held level for ten minutes on its way down, or given a descent every six miles, passed like any other. So the gate-to-gate sweep also measures every flight that landed (`flown.py`), the way real flights were measured, by the miles the aircraft then still had to fly:
+
+- how many descent clearances it was given, and how many of them by approach;
+- level flight of a minute or more on the way down (below the cruise, and ending more than 8 miles before touchdown: the altitude final is joined at is not a level-off), how many and for how long, and those of them in the last 50 miles;
+- where the cruise was left, and the height above the airport with 60, 40, 30 and 20 miles to fly;
+- where final was joined and how high.
+
+It prints the medians after the problems, and then the **findings**: flights that landed and are worth reading all the same. A flight is one when it levelled off three times or more, flew level for ten minutes or more, was given nine descents or more, joined final more than 20 miles out, was cleared for the approach 500 ft or more above a three degree path (1,000 ft is a problem), or was told "you appear well above the glide path". A finding is not a problem and does not change the command's result.
+
+```bash
+uv run proatc verify-flights --full --flights 1000 --dump before.jsonl          # one line a flight
+uv run proatc verify-flights --full --flights 1000 --against before.jsonl      # after a change: flight by flight
+uv run proatc verify-flights --full --flights 300 --aircraft mixed             # not every flight an A320neo
+uv run proatc verify-flights --full --show KMIA-KTPA                           # one flight, with its level-offs
+```
+
+`--dump` writes each flight's problems by kind, its measures and its findings (with `--mistakes`, the problems alone: that pilot's flights are not measured). `--against` compares a sweep with such a file from an earlier one of the same flights: which flights have a problem now and had none, which had one and have none, which have another, and how each measure moved over the flights that landed in both. A count of problems that stays the same can hide ten flights fixed and ten broken; this shows them. Every sweep says it is an Airbus A320neo; `--aircraft` gives another type, and `--aircraft mixed` gives each flight one of six by its city pair (a heavy, a 737 MAX, a turboprop, a business jet, a light single), so that the rules that read the type (the runway an aircraft needs, its stand) are flown with more than one. The model aircraft flies the same whatever it says it is.
+
+0.43.1, `verify-flights --full --flights 1000` (42 flights with a problem; the 982 that landed):
+
+| Measure | Median (middle half) |
+|---|---|
+| Descent clearances | 4 (4 to 7) |
+| of which from approach | 0 (0 to 4) |
+| Level-offs of a minute or more on the way down | 3 (2 to 3) |
+| Seconds level on the way down | 678 (464 to 832) |
+| Level-offs in the last 50 miles to fly | 2 (1 to 2) |
+| Seconds level in the last 50 miles | 526 (368 to 680) |
+| Cruise left, miles to fly | 144 (130 to 159) |
+| Ft above the airport, 60 miles to fly | 8,986 (7,590 to 12,339) |
+| 40 miles to fly | 6,627 (3,587 to 8,272) |
+| 30 miles to fly | 3,209 (3,000 to 6,829) |
+| 20 miles to fly | 3,000 (2,980 to 3,475) |
+| Final joined, miles out | 11.5 (11.1 to 13.7) |
+| Ft above the airport where final was joined | 3,000 (2,692 to 3,000) |
+
+Findings: 590 flights level for ten minutes or more, 547 levelled off three times or more, 64 joined final more than 20 miles out, 10 were given nine descents or more, 8 were told they were well above the glide path, 5 were cleared for the approach 500 ft or more above it. With `--stars --seed 1` the figures are within a few of these.
+
+The first thing they showed, on the day they were added: across the world, half of the flights are at the altitude final is joined at with 30 miles still to fly, and stay there. Real arrivals are 7,700 ft above the airport at that point. Two things do it, and only one is the engine's:
+
+- At an airport with no approach controller (half of the sweep's destinations), the centre hands the flight to the tower 25 miles out and the model pilot flies its own way onto final from there, at the altitude it will join at. That is the pilot.
+- At an airport with one (488 of the 982 flights), the flight is 4,200 ft above the airport with 30 miles to fly and 3,000 ft with 20. It is the altitude that comes with a heading: the first one is given 30 miles out, and the leg's altitude with it, however many miles the leg is (LRIS to EDHI: 3,000 ft from 33 miles to fly to 9, seven minutes level). That is the engine.
+
+No sweep had counted either, because the flight lands.
+
+The sweeps' pilot starts down at once at 2,500 ft a minute and keeps that rate to the ground: below 10,000 ft, at 250 knots, that is about twice as steep as a jet comes down. It reaches each level early, which is what a sweep wants (it meets the floors first), and then waits there, so its level-offs are more and longer than a person's would be. The sweep's figures compare one version with another. For the engine beside real flights there is `proatc bench-real` (under "Benchmarks"), whose pilot comes down as a jet does.
+
 ### A pilot who makes mistakes
 
 `--mistakes` flies the same gate-to-gate flights with a pilot who makes one or two mistakes in each, then does what the controller says (`mistakes.MistakenPilot`). The flight must still reach its stand. The mistakes:
@@ -602,6 +652,40 @@ The two voice engines, compared on 0.9 (same machine; `proatc bench-speech --eng
 Phonon made 1 of 16 calls more slowly than it is spoken, on a 24-thread processor: on a slower one its speech may break up. Nobody has listened to either result: the clarity figures are speech recognition hearing the voices back.
 
 Run the relevant one before and after changing `stt.py`, the recognition prompt, `intents.py` or the default model, and put both results in the pull request.
+
+### The engine's flights beside real ones
+
+`proatc bench-real <file>` flies given city pairs gate to gate with the model pilot, measures each flight as the sweep does (see "What a flight looked like"), and prints every measure beside the same one of real flights of that pair: the engine's median, the real one, the difference, and the pairs furthest out. The pairs furthest out are the ones to read: `--show <label>` prints their radio work.
+
+The sweeps prove that a flight can be completed. They cannot show that it was flown like a real one: the four arrival faults fixed in 0.43.0 (a final joined at 9,000 ft on a 29 mile final among them) had passed every sweep for many releases, and were found only by setting the engine beside real arrivals. This command is that comparison, kept.
+
+Its pilot is the sweeps' pilot with one difference: below 10,000 ft it comes down at 1,500 ft a minute, as a jet does at 250 knots, not at the sweeps' 2,500 (`--descent 2500` flies that one). At 2,500 it is level at every step, waiting for the next, where a real aircraft is still coming down, and the comparison would blame the engine for the pilot.
+
+The file is your own. It is not part of the app and nothing here downloads or ships flight data: it holds the pairs to fly (origin, destination, cruise level, the arrival to file, the wind) and, for each, the medians of real flights, from wherever you measured them. `realcheck.py` describes it. A pair with no real figures is flown and measured, and compared with nothing.
+
+0.43.1, 28 city pairs in the United States (84 flights by the model pilot, all landed) beside 222 real jet arrivals of the same pairs that landed the same way (ADS-B, one day). A median for each pair, then the median over the pairs, with the middle half in brackets:
+
+| Measure | Engine | Real | Engine minus real |
+|---|---|---|---|
+| Descent clearances | 6 (5 to 8) | not known from a track | |
+| of which from approach | 4 (3 to 5) | | |
+| Level-offs of a minute or more on the way down | 2 (1 to 3) | 1 (0 to 2) | +1 (0 to 2) |
+| Seconds level on the way down | 418 (252 to 552) | 112 (30 to 234) | +219 (100 to 424) |
+| Level-offs in the last 50 miles to fly | 1 (1 to 1) | 1 (0 to 1) | 0 (0 to 1) |
+| Seconds level in the last 50 miles | 154 (112 to 380) | 66 (0 to 112) | +100 (36 to 312) |
+| Cruise left, miles to fly | 116 (95 to 147) | 100 (91 to 177) | -2 (-19 to 14) |
+| Ft above the airport, 60 miles to fly | 12,979 | 14,576 | -2,219 (-3,633 to 266) |
+| 40 miles to fly | 9,689 | 10,217 | -809 (-2,785 to 595) |
+| 30 miles to fly | 7,484 | 7,742 | -72 (-1,851 to 804) |
+| 20 miles to fly | 5,000 | 5,686 | -573 (-1,811 to 118) |
+| Final joined, miles out | 9.7 (8.7 to 13.0) | 10.2 (7.7 to 12.8) | +0.2 (-3.0 to 3.1) |
+| Ft above the airport where final was joined | 2,355 | 2,562 | -475 (-862 to 75) |
+
+What it shows. On these pairs, which all file an arrival into a large airport, the path is close to the real one: the cruise is left within a few miles of where real flights leave it, the heights from 40 miles in are within a few hundred feet, final is as long. The way down is not as smooth: the engine's flight is level for seven minutes where a real one is for two. About half of that is one long hold at the level the centre hands the flight to approach at, which this pilot reaches long before the hand-off because it starts down the moment a descent is given; the rest is a minute or two at a time at the steps below it. 32 of the 84 flights levelled off three times or more, 19 were level for ten minutes or more. That is the next thing to change, and this table is what the change is measured against.
+
+The same flights by the sweeps' pilot (`--descent 2500`): three level-offs a flight (2 to 4) and two in the last 50 miles (1 to 3), 506 seconds level. The difference between the two is the pilot, not the engine, which is why this command does not fly that one.
+
+Run it before and after a change to the descent, the hand-off to approach, the vectors or the length of final, and put both in the pull request. It takes about four minutes for 28 pairs.
 
 ## Releasing
 
