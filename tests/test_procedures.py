@@ -306,6 +306,11 @@ def test_an_rnav_approach_is_flown_from_its_initial_fix_not_vectored(tmp_path):
     assert cleared.expect == {"altitude": 4000, "runway": "27"}
     arrival = engine.flight.arrival
     assert (arrival.stage, arrival.via, engine.flight.direct_to) == ("procedure", "IAFNE", "IAFNE")
+    # The way in approach keeps (for the journal) is the published one: direct to the fix, then the approach's legs.
+    plan = arrival.plan
+    assert plan.stage == "procedure" and [leg.kind for leg in plan.legs] == ["direct", "approach", "approach", "approach"]
+    assert [leg.end for leg in plan.legs] == [(51.2, 5.75), (51.0, 5.65), (51.0, 5.5), arrival.threshold]
+    assert plan.legs[0].start == (inbound["lat"], inbound["lon"]) and 40 < plan.to_run_nm < 44
     engine.flight.pending = None
     assert engine.tick(approach, WESTERLY, at(51.2, 5.75, feet=4000, heading=200)) is None  # no vectors on the way
     assert "Established" in [item["label"] for item in engine.suggestions(approach, WESTERLY, inbound)]

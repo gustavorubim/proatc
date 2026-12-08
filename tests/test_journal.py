@@ -3,20 +3,23 @@
 import json
 import sys
 import threading
+from dataclasses import replace
 
 import httpx
 import pytest
 
+from proatc import arrivalplan, flightlog
 from proatc import config as config_module
-from proatc import flightlog
 from proatc.atis import AtisBook
 from proatc.config import Config
 from proatc.engine import Engine
 from proatc.flightlog import FlightLog
 from proatc.flightplan import FlightPlan, PlanError, fetch_simbrief
+from proatc.ifr import Arrival
 from proatc.intents import Intent
 from proatc.procedures import parse_cifp
 from proatc.replay import load, replay, snapshot
+from proatc.vectors import place
 from proatc.voice_loop import Session
 from tests.test_ifr import ISSUE
 from tests.test_radio_loop import FakeBridge
@@ -102,6 +105,7 @@ def test_the_journal_starts_with_the_session_and_traces_the_flight(tmp_path, mon
     assert len(lines(journal)) == 3  # parked, nothing changed: nothing written
 
     assert "traffic" not in trace["context"]  # real-world traffic is off
+    assert "arrival_plan" not in trace["context"]  # nobody is working it in to land
 
     # Tuned to a frequency nobody answers on, as on the flight that prompted this: the trace shows it.
     session.bridge = FakeBridge({**state, "com1_khz": 118825, "lat": APRON[0] + 0.01})
@@ -281,3 +285,19 @@ def test_an_error_the_session_emits_reaches_the_log_without_the_secrets(tmp_path
     session.emit({"type": "error", "text": f"rejected {KEY} for {USER}"})
     assert USER not in json.dumps(list(session.log.records)) and KEY not in json.dumps(list(session.log.records))
     assert session.log.records[-1]["text"] == "rejected [hidden] for [hidden]"
+
+
+def test_the_trace_has_the_way_in_as_approach_last_worked_it_out(tmp_path, monkeypatch):
+    session, engine, ground, state = session_with_journal(tmp_path, monkeypatch)
+    threshold = (51.0, 5.37)
+    engine.flight.arrival = Arrival("LFXX", "27", "I L S", 3000, 270.0, threshold)
+    assert "arrival_plan" not in session._context()  # no vector has been worked out yet
+    abeam = place(threshold, 270.0, -14, 6, "left")
+    plan = arrivalplan.vectored("27", abeam, threshold, 270.0, 10, "downwind")
+    engine.flight.arrival.plan = replace(plan, made_at=engine.now() - 40)
+    note = session._context()["arrival_plan"]
+    assert note["runway"] == "27" and note["stage"] == "downwind" and note["final_nm"] == 10 and note["age_s"] == 40
+    assert note["to_run_nm"] == round(plan.to_run_nm, 1)
+    assert [(kind, round(miles)) for kind, miles, _, _ in note["legs"]] == [("downwind", 28), ("base", 6), ("final", 14)]
+    assert note["legs"][-1][2:] == [51.0, 5.37]  # the last leg ends at the runway
+    json.dumps(note)  # plain data: it is written as it is

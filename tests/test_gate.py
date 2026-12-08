@@ -370,7 +370,7 @@ def test_an_r_nav_approach_is_never_cleared_below_the_minimum_sector_altitude(wo
     fixes = {"NEARS": (51.0, 5.75), "FARRR": (51.0, 6.45)}  # 14 and 40 miles out on the approach to 27
     engine.navfix = SimpleNamespace(position=lambda fix, lat, lon, within=400: fixes.get(fix), grid_safe_ft=lambda *_: 0)
     for fix, aircraft_lon, expected in (("FARRR", 7.2, 14400), ("NEARS", 6.2, None)):
-        procedure = SimpleNamespace(kind="R", initial_fixes=lambda fix=fix: [(fix, 4000)])
+        procedure = SimpleNamespace(kind="R", initial_fixes=lambda fix=fix: [(fix, 4000)], transitions={}, final=[])
         engine.flight.arrival = ifr.Arrival("LFXX", "27", "R NAV", 2500, 270.0, (51.0, 5.37), procedure=procedure)
         raw = at(51.0, aircraft_lon, feet=22000, heading=270)
         position = locate(raw["lat"], raw["lon"], (51.0, 5.37), 270.0)

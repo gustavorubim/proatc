@@ -199,6 +199,17 @@ def miles_to_run(position: Position, final_nm: float, stage: str | None) -> floa
     return max((turn - position.along_nm) + position.cross_nm + turn, position.distance_nm)
 
 
+def pattern_miles(position: Position, final_nm: float, stage: str | None) -> tuple[tuple[str, float], ...]:
+    """The legs the vectors make from where the aircraft is, and the miles of each, in the order they are flown:
+    out to where base is turned if it is not that far out yet, across to the centreline, and in along final; or,
+    on an intercept heading, to where that meets final and in. `miles_to_run` is their sum."""
+    if stage == "intercept":
+        join = max(joins_at(position), 0.0)
+        return (("intercept", math.hypot(position.along_nm - join, position.cross_nm)), ("final", join))
+    turn = max(position.along_nm, final_nm + BASE_BEYOND_NM)  # where the base leg is turned
+    return (("downwind", turn - position.along_nm), ("base", position.cross_nm), ("final", turn))
+
+
 def turn_direction(current: float, target: float) -> str:
     return "right" if (target - current) % 360 <= 180 else "left"
 

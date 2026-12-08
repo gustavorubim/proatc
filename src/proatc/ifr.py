@@ -28,8 +28,8 @@ import math
 import random
 from dataclasses import dataclass, replace
 
+from . import arrivalplan, fitting, holding, restrictions, speeds, vfr
 from . import atis as atis_text
-from . import fitting, holding, restrictions, speeds, vfr
 from . import phraseology as say
 from .atis import RunwaysInUse, split_runways, uses_faa_style
 from .intents import Intent
@@ -229,6 +229,7 @@ class Arrival:
     turned_out: bool = False  # turned out once already for being too high to join the glide path
     variant: str | None = None  # the approach's letter, when it has one: Z of the R NAV Z runway 21
     vectored: bool = False  # the pilot asked for vectors: the approach is not cleared from an initial fix again
+    plan: arrivalplan.Plan | None = None  # the way in as it stands (the journal's; nothing a controller says reads it)
 
     @property
     def named(self) -> str:
@@ -1312,6 +1313,47 @@ def _held_up_further_out(engine, arrival: Arrival, airport: Airport, position, v
     return max(safe, out_there) > vector.altitude_ft
 
 
+def _plan(engine, arrival: Arrival, airport: Airport, raw: dict, position, stage: str | None, on_arrival: bool, safe):
+    """The way in as it stands at this look: the rest of the arrival and the turn onto final from it for an aircraft
+    left on its arrival, else the pattern the vectors make from where it is (`arrivalplan`). Kept for the journal
+    and for the sweeps, which set its miles to run beside the miles then flown. Nothing said depends on it.
+
+    An aircraft still coming in, whose approach will be flown from an initial fix once it is close enough to be
+    cleared for it, has that way in already: the controller has told it which approach to expect."""
+    if stage in (None, "descend"):
+        found = _initial_fix(engine, airport, arrival, raw, position, _floor_to_fix(engine, airport, raw, safe))
+        if found:
+            direct = arrival.procedure.kind in PROCEDURAL_KINDS or not _star(engine, airport)
+            return _plan_via(engine, arrival, airport, raw, found[0], found[2], direct)
+    ahead = points_ahead(engine.flight.star_path, raw["lat"], raw["lon"]) if on_arrival else None
+    if ahead:
+        points = [(raw["lat"], raw["lon"]), *ahead[1]]
+        plan = arrivalplan.on_arrival(
+            arrival.flown, points, arrival.threshold, arrival.course_true, arrival.final_nm, DOWNWIND_WITHIN_DEG
+        )
+    else:
+        here = (raw["lat"], raw["lon"])
+        plan = arrivalplan.vectored(arrival.flown, here, arrival.threshold, arrival.course_true, arrival.final_nm, stage)
+    return replace(plan, made_at=engine.now())
+
+
+def _plan_via(engine, arrival: Arrival, airport: Airport, raw: dict, fix: str, where, direct: bool) -> arrivalplan.Plan:
+    """The way in of an aircraft cleared for its approach from the initial fix `fix`: to the fix, direct or along
+    what is left of its arrival, and the approach's published legs from there. Kept as `_plan` keeps the others."""
+    here = (raw["lat"], raw["lon"])
+    route = [here, where]
+    ahead = None if direct else points_ahead(engine.flight.star_path, *here)
+    if ahead:
+        # Along the arrival to the fix: to the waypoint of it that is the fix, or to its end and on to the fix.
+        at_fix = next((index for index, point in enumerate(ahead[1]) if distance_nm(*point, *where) < 1.0), None)
+        route = [here, *(ahead[1] if at_fix is None else ahead[1][:at_fix]), where]
+    published = procedure_points(engine, arrival.procedure, fix, airport)
+    if published and distance_nm(*published[0], *where) < 1.0:
+        published = published[1:]  # the fix itself: the route ends there
+    plan = arrivalplan.via_fix(arrival.flown, route, published, arrival.threshold, arrival.final_nm, direct)
+    return replace(plan, made_at=engine.now())
+
+
 def _star_to_runway(engine, airport: Airport, runway: str) -> None:
     """The arrival's track to the runway approach gives: its part for that runway, when it has one, in place of the
     part for the runway the flight plan named. The pilot flies the arrival to the runway it is told to expect."""
@@ -1376,6 +1418,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
             level = min(math.ceil(target / 1000) * 1000, math.ceil(_feet(raw) / 1000) * 1000)
             vector = Vector("descend", None, int(max(pattern_ft(arrival.platform_ft, safe), level)))
     on_star = star.to_run_nm if star else None
+    arrival.plan = _plan(engine, arrival, airport, raw, position, vector.stage, star is not None, safe)
     floor = 0
     # The sector altitude's circle is centred on the airport, not on the runway's threshold, which at a large airport
     # is miles away from it: measured from the threshold, a vector just outside the circle went below the terrain.
@@ -1603,16 +1646,21 @@ def _initial_fix(engine, airport, arrival, raw, position, floor: float = 0):
     return best[1:] if best else None
 
 
-def _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe, faa):
-    """An R NAV approach is not vectored: direct to its initial approach fix, and cleared for the procedure."""
-    flight, arrival, airport = engine.flight, engine.flight.arrival, station.airport
-    # Direct to the fix from wherever the aircraft is: never below the minimum sector altitude, nor, beyond its 25
-    # miles, below the minimum off-route altitude of the terrain under the aircraft; never below the field.
-    floor = max(
+def _floor_to_fix(engine, airport: Airport, raw: dict, safe: float) -> float:
+    """The floor on the way direct to an initial fix from wherever the aircraft is: never below the minimum sector
+    altitude, nor, beyond its 25 miles, below the minimum off-route altitude of the terrain under the aircraft;
+    never below the field."""
+    return max(
         safe,
         safe_floor_ft(engine, raw) if distance_nm(raw["lat"], raw["lon"], airport.lat, airport.lon) > MSA_RADIUS_NM else 0,
         airport.elev_ft + 1500,
     )
+
+
+def _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe, faa):
+    """An R NAV approach is not vectored: direct to its initial approach fix, and cleared for the procedure."""
+    flight, arrival, airport = engine.flight, engine.flight.arrival, station.airport
+    floor = _floor_to_fix(engine, airport, raw, safe)
     found = _initial_fix(engine, airport, arrival, raw, position, floor)
     if not found:
         return None
@@ -1622,6 +1670,7 @@ def _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe
     star = _star(engine, airport) if arrival.procedure.kind not in PROCEDURAL_KINDS else None
     arrival.stage, arrival.via, arrival.heading, flight.direct_to = "procedure", fix, None, None if star else fix
     flight.heading_assigned = None
+    arrival.plan = _plan_via(engine, arrival, airport, raw, fix, where, direct=not star)
     altitude = max(crossing_ft or arrival.platform_ft, int(math.ceil(floor / 100) * 100))
     if star:
         parts = [f"continue on the {spoken_name(star, engine.navaids, airport.lat, airport.lon)} arrival"]

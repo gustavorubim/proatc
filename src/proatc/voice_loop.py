@@ -226,13 +226,19 @@ class Session:
         khz, station = current_station(self.db, raw)
         state = describe(raw)
         keep = ("lat", "lon", "altitude_ft", "height_agl_ft", "heading_mag", "groundspeed_kt", "on_ground", "squawk")
-        return {
+        context = {
             "tuned": f"{khz / 1000:.3f}" if khz else None,
             "station": station.callsign if station else None,
             "aircraft": {key: state[key] for key in keep if key in state},
             "flight": self.engine.summary(),
             "raw": snapshot(raw),  # what a replay of this log feeds back to the engine
         }
+        arrival = self.engine.flight.arrival
+        if arrival is not None and arrival.plan is not None:
+            # The way in as approach last worked it out, for whoever reads the journal: where the legs go, how many
+            # miles were left, and how old that is. Nothing in the app or the engine reads it back.
+            context["arrival_plan"] = {**arrival.plan.note(), "age_s": round(self.engine.now() - arrival.plan.made_at)}
+        return context
 
     # ---- start-up -----------------------------------------------------------
 
