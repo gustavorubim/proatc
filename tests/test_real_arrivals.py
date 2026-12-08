@@ -207,3 +207,39 @@ def test_over_high_ground_final_is_joined_at_the_highest_altitude_as_before():
     assert ifr._fit_final(engine, approach, FIELD, THRESHOLD, 270.0, 0, 0, 5400) == (2500, 7)  # not high ground
     over_it = ifr._fit_final(engine, approach, FIELD, THRESHOLD, 270.0, 0, 0, 9500)
     assert over_it == (4500, ifr._join_nm(0, 0, 4500, FIELD, 9500)) and over_it[1] >= 14
+
+
+# ---- the level a centre in the United States hands an arrival to approach at ----------------------------------------
+
+
+def test_a_us_centre_clears_an_arrival_down_to_eleven_thousand_whatever_its_arrival_adds():
+    """Real arrivals into Tampa, Atlanta, Dallas and Phoenix levelled off at 11,000 ft before approach took them, the
+    long way round or not; into Denver, 8,000 ft above the field. Flown from Miami to Tampa, the centre took them to
+    14,000 ft."""
+    from proatc.navdata import Airport
+
+    engine = SimpleNamespace(_handoff=lambda airport, kind, *more: "approach", navfix=None)
+    tampa = Airport("KTPA", "Tampa Intl", 27.98, -82.53, 26.0)
+    denver = Airport("KDEN", "Denver Intl", 39.86, -104.67, 5434.0)
+    assert ifr._handoff_level(engine, tampa) == 11000
+    assert ifr._handoff_level(engine, denver) == 13000
+    # Over high ground the terrain still sets it.
+    engine.navfix = SimpleNamespace(grid_safe_ft=lambda lat, lon: 12400)
+    assert ifr._handoff_level(engine, tampa) == 13000
+    # From flight level 240 that is one clearance, not 14,000 and then 11,000.
+    assert ifr._next_level(24000, 24000, 11000, 10000, ifr.DESCENT_REST_FT) == 11000
+
+
+def test_outside_the_united_states_and_to_a_tower_the_level_is_the_one_the_descent_is_timed_for(arrivals, monkeypatch):  # noqa: F811
+    db, engine = arrivals
+    file(engine, "BEND1A", "INBND", "27", cleared=24000)
+    destination = db.airport("LFXX")
+    assert ifr._handoff_level(engine, destination) == ifr._descent_target(engine, destination) == 16000
+    hand_off = engine._handoff
+    monkeypatch.setattr(
+        engine, "_handoff", lambda airport, kind, *more: None if kind == "approach" else hand_off(airport, kind, *more)
+    )
+    from dataclasses import replace
+
+    american = replace(destination, ident="KLFX")
+    assert ifr._handoff_level(engine, american) == ifr._descent_target(engine, american)
