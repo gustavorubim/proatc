@@ -45,11 +45,13 @@ from .procedures import (
 from .vectors import (
     APPROACH_FT_PER_NM,
     BASE_BEYOND_NM,
+    BLOCK_NM,
     CLOSE_NM,
     DESCENT_FT_PER_NM,
     FINAL_NM,
     GLIDE_FT_PER_NM,
     LATEST_JOIN_NM,
+    PATTERN_LEAD_NM,
     Vector,
     established,
     joins_at,
@@ -136,6 +138,7 @@ SPEED_MARGIN_KT = 15
 HIGHER_ROOM_NM = 40  # a higher level is refused when the descent from it to the arrival's next restriction starts within this
 SPEED_NOTICE_NM = 10  # a speed limit said on its own nearer the waypoint than this is not called when crossed fast
 SPEED_SAID_WITHIN_NM = 25  # a speed limit at a waypoint that asks for no descent is said this far before it
+TURN_SOON_S = 60  # a turn this soon after a descent carries no small further step down (less than STEP_DOWN_FT)
 STEP_DOWN_FT = 2000  # on the way in, a further descent is given when it is at least this much lower
 TURN_OUT_WITHIN_NM = 2  # too high to join the glide path this close to the joining point: turned out for the descent
 HIGH_ON_FINAL_FT = 1000  # cleared, on the localiser, and this far above the glide path: the controller says so
@@ -229,6 +232,7 @@ class Arrival:
     variant: str | None = None  # the approach's letter, when it has one: Z of the R NAV Z runway 21
     vectored: bool = False  # the pilot asked for vectors: the approach is not cleared from an initial fix again
     plan: arrivalplan.Plan | None = None  # the way in as it stands (the journal's; nothing a controller says reads it)
+    descended_at: float | None = None  # when approach last gave a descent (engine clock)
 
     @property
     def named(self) -> str:
@@ -1322,6 +1326,11 @@ def _star_to_runway(engine, airport: Airport, runway: str) -> None:
         flight.star_fixes, flight.star_path = fixes, [(lat, lon) for _, lat, lon in fixes]
 
 
+def _due(vector: Vector) -> int:
+    """The level a vector says is due now: the trigger for the next descent on the way in."""
+    return vector.due_ft if vector.due_ft is not None else vector.altitude_ft
+
+
 def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: bool):
     """The next vector, descent or approach clearance, or None when nothing new is due."""
     flight, arrival, airport = engine.flight, engine.flight.arrival, station.airport
@@ -1369,9 +1378,12 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
             # Down as the miles it still has to fly allow, round the arrival, not as the distance to the airport
             # would: abeam the runway on the arrival's downwind leg it is five miles away and thirty from landing.
             # A level is given the miles it takes to get down to it before it is due, so the aircraft is at it then.
-            target = arrival.platform_ft + APPROACH_FT_PER_NM * (star.to_run_nm - arrival.final_nm - STEP_LEAD_NM)
-            level = min(math.ceil(target / 1000) * 1000, math.ceil(_feet(raw) / 1000) * 1000)
-            vector = Vector("descend", None, int(max(pattern_ft(arrival.platform_ft, safe), level)))
+            to_join = star.to_run_nm - arrival.final_nm - STEP_LEAD_NM
+            target = arrival.platform_ft + APPROACH_FT_PER_NM * to_join
+            pattern = pattern_ft(arrival.platform_ft, safe)
+            due = int(max(pattern, min(math.ceil(target / 1000) * 1000, math.ceil(_feet(raw) / 1000) * 1000)))
+            ahead = arrival.platform_ft + APPROACH_FT_PER_NM * max(to_join - BLOCK_NM, 0.0)
+            vector = Vector("descend", None, int(max(pattern, min(math.ceil(ahead / 1000) * 1000, due))), due_ft=due)
     on_star = star.to_run_nm if star else None
     arrival.plan = _plan(engine, arrival, airport, raw, position, vector.stage, star, safe)
     floor = 0
@@ -1381,15 +1393,28 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     if beyond:
         # Outside the minimum sector altitude's circle, the terrain below sets the floor for any vector.
         floor = int(math.ceil(max(safe, safe_floor_ft(engine, raw)) / 100) * 100)
-        vector = replace(vector, altitude_ft=max(vector.altitude_ft, floor))
+        due = max(vector.due_ft, floor) if vector.due_ft is not None else None
+        vector = replace(vector, altitude_ft=max(vector.altitude_ft, floor), due_ft=due)
     feet = _feet(raw)
     cleared = flight.cleared_ft if flight.cleared_ft is not None else feet
     if vector.stage in ("downwind", "base") and not _held_up_further_out(engine, arrival, airport, position, vector, safe):
-        # A leg with many miles still to fly is flown higher than the leg's own altitude, by those miles.
-        level = with_the_miles(vector, position, arrival.platform_ft, arrival.final_nm, min(feet, cleared))
-        if vector.altitude_ft < level and level > cleared - STEP_DOWN_FT:
-            level = int(math.ceil(cleared / 1000) * 1000)  # too small a step to say with the turn: it keeps its level
-        vector = replace(vector, altitude_ft=level)
+        # A leg with many miles still to fly is flown higher than the leg's own altitude, by those miles: the level
+        # due now decides whether a descent is said, and the one given is due BLOCK_NM further on.
+        ceiling = min(feet, cleared)
+        due = with_the_miles(vector, position, arrival.platform_ft, arrival.final_nm, ceiling)
+        level = with_the_miles(vector, position, arrival.platform_ft, arrival.final_nm, ceiling, PATTERN_LEAD_NM + BLOCK_NM)
+        if vector.altitude_ft < due and due > cleared - STEP_DOWN_FT:
+            due = level = int(math.ceil(cleared / 1000) * 1000)  # too small a step to say with the turn: it keeps its level
+        vector = replace(vector, altitude_ft=level, due_ft=due)
+    if (
+        vector.stage in ("downwind", "base")
+        and arrival.descended_at is not None
+        and engine.now() - arrival.descended_at < TURN_SOON_S
+        and cleared - STEP_DOWN_FT < vector.altitude_ft < cleared
+    ):
+        # A turn just after a descent was given: the small step further down waits for the next turn or the approach
+        # clearance. Said at once, it was three descents in half a minute (5,000, 3,600 and 2,600 ft at Tampa).
+        vector = replace(vector, altitude_ft=int(cleared))
     # Held up by the terrain's floor beyond the circle, above the altitude the approach is joined at inside it.
     raised = beyond and vector.altitude_ft > arrival.platform_ft
     excess = too_high_ft(position, feet, vector.altitude_ft, airport.elev_ft) if vector.stage == "intercept" else 0
@@ -1435,7 +1460,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
         vector.stage == arrival.stage
         and vector.stage in ("descend", "downwind", "base")
         and vector.altitude_ft < cleared
-        and (high or (vector.altitude_ft <= cleared - STEP_DOWN_FT and feet <= cleared + NEXT_STEP_WITHIN_FT))
+        and (high or (_due(vector) <= cleared - STEP_DOWN_FT and feet <= cleared + NEXT_STEP_WITHIN_FT))
     )
     if (
         extend
@@ -1469,6 +1494,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
             arrival.heading_turn = abs((heading - current + 180) % 360 - 180)
     if vector.altitude_ft < min(cleared, feet + 200):
         flight.cleared_ft, flight.descent_given = vector.altitude_ft, True
+        arrival.descended_at = engine.now()
         transition = _transition_ft(engine, airport.ident, faa)
         text = f"descend {'and maintain ' if faa else ''}{say.level(vector.altitude_ft, transition, faa)}"
         if vector.altitude_ft <= transition and not arrival.qnh_given and issue:

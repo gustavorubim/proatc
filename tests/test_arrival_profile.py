@@ -140,12 +140,13 @@ def test_a_leg_given_beyond_the_sector_altitude_circle_is_brought_down_inside_it
     engine.flight.pending = None
     stage = engine.flight.arrival.stage
     inside = engine.tick(approach, ISSUE, at(51.0 - south, THRESHOLD[1] + 23 * NM_LON, feet=7000, heading=270))
-    # Inside the circle: down from the floor, by the twenty-eight miles it still has to fly...
-    assert "descend altitude five thousand feet" in inside.text
+    # Inside the circle: down from the floor, by the twenty-eight miles it still has to fly, read nine miles on
+    # (BLOCK_NM): the approach's own altitude at once. It was 5,000 ft here, and 2,500 six miles later.
+    assert "descend altitude two thousand five hundred feet" in inside.text
     assert engine.flight.arrival.stage == stage
     engine.flight.pending = None
     nearer = engine.tick(approach, ISSUE, at(51.0 - south, THRESHOLD[1] + 17 * NM_LON, feet=5000, heading=270))
-    assert "descend altitude two thousand five hundred feet" in nearer.text  # ...and then to the approach's own
+    assert nearer is None or "descend" not in nearer.text
 
 
 def test_well_above_the_glide_path_on_final_is_told_and_the_tower_waits(world):  # noqa: F811
@@ -280,3 +281,67 @@ def test_the_approach_is_not_cleared_from_the_terrains_floor_but_inside_the_circ
     inside = engine.tick(approach, ISSUE, out(23.5, 7800))
     assert "descend altitude two thousand five hundred feet" in inside.text  # the approach's own altitude
     assert "cleared I L S approach runway two seven" in inside.text
+
+
+def fly_in(engine, approach, start_nm, feet, clock, ft_per_nm=420):
+    """Straight in along the centreline a mile at a time, coming down to each level as it is given (420 ft a mile:
+    a jet's 1,500 ft a minute at 250 knots), until the approach is cleared: the descents said, (miles out, level)."""
+    given = []
+    miles = start_nm
+    while miles > 3:
+        miles -= 1
+        clock[0] += 14.4  # a mile at 250 knots
+        cleared = engine.flight.cleared_ft
+        feet = max(cleared, feet - ft_per_nm) if cleared is not None else feet
+        reply = engine.tick(approach, ISSUE, out(miles, feet))
+        if reply is None:
+            continue
+        engine.flight.pending = None  # read back
+        if "descend" in reply.text and "altitude" in reply.expect:
+            given.append((miles, reply.expect["altitude"]))
+        if "cleared I L S" in reply.text:
+            break
+    return given
+
+
+def test_on_the_way_in_approach_gives_fewer_larger_descents(world):  # noqa: F811
+    # Real approach controllers give two descents below 11,000 ft above the airport (the median, adsb.lol, one day
+    # in 2026: the altitudes the pilots selected, 24,800 arrivals in the United States); Pro ATC gave four or five,
+    # 2,000 ft apart, each as the aircraft came down to the one before: 11,000, 9,000, 7,000, 5,000 ft and more.
+    _, engine, _ = world
+    clock = [0.0]
+    engine.now = lambda: clock[0]
+    engine, approach, first = arrive(world, out(55, 13000))
+    given = [(55, first.expect["altitude"])] if "altitude" in first.expect else []
+    given += fly_in(engine, approach, 55, 13000, clock)
+    levels = [level for _, level in given]
+    assert levels == sorted(levels, reverse=True)
+    low = [level for level in levels if level <= 300 + 11000]
+    assert len(low) <= 3, given
+    steps = [above - below for above, below in zip(levels, levels[1:])]
+    assert min(steps[:-1], default=3000) >= 3000, given  # larger steps; only the last, to the joining altitude, small
+
+
+def test_a_turn_just_after_a_descent_carries_no_small_further_step(world):  # noqa: F811
+    # Tampa, a real flight: "descend and maintain five thousand", a turn with three thousand six hundred twelve
+    # seconds later, and another with two thousand six hundred twenty-four seconds after that.
+    _, engine, _ = world
+    clock = [0.0]
+    engine.now = lambda: clock[0]
+    engine, approach, _ = arrive(world, out(35, 13000))
+    arrival = engine.flight.arrival
+    engine.flight.cleared_ft, arrival.stage, arrival.descended_at = 4000, "descend", clock[0]
+    # Abeam, off to the side, inside the vectoring range: a downwind leg is due, at the pattern altitude.
+    beside = at(51.0 + 8 / 60, THRESHOLD[1] + 6 * NM_LON, feet=4100, heading=270)
+    clock[0] += 12
+    turned = engine.tick(approach, ISSUE, beside)
+    assert turned is not None and "heading" in turned.expect
+    assert "altitude" not in turned.expect and engine.flight.cleared_ft == 4000, turned.text
+    # Later on, the same turn would come with the step.
+    engine.reset()
+    engine2, approach, _ = arrive(world, out(35, 13000))
+    engine2.now = lambda: clock[0]
+    arrival = engine2.flight.arrival
+    engine2.flight.cleared_ft, arrival.stage, arrival.descended_at = 4000, "descend", clock[0] - 120
+    later = engine2.tick(approach, ISSUE, beside)
+    assert later is not None and later.expect.get("altitude", 4000) <= 4000

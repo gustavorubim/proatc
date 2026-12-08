@@ -230,8 +230,9 @@ def test_an_arrival_from_the_low_side_is_not_held_at_the_mountains_altitude(tmp_
     assert "descend flight level one three three" in checks_in(tmp_path, north())
     lat, lon = place(THRESHOLD, 270.0, 2.0, 12.0, "left")
     assert "descend altitude five thousand eight hundred feet" in checks_in(tmp_path, at(lat, lon, feet=7000, heading=90))
-    # From 14,000 ft there it comes down by the miles it has to fly, not to that altitude at once.
-    assert "descend flight level zero eight zero" in checks_in(tmp_path, at(lat, lon, feet=14000, heading=90))
+    # From 14,000 ft there it comes down by the miles it has to fly, read nine miles on (BLOCK_NM): here that is the
+    # south sector's altitude, and no lower.
+    assert "descend altitude five thousand eight hundred feet" in checks_in(tmp_path, at(lat, lon, feet=14000, heading=90))
 
 
 # ---- the flights that check the engine ------------------------------------------------------------------------------

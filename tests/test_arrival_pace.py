@@ -78,8 +78,9 @@ def test_an_arrival_high_behind_the_airport_is_not_slowed_until_it_is_low_and_ne
     approach = db.station(124300, 51.0, 5.0)
     first = engine.handle(Intent("check_in"), approach, ISSUE, flown(at(50.9, 4.6, feet=19000, heading=60), 300))
     assert "heading zero niner zero" in first.text and "speed" not in first.text  # the downwind leg, and no speed
-    # ...and not down to the leg's altitude with sixty miles still to fly: by those miles, as real arrivals come down.
-    assert first.expect["altitude"] == 13000
+    # ...and not down to the leg's altitude with sixty miles still to fly: by those miles, as real arrivals come down,
+    # read nine miles on (BLOCK_NM).
+    assert first.expect["altitude"] == 11000
     engine.flight.pending = None
     arrival = engine.flight.arrival
     arrival.pace, arrival.final_nm = Pace(reduce_kt=220, reduce_nm=28, slow_nm=16), 10
@@ -90,12 +91,13 @@ def test_an_arrival_high_behind_the_airport_is_not_slowed_until_it_is_low_and_ne
         engine.flight.pending = None
     # No speed at 15,000 ft. At 11,000 ft and still at 280 knots, the usual speed below flight level one hundred, and
     # no less. Nothing at 9,000 ft, no speed at 7,500 ft with twenty-nine miles to run; then the speed for the
-    # approach. Each comes with the next level down when one is due, and the leg's own altitude is the last of them.
+    # approach. Each comes with the next level down when one is due, and the leg's own altitude is the last of them:
+    # two descents along the leg, where there were four (8,000, 6,000, 3,500 ft and flight level 110 before them).
     assert said == [
-        f"{CALLSIGN}, descend flight level one one zero",
-        f"{CALLSIGN}, descend flight level zero eight zero, reduce speed two five zero knots",
         None,
-        f"{CALLSIGN}, descend altitude six thousand feet, Q N H one zero one three",
+        f"{CALLSIGN}, descend altitude six thousand feet, Q N H one zero one three, reduce speed two five zero knots",
+        None,
+        None,
         f"{CALLSIGN}, descend altitude three thousand five hundred feet, reduce speed two two zero knots",
     ]
     assert arrival.speed_kt == 220 and arrival.stage == "downwind"

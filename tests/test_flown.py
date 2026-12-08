@@ -190,3 +190,14 @@ def test_the_engine_is_set_beside_real_flights(full_world, tmp_path):  # noqa: F
     assert realcheck.load_cases(path) == ("made up", [case])
     path.write_text(json.dumps([case]), encoding="utf-8")
     assert realcheck.load_cases(path) == ("", [case])
+
+
+def test_descents_low_down_and_close_together_are_counted_as_real_ones_are():
+    # (level given, level held before, seconds): an airport at 1,000 ft.
+    given = [(24000, 36000, 0), (12000, 24000, 300), (9000, 12000, 600), (6000, 9000, 700), (4600, 6000, 730),
+             (3600, 4600, 760), (2200, 3600, 900)]  # fmt: skip
+    found = flown.descents(given, 1000)
+    # From 12,000 ft (11,000 above the airport) down: 9,000, 6,000, 4,600 and 3,600. Not 2,200: 1,200 ft above it,
+    # where real pilots set the final approach fix's altitude and the minimums.
+    assert found == {"low_descents": 4, "soon_descents": 2}
+    assert flown.descents([], 0) == {"low_descents": 0, "soon_descents": 0}

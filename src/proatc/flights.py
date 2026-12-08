@@ -443,7 +443,8 @@ class GateToGate:
         self.planned: list[tuple[float, float]] = []  # (miles flown, the plan's miles to run) at each new plan
         self._plan_seen = None
         self.flown_nm = 0.0
-        self.descents: list[tuple[str, float, float]] = []  # (kind of station, feet when said, level given)
+        # (kind of station, feet when said, level given, level held before, seconds)
+        self.descents: list[tuple[str, float, float, float, float]] = []
         self.joined: tuple[float, float] | None = None  # (miles out, feet) where final was joined
         self.above_path_ft: float | None = None  # above a three degree path when cleared for the approach
         self.high_said = 0  # "you appear well above the glide path"
@@ -775,7 +776,7 @@ class GateToGate:
             self._check_altitude(float(expect["altitude"]), text)
             given, held = float(expect["altitude"]), self.cleared if self.cleared is not None else plane.feet
             if not plane.on_ground and self.engine.flight.has_been_airborne and given < min(held, plane.feet) - 100:
-                self.descents.append((station.kind, plane.feet, given))
+                self.descents.append((station.kind, plane.feet, given, held, self.t))
             self.cleared = given
         # A speed limit at a waypoint ("speed two five zero knots or less at Kelto", "cross Haven at two five zero
         # knots or less") is flown from where it is said: slow early, never fast at the waypoint.
@@ -1467,7 +1468,8 @@ class GateToGate:
         found.update(flown.measure(self.track, self.cruise, self.destination.elev_ft))
         found.update(flown.planned(self.planned, self.track[-1][2] if self.track else 0.0))
         found["clearances"] = len(self.descents)
-        found["from_approach"] = sum(1 for kind, _, _ in self.descents if kind != "center")
+        found["from_approach"] = sum(1 for kind, *_ in self.descents if kind != "center")
+        found.update(flown.descents([(given, held, t) for _, _, given, held, t in self.descents], self.destination.elev_ft))
         found["runway"] = self.landing_runway
         if self.joined is not None:
             found["final_nm"], found["join_ft"] = round(self.joined[0], 1), round(self.joined[1] - self.destination.elev_ft)

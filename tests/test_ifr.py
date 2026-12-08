@@ -326,6 +326,8 @@ def test_departure_centres_descent_and_handoff_to_approach(world):
 
 def test_vectors_to_the_ils_and_handoff_to_tower(world):
     db, engine, _ = world
+    clock = [0.0]
+    engine.now = lambda: clock[0]
     engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.cleared_ft = True, "EGXX", 13000
     approach = db.station(124300, 51.0, 5.0)
     tower = db.station(119100, 51.0, 5.3)
@@ -339,6 +341,7 @@ def test_vectors_to_the_ils_and_handoff_to_tower(world):
     engine.flight.arrival.pace = Pace(reduce_kt=220, reduce_nm=28, slow_nm=16, final_kt=160, final_until_nm=4)
 
     def said(lon: float, feet: float):
+        clock[0] += 30  # a look every thirty seconds or so: these are two to four miles apart
         reply = engine.tick(approach, ISSUE, at(51.1, lon, feet=feet, heading=90))
         engine.flight.pending = None
         return reply.text if reply else None
@@ -353,20 +356,19 @@ def test_vectors_to_the_ils_and_handoff_to_tower(world):
     assert wrong.text.startswith(f"{CALLSIGN}, negative, fly heading zero niner zero")
     assert engine.handle(Intent("readback", heading=90), approach, ISSUE, at(51.1, 4.7, feet=13000, heading=90)).text == ""
 
-    # Along the leg it comes down by the miles it still has to fly, 2,000 ft or more at a time, and the heading it
-    # is flying is not said again. Abeam the airport it is at 11,000 ft with forty-four miles to fly, where it was
-    # sent down to 3,500 ft; real arrivals are 9,600 ft above the airport with forty to fly.
-    assert said(4.85, 13000) == f"{CALLSIGN}, descend flight level one one zero"
-    assert said(4.9, 12500) is None and said(5.0, 11000) is None
-    assert said(5.2, 11000) == f"{CALLSIGN}, descend flight level zero eight zero"
-    assert said(5.3, 9000) is None
-    assert said(5.4, 8000) == f"{CALLSIGN}, descend altitude six thousand feet, Q N H one zero one three"
+    # Along the leg it comes down by the miles it still has to fly, in a few large steps (the level due nine miles
+    # further on), and the heading it is flying is not said again. It was 11,000, 8,000, 6,000 and 3,500 ft, 2,000 ft
+    # or so at a time; real approach controllers give two descents below 11,000 ft above the airport.
+    assert said(4.85, 13000) == f"{CALLSIGN}, descend flight level zero niner zero"
+    assert said(4.9, 12500) is None and said(5.0, 11000) is None and said(5.2, 11000) is None
+    # The leg's own altitude, once the line real arrivals come down along, read that far on, is within 2,000 ft of it.
+    assert said(5.3, 9000) == f"{CALLSIGN}, descend altitude three thousand five hundred feet, Q N H one zero one three"
+    assert said(5.4, 8000) is None  # said once
     # With the miles to run this arrival is slowed at: the speed, on its own.
     assert said(5.45, 7000) == f"{CALLSIGN}, reduce speed two two zero knots"
     assert engine.summary()["speed_kt"] == 220
-    # The leg's own altitude, once the line real arrivals come down along is within 2,000 ft of it.
-    assert said(5.5, 6000) == f"{CALLSIGN}, descend altitude three thousand five hundred feet"
-    assert said(5.6, 5000) is None  # said once
+    assert said(5.5, 6000) is None and said(5.6, 5000) is None
+    clock[0] += 30
     base = engine.tick(approach, ISSUE, at(51.1, 5.75, feet=3500, heading=90))
     assert base.text == f"{CALLSIGN}, turn right heading one eight zero, descend altitude two thousand five hundred feet"
     engine.flight.pending = None  # read back: the next instruction waits for it

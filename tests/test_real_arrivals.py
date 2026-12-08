@@ -7,6 +7,7 @@
    ones join at 1,700 to 3,350 ft on 5 to 10: the altitude of a waypoint far out, or of a fix behind the aircraft.
 """
 
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,7 @@ from proatc import ifr
 from proatc.flightplan import FlightPlan
 from proatc.navfix import NavFix
 from proatc.procedures import parse_cifp
-from proatc.vectors import APPROACH_FT_PER_NM, Position, next_vector
+from proatc.vectors import APPROACH_FT_PER_NM, BLOCK_NM, Position, next_vector
 from tests.test_arrival_star import NM_LON, THRESHOLD, arrivals, file  # noqa: F401 (arrivals is a fixture)
 from tests.test_ifr import CALLSIGN, at
 from tests.test_procedures import leg
@@ -133,10 +134,15 @@ def test_far_out_approach_brings_an_arrival_down_as_the_real_ones_come_down():
     assert APPROACH_FT_PER_NM == 225
     for miles, real in REAL_FT.items():
         straight_in = Position(miles, miles, 0.0, "left")  # an airport at sea level, final joined at 3,000 ft ten miles out
-        given = next_vector(straight_in, 270.0, 3000, 30000, final_nm=10).altitude_ft
-        assert 0 <= given - real <= 1000  # the next thousand above them: it was 11,000 and 17,000 ft
-    # No level stretch before final: one mile beyond where vectors begin it is not yet down at the joining altitude.
-    assert next_vector(Position(31, 31, 0.0, "left"), 270.0, 3000, 30000, final_nm=26).altitude_ft == 5000
+        vector = next_vector(straight_in, 270.0, 3000, 30000, final_nm=10)
+        assert 0 <= vector.due_ft - real <= 1000  # due now: the next thousand above them (it was 11,000 and 17,000 ft)
+        # Given: the level due BLOCK_NM further on, so that the next descent is a large step some miles on.
+        ahead = 3000 + APPROACH_FT_PER_NM * (miles - 10 - BLOCK_NM)
+        assert vector.altitude_ft == math.ceil(ahead / 1000) * 1000 < vector.due_ft
+    # No level stretch before final: one mile beyond where vectors begin it is not yet due at the joining altitude,
+    # and is given the downwind leg's altitude, a thousand feet above it, not the joining altitude itself.
+    vector = next_vector(Position(31, 31, 0.0, "left"), 270.0, 3000, 30000, final_nm=26)
+    assert (vector.due_ft, vector.altitude_ft) == (5000, 4000)
 
 
 # ---- 4: the altitude final is joined at -----------------------------------------------------------------------------
