@@ -106,6 +106,14 @@ LOW_CRUISE_FT = 26000  # a cruise below this leaves its level later when the arr
 TRACK_FROM_NM = 60
 HIGHER_FT_PER_TRACK_NM = 90
 HIGHER_AT_MOST_FT = 3000
+# The level a centre in the contiguous United States clears an arrival down to before approach takes it: 11,000 ft,
+# or 8,000 above a field higher than 3,000 ft. Real arrivals that levelled off 25 to 70 miles out did so there whatever
+# the miles their arrival added: within 1,000 ft of it at Atlanta, Denver, Dallas, San Francisco and Tampa for 67 to 82
+# in 100 (89,000 jet arrivals, ADS-B tracks of five days in 2026), and Tampa's arrivals had 11,000 selected 45 miles
+# out on each of the five days. The level the descent is timed for stays `_descent_target`'s: real crews leave the
+# cruise there.
+US_HANDOFF_FT = 11000
+US_HANDOFF_ABOVE_FT = 8000
 BOUNDARY_AHEAD_S = 90  # a centre hands the flight on this long before it leaves the sector
 BOUNDARY_AHEAD_NM = 8  # and never closer to the boundary than this
 TOWER_HANDOFF_NM = 25  # an airport with a tower and no approach controller: within the tower's range
@@ -737,12 +745,28 @@ def _descent_target(engine, destination: Airport | None, raw: dict | None = None
     if track and destination and to_approach:
         higher = min(HIGHER_AT_MOST_FT, HIGHER_FT_PER_TRACK_NM * _extra_track_nm(engine, destination))
         target = math.ceil(target / 1000) * 1000 + round(higher / 1000) * 1000
+    return _above_terrain(engine, destination, raw, target)
+
+
+def _above_terrain(engine, destination: Airport | None, raw: dict | None, target: float) -> int:
+    """`target` raised to the minimum off-route altitude at the destination and where the aircraft is, in thousands."""
     if engine.navfix:
         cells = [(destination.lat, destination.lon)] if destination else []
         if raw and "lat" in raw:
             cells.append((raw["lat"], raw["lon"]))
         target = max([target, *(engine.navfix.grid_safe_ft(*cell) or 0 for cell in cells)])
     return int(math.ceil(target / 1000) * 1000)
+
+
+def _handoff_level(engine, destination: Airport | None, raw: dict | None = None) -> int:
+    """The level the centre clears an arrival down to, to be handed to approach at. In the contiguous United States
+    the measured one (see US_HANDOFF_FT); elsewhere the level the descent is timed for."""
+    if not destination or not destination.ident.startswith("K") or len(destination.ident) != 4:
+        return _descent_target(engine, destination, raw)
+    if not engine._handoff(destination, "approach"):
+        return _descent_target(engine, destination, raw)
+    level = max(US_HANDOFF_FT, round((destination.elev_ft + US_HANDOFF_ABOVE_FT) / 1000) * 1000)
+    return _above_terrain(engine, destination, raw, level)
 
 
 def _star(engine, destination: Airport):
@@ -774,7 +798,7 @@ def _descent(engine, station, raw, callsign, lead: str, faa: bool, discretion: b
     needs, so the pilot starts down when ready."""
     flight, plan = engine.flight, engine.flight.plan
     destination = engine.db.airport(plan.destination) if plan and plan.destination else None
-    goal = _descent_target(engine, destination, raw)
+    goal = _handoff_level(engine, destination, raw)
     if goal >= _feet(raw) - 500:
         return None
     target = _next_level(_feet(raw), _feet(raw), goal, _descent_step_ft(engine, _feet(raw)), DESCENT_REST_FT)
@@ -2282,7 +2306,7 @@ def _descent_due(engine, station, raw, callsign, destination, remaining: float, 
     """The first descent, or the next step down, when a three degree path to the hand-off needs it; else None."""
     flight = engine.flight
     cleared = flight.cleared_ft or 0
-    goal = _descent_target(engine, destination, raw)
+    goal = _handoff_level(engine, destination, raw)
     # Three degrees is about 300 ft per mile; ten miles in hand for slowing down, and more where descents begin early.
     ident, feet = destination.ident if destination else "", _feet(raw)
     early = _descent_lead_nm(ident, feet)
@@ -2292,7 +2316,7 @@ def _descent_due(engine, station, raw, callsign, destination, remaining: float, 
     if not flight.descent_given:
         # From a low cruise the level is left later when the arrival adds miles, as the level it goes down to is
         # higher. From a high one it is not: real crews start down where they would for the straight line.
-        start = goal if feet < LOW_CRUISE_FT else _descent_target(engine, destination, raw, track=False)
+        start = _descent_target(engine, destination, raw, track=feet < LOW_CRUISE_FT)
         needed = (feet - start) / 300 + gate + 10
         if remaining <= needed + early:
             # Given before the path needs it: when to start down is the pilot's to choose.
