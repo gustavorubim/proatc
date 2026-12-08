@@ -448,9 +448,10 @@ def _wind(engine, intent, station, issue, raw, variation) -> str:
 # ---- requests every controller answers ----------------------------------------------
 
 
-def acceptable_runway(airport, runway: str, weather, raw: dict | None = None) -> str | None:
+def acceptable_runway(airport, runway: str, weather, raw: dict | None = None, airline: bool = False) -> str | None:
     """Why this runway cannot be given ('tailwind eight knots'), or None when it can. Without the weather it
-    cannot be given: nobody knows the wind."""
+    cannot be given: nobody knows the wind. `airline`: the flight has an airline's callsign, which makes an
+    aircraft of a type nobody knows a jet."""
     from .taxi import aircraft_category
 
     ends = {end: heading for rw in airport.runways for end, heading in rw.ends()}
@@ -462,7 +463,8 @@ def acceptable_runway(airport, runway: str, weather, raw: dict | None = None) ->
         return None  # the airport is using it now, whatever the wind: its real ATIS says so
     length = next(rw.length_m for rw in airport.runways if runway in (rw.end1, rw.end2))
     longest = max(rw.length_m for rw in airport.runways)
-    if raw is not None and length < min(SHORT_RUNWAY_M, 0.6 * longest) and aircraft_category(raw.get("aircraft_type")) != "props":
+    light = raw is None or aircraft_category(raw.get("aircraft_type"), airline) == "props"
+    if not light and length < min(SHORT_RUNWAY_M, 0.6 * longest):
         return "runway too short"
     if weather is None:
         return "wind not known"
@@ -776,7 +778,7 @@ def runway_request(engine, intent, station, issue, raw, callsign, hello, faa: bo
         return _reply(engine, f"{callsign}, {hello}{given}say the runway you request")
     here = station.airport is not None
     weather = issue.weather if issue and here else weather_at(engine, airport, raw)
-    why = acceptable_runway(airport, wanted, weather, raw)
+    why = acceptable_runway(airport, wanted, weather, raw, engine._airline() is not None)
     spoken = say.runway(wanted)
     if why == "wind not known":
         who = None if here else _who(engine, "approach", airport) or _who(engine, "tower", airport)

@@ -38,6 +38,10 @@ GLIDE_FT_PER_NM = 318.4  # a three degree glide path
 # then level for miles, and higher than them further out.
 APPROACH_FT_PER_NM = 225
 DESCENT_FT_PER_NM = 400  # a little over three degrees: the steepest descent counted on to reach the glide path
+# On a downwind or base leg the line is read this many miles further on than the aircraft is, and the leg's own
+# altitude is given once the line is within this many feet of it (`with_the_miles`).
+PATTERN_LEAD_NM = 7
+PATTERN_STEP_FT = 2000
 
 
 @dataclass
@@ -102,7 +106,9 @@ def next_vector(
         # Not yet vectored: only a descent this far out. One already on a downwind leg is turned onto base however
         # wide the leg is, or it would fly on with nothing more said.
         # As real arrivals come down: so many feet for every mile beyond the point where final is joined.
-        target = platform_ft + APPROACH_FT_PER_NM * (position.distance_nm - final_nm)
+        # The miles are the ones it will fly: an aircraft coming from behind the airport is thirty miles from the
+        # runway and sixty from landing, and by the distance alone it was brought down to its last level there.
+        target = platform_ft + APPROACH_FT_PER_NM * (miles_to_run(position, final_nm, None) - final_nm)
         return Vector("descend", None, max(pattern, min(_round_up(target), _round_up(current_ft))))
 
     far_enough = position.along_nm >= final_nm + BASE_BEYOND_NM
@@ -124,6 +130,27 @@ def next_vector(
     # Not far enough out: fly away from the airport, parallel to the runway, drifting off the
     # centreline first if the aircraft is close to it so there is room for the base turn.
     return turn_out(position, course_true, pattern)
+
+
+def with_the_miles(vector: Vector, position: Position, platform_ft: int, final_nm: float, ceiling_ft: float) -> int:
+    """The altitude that comes with a downwind or base leg: the leg's own, or, on a leg with many miles still to
+    fly, the line real arrivals come down along (`APPROACH_FT_PER_NM`), read `PATTERN_LEAD_NM` further on, so that
+    the aircraft has the room to get down to it. Never a climb: no higher than `ceiling_ft`, where the aircraft
+    is or is cleared to.
+
+    The leg's own altitude is given as soon as the line is within `PATTERN_STEP_FT` of it, and at once to an
+    aircraft that is less than that above it: the last step is a large one, said on its own, and a small one comes
+    with the turn as it always did. On the pattern most aircraft fly (a base turn ten miles from final) nothing
+    changes.
+
+    A leg was given its own altitude whatever its length: an aircraft turned onto a base leg thirty miles from
+    the centreline flew all of it at the altitude final is joined at, seven minutes level, where real arrivals
+    are 7,700 ft above the airport."""
+    to_join = miles_to_run(position, final_nm, vector.stage) - final_nm
+    line = _round_up(platform_ft + APPROACH_FT_PER_NM * max(to_join - PATTERN_LEAD_NM, 0.0))
+    if line <= vector.altitude_ft + PATTERN_STEP_FT or ceiling_ft < vector.altitude_ft + PATTERN_STEP_FT:
+        return vector.altitude_ft
+    return max(vector.altitude_ft, min(line, _round_up(ceiling_ft)))
 
 
 def turn_out(position: Position, course_true: float, altitude_ft: int, again: bool = False) -> Vector:

@@ -140,8 +140,12 @@ def test_a_leg_given_beyond_the_sector_altitude_circle_is_brought_down_inside_it
     engine.flight.pending = None
     stage = engine.flight.arrival.stage
     inside = engine.tick(approach, ISSUE, at(51.0 - south, THRESHOLD[1] + 23 * NM_LON, feet=7000, heading=270))
-    assert "descend altitude two thousand five hundred feet" in inside.text  # inside the circle: down to the approach's
+    # Inside the circle: down from the floor, by the twenty-eight miles it still has to fly...
+    assert "descend altitude five thousand feet" in inside.text
     assert engine.flight.arrival.stage == stage
+    engine.flight.pending = None
+    nearer = engine.tick(approach, ISSUE, at(51.0 - south, THRESHOLD[1] + 17 * NM_LON, feet=5000, heading=270))
+    assert "descend altitude two thousand five hundred feet" in nearer.text  # ...and then to the approach's own
 
 
 def test_well_above_the_glide_path_on_final_is_told_and_the_tower_waits(world):  # noqa: F811

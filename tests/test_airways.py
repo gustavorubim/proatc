@@ -1,7 +1,7 @@
 """Airways and the full route, the en-route track watch, directs to any waypoint ahead, and oceanic airspace."""
 
 from proatc.airways import Airways, coordinate, expand, next_ahead, parse_airways, spoken_coordinate
-from proatc.centers import CenterIndex, parse_atc
+from proatc.centers import Center, CenterIndex, Polygon, parse_atc
 from proatc.engine import Engine
 from proatc.flightplan import FlightPlan
 from proatc.intents import Intent
@@ -164,6 +164,28 @@ def test_oceanic_airspace_is_position_reports_not_radar(tmp_path):
     assert engine.suggestions(ocean, None, here)[0]["text"].endswith(
         "position, flight level three eight zero, estimating five one north zero one zero west"
     )
+
+
+def test_a_radar_centres_lower_airspace_is_not_oceanic_because_the_data_names_it_so():
+    def area(south, north, west, east, floor, ceiling):
+        points = [(south, west), (north, west), (north, east), (south, east)]
+        return Polygon(floor, ceiling, points, box=(south, north, west, east))
+
+    # As the sim's data has it: Miami Center from flight level 180 up, and the same airspace below that given to
+    # "Miami Oceanic" with the sea beyond, both the same facility on the same frequencies.
+    radar = Center("MIAMI", "KZMA", [119820, 123670], [area(24.0, 30.2, -85.3, -76.3, 18000, 60000)])
+    sea = [area(19.7, 27.8, -79.0, -67.7, 0, 60000), area(24.0, 30.2, -85.3, -76.3, 0, 17999)]
+    ocean = Center("MIAMI OCEANIC", "KZMA", [119820, 123670], sea)
+    elsewhere = Center("NEW YORK OCEANIC", "KZWY", [130900], [area(27.8, 40.0, -76.0, -60.0, 0, 60000)])
+    centers = CenterIndex([ocean, radar, elsewhere])
+    over_miami = (25.8, -80.3)
+    for feet in (1500, 9000, 17000, 30000):  # a departure from Miami, all the way up
+        assert centers.at(*over_miami, feet) is radar
+    assert centers.station_for(centers.at(*over_miami, 5000)).callsign == "Miami Center"
+    assert centers.on_frequency(119820, *over_miami).center is radar
+    # Out over the sea, where no radar centre of the facility reaches at any level, it is oceanic as before.
+    assert centers.at(21.0, -72.0, 30000) is ocean and centers.at(21.0, -72.0, 5000) is ocean
+    assert centers.at(35.0, -65.0, 36000) is elsewhere
 
 
 def test_a_pressure_below_one_thousand_is_said_with_its_unit():

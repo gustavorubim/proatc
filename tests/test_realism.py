@@ -86,7 +86,7 @@ def test_first_vector_for_an_arrival_from_the_approach_side_is_the_dogleg(tmp_pa
 
 def test_downwind_is_extended_for_traffic_on_final(tmp_path):
     _, engine, approach, _ = make(tmp_path)
-    engine.handle(Intent("check_in"), approach, ISSUE, at(51.1, 5.0, feet=7000, heading=90))
+    engine.handle(Intent("check_in"), approach, ISSUE, at(51.1, 5.0, feet=5000, heading=90))
     assert engine.flight.arrival.stage == "downwind"
     engine.flight.pending = None  # read back: the next instruction waits for it
     turning_point = at(51.1, 5.75, feet=3500, heading=90)
@@ -283,6 +283,22 @@ def test_taxi_route_knows_its_turns_and_stands_know_who_uses_them(tmp_path):
     assert assign_stand(net, "helos", None, APRON, rng) is None
     assert aircraft_category("A20N") == "jets" and aircraft_category("B77W") == "heavy"
     assert aircraft_category("C172") == "props" and aircraft_category("", airline=True) == "jets"
+
+
+def test_an_aircraft_is_the_kind_its_type_says_not_the_kind_its_first_two_letters_say():
+    kinds = {
+        "heavy": "A306 A310 A333 A359 A388 B744 B752 B763 B77W B789 MD11 C17",
+        "jets": "A318 A319 A20N A21N B37M B38M B39M B738 MD82 E170 E75L E195 CRJ9 CL60 FA7X GLF6 G650 C25C C750 E55P PC24 SF50",
+        "turboprops": "AT76 DH8D B350 B190 BE9L PC12 TBM9 SF34 EVOT",
+        "props": "C172 C72R BE58 SR22 P28A TB20 DA42",
+    }
+    for kind, types in kinds.items():
+        for icao in types.split():
+            assert aircraft_category(icao) == kind, icao
+            assert aircraft_category(icao, airline=True) == kind, icao  # a callsign does not change a type that is known
+    # A type nobody knows: a jet with an airline's callsign, a light aircraft without.
+    assert aircraft_category("ZZZZ", airline=True) == "jets" and aircraft_category("ZZZZ") == "props"
+    assert aircraft_category(None) == "props" and aircraft_category(" b38m ") == "jets"
 
 
 def test_a_runway_on_the_taxi_route_is_held_short_of_until_cleared_to_cross(tmp_path):

@@ -78,6 +78,8 @@ def test_an_arrival_high_behind_the_airport_is_not_slowed_until_it_is_low_and_ne
     approach = db.station(124300, 51.0, 5.0)
     first = engine.handle(Intent("check_in"), approach, ISSUE, flown(at(50.9, 4.6, feet=19000, heading=60), 300))
     assert "heading zero niner zero" in first.text and "speed" not in first.text  # the downwind leg, and no speed
+    # ...and not down to the leg's altitude with sixty miles still to fly: by those miles, as real arrivals come down.
+    assert first.expect["altitude"] == 13000
     engine.flight.pending = None
     arrival = engine.flight.arrival
     arrival.pace, arrival.final_nm = Pace(reduce_kt=220, reduce_nm=28, slow_nm=16), 10
@@ -86,10 +88,16 @@ def test_an_arrival_high_behind_the_airport_is_not_slowed_until_it_is_low_and_ne
         reply = engine.tick(approach, ISSUE, flown(at(51.1, lon, feet=feet, heading=90), knots))
         said.append(reply.text if reply else None)
         engine.flight.pending = None
-    # Nothing at 15,000 ft. At 11,000 ft and still at 280 knots, the usual speed below flight level one hundred, and
-    # no less. Nothing at 9,000 ft, nor at 7,500 ft with twenty-nine miles to run; then the speed for the approach.
-    usual, slower = f"{CALLSIGN}, reduce speed two five zero knots", f"{CALLSIGN}, reduce speed two two zero knots"
-    assert said == [None, usual, None, None, slower]
+    # No speed at 15,000 ft. At 11,000 ft and still at 280 knots, the usual speed below flight level one hundred, and
+    # no less. Nothing at 9,000 ft, no speed at 7,500 ft with twenty-nine miles to run; then the speed for the
+    # approach. Each comes with the next level down when one is due, and the leg's own altitude is the last of them.
+    assert said == [
+        f"{CALLSIGN}, descend flight level one one zero",
+        f"{CALLSIGN}, descend flight level zero eight zero, reduce speed two five zero knots",
+        None,
+        f"{CALLSIGN}, descend altitude six thousand feet, Q N H one zero one three",
+        f"{CALLSIGN}, descend altitude three thousand five hundred feet, reduce speed two two zero knots",
+    ]
     assert arrival.speed_kt == 220 and arrival.stage == "downwind"
 
 
@@ -134,9 +142,11 @@ def test_an_aircraft_that_does_not_fly_that_fast_is_not_told_to_hold_a_speed(wor
 def slowed(world):  # noqa: F811
     """On the downwind leg with a speed assigned."""
     db, engine, _ = world
-    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.cleared_ft = True, "EGXX", 6000
+    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.cleared_ft = True, "EGXX", 5000
     approach = db.station(124300, 51.0, 5.0)
-    engine.handle(Intent("check_in"), approach, ISSUE, flown(at(51.1, 5.0, feet=6000, heading=90), 250))
+    # At 5,000 ft, less than 2,000 ft above the leg's altitude: that altitude comes with the heading.
+    first = engine.handle(Intent("check_in"), approach, ISSUE, flown(at(51.1, 5.0, feet=5000, heading=90), 250))
+    assert first.expect["altitude"] == 3500
     engine.flight.pending = None
     engine.flight.arrival.pace = Pace(reduce_kt=220, reduce_nm=28, slow_nm=16)
     raw = flown(at(51.1, 5.6, feet=5000, heading=90), 250)

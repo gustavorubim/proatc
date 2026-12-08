@@ -293,20 +293,47 @@ def nearest_parking(net: TaxiNetwork, lat: float, lon: float) -> Parking | None:
     return min(net.parking, key=lambda p: distance_nm(lat, lon, p.lat, p.lon), default=None)
 
 
-HEAVY_TYPES = ("B74", "B77", "B78", "B76", "B75", "A33", "A34", "A35", "A38", "A30", "A31", "MD1")
-JET_TYPES = ("A2", "A3", "B7", "E1", "E2", "E7", "CR", "MD", "BC", "F7", "F1", "C5", "C6", "C7", "GL", "LJ")
-TURBOPROP_TYPES = ("AT", "DH", "SF", "B3", "PC", "TB", "SW")
+# ICAO type designators by the stand category of apt.dat. The longest prefix that matches decides: "A310" is a
+# heavy, and "A318" and "A319", which begin the same way, are not; "B350" is a King Air and "B38M" a 737 MAX; "C17"
+# is a Globemaster and "C172" is not. Two letters were too few: they made an A319 a heavy and a 737 MAX a turboprop,
+# and a Challenger, a Falcon or a Citation a piston single, to be given an intersection departure from 800 metres.
+AIRCRAFT_KINDS = {
+    "heavy": (
+        "A30", "A310", "A33", "A34", "A35", "A38", "A3ST", "A124", "A225", "A400", "B74", "B75", "B76", "B77", "B78",
+        "B52", "BLCF", "C5M", "C17", "CONC", "DC10", "IL62", "IL76", "IL86", "IL96", "K35", "KC10", "L101", "MD11",
+    ),
+    "jets": (
+        "A14", "A15", "A19N", "A2", "A318", "A319", "A32", "AJ27", "B37M", "B38M", "B39M", "B3XM", "B46", "B70",
+        "B71", "B72", "B73", "BCS", "BE40", "C25", "C50", "C51", "C52", "C55", "C56", "C65", "C68", "C70", "C75",
+        "C919", "CL", "CRJ", "DC8", "DC9", "E13", "E14", "E17", "E19", "E29", "E35", "E45", "E50P", "E55P", "E545",
+        "E550", "E75", "EA50", "F1", "F2", "F3", "F4", "F70", "F900", "FA", "G150", "G280", "G450", "G550", "G650",
+        "GA5C", "GA6C", "GA7C", "GA8C", "GALX", "GL5", "GL6", "GL7", "GLEX", "GLF", "H25", "HA4T", "HDJT", "J328",
+        "L39", "LJ", "MD8", "MD9", "MU30", "PC24", "PRM1", "RJ", "SF50", "SU", "T134", "T154", "T204", "YK4",
+    ),
+    "turboprops": (
+        "A748", "AN12", "AN24", "AN26", "AN28", "AN32", "AT", "ATP", "B190", "B350", "BE10", "BE20", "BE30", "BE9",
+        "C130", "C208", "C212", "C27J", "C295", "C30J", "C425", "C441", "CN35", "D228", "D328", "DH8", "DHC6", "DHC7",
+        "E110", "E120", "EPIC", "EVOT", "F27", "F406", "F50", "IL18", "JS", "KODI", "L188", "L410", "M600", "MU2",
+        "P180", "P46T", "PAY", "PC12", "PC21", "PC6", "PC7", "PC9", "SB20", "SF34", "SW3", "SW4", "TBM",
+    ),
+    # Named only where a jet's or a turboprop's prefix, or an airline's callsign, would take them for something else.
+    "props": (
+        "AA5", "BE23", "BE33", "BE35", "BE36", "BE55", "BE58", "BE60", "BE76", "C15", "C170", "C172", "C175", "C177",
+        "C18", "C20", "C21", "C310", "C340", "C402", "C414", "C421", "C72R", "C77R", "C82", "DA4", "DA6", "DHC2",
+        "DR4", "G109", "G115", "G120", "M20", "P28", "P32", "PA", "RV", "SR2", "TB1", "TB2",
+    ),
+}  # fmt: skip
+_KIND_OF = {prefix: kind for kind, prefixes in AIRCRAFT_KINDS.items() for prefix in prefixes}
 
 
 def aircraft_category(icao_type: str | None, airline: bool = False) -> str:
-    """The apt.dat stand category an aircraft belongs to, from its ICAO type."""
-    kind = (icao_type or "").upper()
-    if kind[:3] in HEAVY_TYPES:
-        return "heavy"
-    if kind[:2] in JET_TYPES:
-        return "jets"
-    if kind[:2] in TURBOPROP_TYPES:
-        return "turboprops"
+    """The apt.dat stand category an aircraft belongs to, from its ICAO type. A type the table does not know is a
+    jet when the flight has an airline's callsign (`airline`), else a light aircraft."""
+    kind = (icao_type or "").upper().strip()
+    for length in range(len(kind), 0, -1):
+        found = _KIND_OF.get(kind[:length])
+        if found:
+            return found
     return "jets" if airline else "props"
 
 

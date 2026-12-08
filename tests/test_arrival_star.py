@@ -179,7 +179,9 @@ def test_on_its_arrival_an_aircraft_comes_down_by_the_miles_it_has_to_fly_not_th
     engine.set_plan(FlightPlan("EGXX", "LFXX", [], 24000))
     engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.cleared_ft = True, "EGXX", 24000
     _, vectored = check_in(db, engine, here)
-    assert vectored.expect["altitude"] < by_track - 3000  # with no arrival: down to the downwind leg's altitude now
+    # With no arrival it is vectored round a pattern, which is shorter than the arrival's track: lower, by those
+    # miles, and not down to the downwind leg's altitude with fifty miles still to fly, as it was.
+    assert arrival.platform_ft + 5000 < vectored.expect["altitude"] < by_track
 
 
 def test_the_arrival_is_flown_to_the_runway_approach_gives_not_the_one_in_the_flight_plan(arrivals):
