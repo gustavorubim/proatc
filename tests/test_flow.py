@@ -241,7 +241,7 @@ def test_approach_holds_an_arrival_then_vectors_it(tmp_path):
     clock[0] += 10
     release = engine.tick(approach, ISSUE, at_fix)
     assert release.text.startswith(
-        f"{CALLSIGN}, leave the hold, turn right heading zero seven zero, descend altitude four thousand two hundred feet"
+        f"{CALLSIGN}, leave the hold, turn right heading zero seven zero, descend flight level zero niner zero"
     )
     assert engine.flight.arrival.hold is None and engine.summary().get("holding") is None
     assert engine.handle(Intent("check_in"), approach, ISSUE, at_fix).text == f"{CALLSIGN}, roger"  # one hold per arrival
@@ -257,9 +257,9 @@ def test_a_hold_on_request_lasts_until_the_pilot_is_ready(tmp_path):
     asked = engine.handle(Intent("request_hold"), approach, ISSUE, inbound)
     assert (
         asked.text
-        == f"{CALLSIGN}, hold at Echox as published, descend flight level one zero zero, advise when ready for the approach"
+        == f"{CALLSIGN}, hold at Echox as published, descend flight level one one zero, advise when ready for the approach"
     )
-    engine.handle(Intent("readback", altitude=10000), approach, ISSUE, inbound)
+    engine.handle(Intent("readback", altitude=11000), approach, ISSUE, inbound)
     clock[0] += 7200
     assert engine.tick(approach, ISSUE, at(51.0, 4.95, feet=11000, heading=270)) is None  # no time limit
     ready = engine.handle(Intent("cancel_hold"), approach, ISSUE, at(51.0, 4.95, feet=11000, heading=270))
@@ -312,9 +312,12 @@ def test_vectors_stay_above_the_minimum_safe_altitude():
     assert next_vector(abeam, course, platform, 8000).altitude_ft == 3500
     assert next_vector(abeam, course, platform, 8000, safe_ft=4200).altitude_ft == 4200
     assert next_vector(abeam, course, platform, 8000, safe_ft=14250).altitude_ft == 14300
-    far = locate(51.0, 4.0, threshold, course)
+    far = locate(51.0, 6.7, threshold, course)  # fifty miles out, on the side final is flown from
     assert next_vector(far, course, platform, 20000).altitude_ft == 12000  # 225 ft a mile from where final is joined
     assert next_vector(far, course, platform, 20000, safe_ft=16000).altitude_ft == 16000  # no lower, however far out
+    # As far out behind the airport, with the airport to pass and a downwind leg to fly: by those miles, not the distance.
+    behind = locate(51.0, 4.0, threshold, course)
+    assert next_vector(behind, course, platform, 20000).altitude_ft == 19000
     on_final = locate(51.04, 5.75, threshold, course)
     assert next_vector(on_final, course, platform, 3000, safe_ft=4200).altitude_ft == 2500  # the published approach altitude
 

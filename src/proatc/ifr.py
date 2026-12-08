@@ -62,6 +62,7 @@ from .vectors import (
     too_high_ft,
     turn_direction,
     turn_out,
+    with_the_miles,
 )
 
 RADAR_KINDS = ("departure", "approach", "center")
@@ -1371,6 +1372,12 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
         vector = replace(vector, altitude_ft=max(vector.altitude_ft, floor))
     feet = _feet(raw)
     cleared = flight.cleared_ft if flight.cleared_ft is not None else feet
+    if vector.stage in ("downwind", "base"):
+        # A leg with many miles still to fly is flown higher than the leg's own altitude, by those miles.
+        level = with_the_miles(vector, position, arrival.platform_ft, arrival.final_nm, min(feet, cleared))
+        if vector.altitude_ft < level and level > cleared - STEP_DOWN_FT:
+            level = int(math.ceil(cleared / 1000) * 1000)  # too small a step to say with the turn: it keeps its level
+        vector = replace(vector, altitude_ft=level)
     # Held up by the terrain's floor beyond the circle, above the altitude the approach is joined at inside it.
     raised = beyond and vector.altitude_ft > arrival.platform_ft
     excess = too_high_ft(position, feet, vector.altitude_ft, airport.elev_ft) if vector.stage == "intercept" else 0
@@ -1437,13 +1444,15 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     if vector.heading_true is not None:
         heading = round(((vector.heading_true + variation) % 360) / 5) * 5 % 360 or 360
         current = raw.get("heading_mag", heading)
-        if abs((heading - current + 180) % 360 - 180) < 8:
-            parts.append(f"fly heading {say.heading(heading)}")  # already pointing that way
-        else:
-            parts.append(f"turn {turn_direction(current, heading)} heading {say.heading(heading)}")
-        expect["heading"] = heading
-        arrival.heading, arrival.heading_at, arrival.heading_asked = heading, engine.now(), False
-        arrival.heading_turn = abs((heading - current + 180) % 360 - 180)
+        # A further descent on the leg it is flying: the heading it has is not said again.
+        if not (step and heading == arrival.heading):
+            if abs((heading - current + 180) % 360 - 180) < 8:
+                parts.append(f"fly heading {say.heading(heading)}")  # already pointing that way
+            else:
+                parts.append(f"turn {turn_direction(current, heading)} heading {say.heading(heading)}")
+            expect["heading"] = heading
+            arrival.heading, arrival.heading_at, arrival.heading_asked = heading, engine.now(), False
+            arrival.heading_turn = abs((heading - current + 180) % 360 - 180)
     if vector.altitude_ft < min(cleared, feet + 200):
         flight.cleared_ft, flight.descent_given = vector.altitude_ft, True
         transition = _transition_ft(engine, airport.ident, faa)

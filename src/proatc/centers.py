@@ -200,7 +200,15 @@ class CenterIndex:
         inside = [c for c in self.centers if c.contains(lat, lon, altitude_ft)]
         if not inside and altitude_ft is not None:
             inside = [c for c in self.centers if c.contains(lat, lon)]
-        return min(inside, key=lambda c: c.area, default=None)
+        found = min(inside, key=lambda c: c.area, default=None)
+        if found is not None and found.oceanic:
+            # The sim's data gives the airspace of Miami Center below flight level 180 to "Miami Oceanic", the same
+            # facility on the same frequencies: a departure from Miami was handed to "Miami Radio" and worked by
+            # position reports, over Florida. Where the same facility's radar centre covers the place at another
+            # level, the place is that centre's.
+            radar = [c for c in self.centers if not c.oceanic and c.facility == found.facility and c.contains(lat, lon)]
+            found = min(radar, key=lambda c: c.area, default=found)
+        return found
 
     def on_frequency(self, khz: int, lat: float, lon: float) -> CenterStation | None:
         """A centre that covers this position and works this frequency."""

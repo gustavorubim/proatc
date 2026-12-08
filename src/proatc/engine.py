@@ -451,10 +451,9 @@ class Engine:
             return None
         return next((end for rw in airport.runways for end in (rw.end1, rw.end2) if _end(end) == _end(runway)), None)
 
-    @staticmethod
-    def _long_enough(airport: Airport, idents: list[str], raw: dict) -> list[str]:
+    def _long_enough(self, airport: Airport, idents: list[str], raw: dict) -> list[str]:
         """Of these runways, those as long as an aircraft of this kind needs; all of them when none is."""
-        need = INTERSECTION_NEEDS_M[aircraft_category(raw.get("aircraft_type"))]
+        need = INTERSECTION_NEEDS_M[aircraft_category(raw.get("aircraft_type"), self._airline() is not None)]
         lengths = {end: rw.length_m for rw in airport.runways for end in (rw.end1, rw.end2)}
         return [ident for ident in idents if lengths.get(ident, 0.0) >= need] or idents
 
@@ -526,7 +525,9 @@ class Engine:
         if not asked or asked[0] != airport.ident or asked[2] != purpose:
             return None
         weather = issue.weather if issue else weather
-        if weather is not None and answers.acceptable_runway(airport, asked[1], weather, self.last_raw):
+        if weather is not None and answers.acceptable_runway(
+            airport, asked[1], weather, self.last_raw, self._airline() is not None
+        ):
             self.flight.requested_runway = None  # the wind has changed: back to the runway in use
             return None
         return asked[1]

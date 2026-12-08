@@ -374,7 +374,7 @@ def test_a_crossing_is_held_by_a_real_aircraft_using_the_runway_either_way_and_n
 def downwind(tmp_path):
     clock = [0.0]
     _, engine, approach, _ = arrival_world(tmp_path, clock=lambda: clock[0])
-    engine.handle(Intent("check_in"), approach, ISSUE, at(51.1, 5.0, feet=7000, heading=90))
+    engine.handle(Intent("check_in"), approach, ISSUE, at(51.1, 5.0, feet=5000, heading=90))
     assert engine.flight.arrival.stage == "downwind"
     engine.flight.pending = None
     engine.flight.arrival.speed_kt = 180  # slowed already: these tests are about the turn, not the speed before it

@@ -332,38 +332,41 @@ def test_vectors_to_the_ils_and_handoff_to_tower(world):
 
     inbound = at(51.1, 4.3, feet=13000, heading=90)
     first = engine.handle(Intent("check_in"), approach, ISSUE, inbound)
-    assert first.text == (
-        f"{CALLSIGN}, Eastfield Approach, identified, descend flight level one zero zero, expect I L S approach runway two seven"
-    )
+    # Forty miles behind the airport, with seventy to fly round the pattern: real arrivals are higher than 13,000 ft
+    # there, and nothing lower is given yet.
+    assert first.text == f"{CALLSIGN}, Eastfield Approach, identified, expect I L S approach runway two seven"
     engine.flight.pending = None  # read back: the next instruction waits for it
-    # Outside vectoring range, down at the level given: the next descent on the way in, then nothing until lower.
-    step = engine.tick(approach, ISSUE, at(51.1, 4.55, feet=10000, heading=90))
-    assert step.text == f"{CALLSIGN}, descend flight level zero eight zero"
-    engine.flight.pending = None
-    assert engine.tick(approach, ISSUE, at(51.1, 4.56, feet=9800, heading=90)) is None
-
-    abeam = at(51.1, 5.0, feet=7000, heading=90)
-    downwind = engine.tick(approach, ISSUE, abeam)
-    # Abeam the airport at 7,000 ft, with thirty miles still to fly: no speed yet. Real arrivals are at two five
-    # zero there.
-    assert downwind.text == (
-        f"{CALLSIGN}, fly heading zero niner zero, descend altitude three thousand five hundred feet, Q N H one zero one three"
-    )
-    assert downwind.expect == {"heading": 90, "altitude": 3500}
-    assert engine.tick(approach, ISSUE, abeam) is None  # no repeat while the stage is unchanged
-    assert engine.summary()["heading"] == 90 and engine.summary().get("speed_kt") is None
-
-    wrong = engine.handle(Intent("readback", heading=100, altitude=3500), approach, ISSUE, abeam)
-    assert wrong.text.startswith(f"{CALLSIGN}, negative, fly heading zero niner zero")
-    assert engine.handle(Intent("readback", heading=90, altitude=3500), approach, ISSUE, abeam).text == ""
-
-    # Further along the downwind leg, with the miles to run this arrival is slowed at: the speed, on its own.
     engine.flight.arrival.pace = Pace(reduce_kt=220, reduce_nm=28, slow_nm=16, final_kt=160, final_until_nm=4)
-    slowed = engine.tick(approach, ISSUE, at(51.1, 5.55, feet=5000, heading=90))
-    assert slowed.text == f"{CALLSIGN}, reduce speed two two zero knots"
+
+    def said(lon: float, feet: float):
+        reply = engine.tick(approach, ISSUE, at(51.1, lon, feet=feet, heading=90))
+        engine.flight.pending = None
+        return reply.text if reply else None
+
+    assert said(4.55, 13000) is None  # outside vectoring range, and not yet low enough for a descent
+    downwind = engine.tick(approach, ISSUE, at(51.1, 4.7, feet=13000, heading=90))
+    # The downwind leg, with fifty-six miles still to fly: the heading, and no descent to the leg's altitude yet.
+    assert downwind.text == f"{CALLSIGN}, fly heading zero niner zero" and downwind.expect == {"heading": 90}
+    assert engine.tick(approach, ISSUE, at(51.1, 4.7, feet=13000, heading=90)) is None  # no repeat on the same leg
+    assert engine.summary()["heading"] == 90 and engine.summary().get("speed_kt") is None
+    wrong = engine.handle(Intent("readback", heading=100), approach, ISSUE, at(51.1, 4.7, feet=13000, heading=90))
+    assert wrong.text.startswith(f"{CALLSIGN}, negative, fly heading zero niner zero")
+    assert engine.handle(Intent("readback", heading=90), approach, ISSUE, at(51.1, 4.7, feet=13000, heading=90)).text == ""
+
+    # Along the leg it comes down by the miles it still has to fly, 2,000 ft or more at a time, and the heading it
+    # is flying is not said again. Abeam the airport it is at 11,000 ft with forty-four miles to fly, where it was
+    # sent down to 3,500 ft; real arrivals are 9,600 ft above the airport with forty to fly.
+    assert said(4.85, 13000) == f"{CALLSIGN}, descend flight level one one zero"
+    assert said(4.9, 12500) is None and said(5.0, 11000) is None
+    assert said(5.2, 11000) == f"{CALLSIGN}, descend flight level zero eight zero"
+    assert said(5.3, 9000) is None
+    assert said(5.4, 8000) == f"{CALLSIGN}, descend altitude six thousand feet, Q N H one zero one three"
+    # With the miles to run this arrival is slowed at: the speed, on its own.
+    assert said(5.45, 7000) == f"{CALLSIGN}, reduce speed two two zero knots"
     assert engine.summary()["speed_kt"] == 220
-    engine.flight.pending = None
-    assert engine.tick(approach, ISSUE, at(51.1, 5.6, feet=4800, heading=90)) is None  # said once
+    # The leg's own altitude, once the line real arrivals come down along is within 2,000 ft of it.
+    assert said(5.5, 6000) == f"{CALLSIGN}, descend altitude three thousand five hundred feet"
+    assert said(5.6, 5000) is None  # said once
     base = engine.tick(approach, ISSUE, at(51.1, 5.75, feet=3500, heading=90))
     assert base.text == f"{CALLSIGN}, turn right heading one eight zero, descend altitude two thousand five hundred feet"
     engine.flight.pending = None  # read back: the next instruction waits for it
@@ -595,11 +598,11 @@ def test_the_controller_notices_a_level_bust_a_wrong_heading_and_a_wrong_squawk(
     assert engine.tick(west, None, {**through, "vs_fpm": 0.0}) is None  # above the level but not going through it
 
     # A heading that is not being flown is repeated after a while, once.
-    flight.origin_ident, flight.cleared_ft = "ELSE", 7000
+    flight.origin_ident, flight.cleared_ft = "ELSE", 5000
     approach = db.station(124300, 51.0, 5.0)
-    engine.handle(Intent("check_in"), approach, ISSUE, at(51.1, 5.0, feet=7000, heading=270))
-    engine.handle(Intent("readback", heading=90, altitude=3500), approach, ISSUE, at(51.1, 5.0, feet=7000, heading=270))
-    still_west = {**at(51.1, 5.0, feet=6000, heading=270), "vs_fpm": -800.0}
+    engine.handle(Intent("check_in"), approach, ISSUE, at(51.1, 5.0, feet=5000, heading=270))
+    engine.handle(Intent("readback", heading=90, altitude=3500), approach, ISSUE, at(51.1, 5.0, feet=5000, heading=270))
+    still_west = {**at(51.1, 5.0, feet=4500, heading=270), "vs_fpm": -800.0}
     assert engine.tick(approach, ISSUE, still_west) is None  # give the turn time
     clock[0] += 60
     assert engine.tick(approach, ISSUE, still_west) is None  # a turn right round takes a minute at rate one
