@@ -75,7 +75,7 @@ Most settings are changed in the app's settings screen and remembered in `settin
 - `src/proatc/navdata.py`: `apt.dat` parser and airport/frequency index
 - `src/proatc/weather.py`, `atis.py`, `phraseology.py`: surface weather, ATIS text, radio pronunciation
 - `src/proatc/engine.py`, `ifr.py`, `vectors.py`: the rules engine, the instrument-flight logic and radar vectors
-- `src/proatc/arrivalplan.py`: the way in as one thing: the legs an arrival still has to fly, from where it is to the runway. Made at every look beside the rules that work the way in out for themselves, and written to the journal; nothing a controller says reads it yet
+- `src/proatc/arrivalplan.py`: the way in as one thing, legs with their kind, ends and miles: the path approach intends from where the aircraft is to the runway (kept on the arrival and written to the journal), the path the centre counts the miles of, and every leg the aircraft may still be taken along, for the minimum sector altitude. The rules in `ifr.py` read these and decide; the pattern's own legs are `vectors.pattern_miles`
 - `src/proatc/procedures.py`, `centers.py`, `flightplan.py`, `taxi.py`: SIDs/STARs/approaches, en-route centres, the filed plan, taxi routes
 - `src/proatc/airac.py`: the AIRAC cycle of the sim's navigation data, the one in force by the calendar, and the warning for a plan made on another
 - `src/proatc/radio.py`: station on the tuned frequency, controller briefing, ATIS broadcast thread

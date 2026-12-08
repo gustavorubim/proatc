@@ -192,17 +192,17 @@ def miles_to_run(position: Position, final_nm: float, stage: str | None) -> floa
     out to where base is turned if it is not that far out yet, across to the centreline, and in along final.
     Speed control goes by this, not by the distance to the airport: abeam the runway on a downwind leg an aircraft
     is five miles from it and thirty from landing."""
-    if stage == "intercept":
-        join = max(joins_at(position), 0.0)
-        return math.hypot(position.along_nm - join, position.cross_nm) + join
-    turn = max(position.along_nm, final_nm + BASE_BEYOND_NM)  # where the base leg is turned
-    return max((turn - position.along_nm) + position.cross_nm + turn, position.distance_nm)
+    miles = 0.0
+    for _, length in pattern_miles(position, final_nm, stage):
+        miles += length
+    return miles if stage == "intercept" else max(miles, position.distance_nm)
 
 
 def pattern_miles(position: Position, final_nm: float, stage: str | None) -> tuple[tuple[str, float], ...]:
     """The legs the vectors make from where the aircraft is, and the miles of each, in the order they are flown:
     out to where base is turned if it is not that far out yet, across to the centreline, and in along final; or,
-    on an intercept heading, to where that meets final and in. `miles_to_run` is their sum."""
+    on an intercept heading, to where that meets final and in. `miles_to_run` is their sum, and `arrivalplan` lays
+    them on the ground: the pattern is worked out here and nowhere else."""
     if stage == "intercept":
         join = max(joins_at(position), 0.0)
         return (("intercept", math.hypot(position.along_nm - join, position.cross_nm)), ("final", join))
