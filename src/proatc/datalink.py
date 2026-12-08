@@ -25,7 +25,7 @@ from urllib.parse import parse_qsl, urlsplit
 from . import aircraftlink, certificate
 from . import phraseology as say
 from .atis import uses_faa_style
-from .engine import Reply
+from .engine import Reply, handed_on
 from .intents import Intent
 from .radio import observe, who_answers
 from .xpbridge import magnetic_variation
@@ -38,6 +38,8 @@ GONE_S = 240.0  # an aircraft that has not asked for its messages this long is n
 BY_DATALINK = {"altitude", "frequency"}  # unprompted instructions that are written when the aircraft is logged on
 US_CLEARANCE = "KUSA"  # where aircraft in the United States log on for a departure clearance
 NAME = re.compile(r"[A-Z0-9-]{2,12}")  # a callsign or a station: anything else would break the messages it is put in
+SENT_KEPT = 20  # numbered messages remembered per aircraft, so that a wilco or an unable is taken for the one it names
+NOT_SENT = object()  # what a wilco names when its number is none of those: never the instruction waiting
 
 # ---- from the radio's words to a written message ------------------------------------------------------------------
 
@@ -185,14 +187,16 @@ def _center(db, raw: dict):
     return db.centers.at(raw["lat"], raw["lon"], raw.get("elevation_m", 0.0) / 0.3048)
 
 
-def answer(db, engine, book, intent: Intent, raw: dict, telex: bool = False):
+def answer(db, engine, book, intent: Intent, raw: dict, telex: bool = False, about=None):
     """The engine's answer to a message from the aircraft, and the station it is from. A replay of a flight's journal
-    comes through here too (replay.py)."""
+    comes through here too (replay.py). `about` is the instruction a wilco or an unable names, when it names one."""
     station = station_for(db, engine, raw)
     with engine.lock:
         flight = engine.flight
         if intent.intent in ("readback", "unable") and (flight.pending is None or flight.pending is not flight.linked):
             return Reply(""), station  # nothing was sent that it could answer; what was said by voice is answered by voice
+        if intent.intent in ("readback", "unable") and about is not None and about is not flight.pending:
+            return Reply(""), station  # a late answer to an older message: the newer instruction waits for its own
         if intent.intent == "readback":  # wilco
             return _accepted(flight), station
         if station is None:
@@ -212,6 +216,7 @@ def answer(db, engine, book, intent: Intent, raw: dict, telex: bool = False):
 
 def _accepted(flight) -> Reply:
     pending, flight.pending, flight.linked = flight.pending, None, None
+    handed_on(flight, pending)  # "contact ground when ready": the frequency to tune next, as after a voice readback
     return Reply(pending.on_correct)
 
 
@@ -234,6 +239,7 @@ class Aircraft:
     waiting: deque = field(default_factory=lambda: deque(maxlen=50))
     number: int = 0  # of the last message sent to it
     asked_at: float = -1e9
+    sent: dict[int, object] = field(default_factory=dict)  # the instruction each of the last SENT_KEPT messages carried
 
 
 class Datalink:
@@ -294,7 +300,9 @@ class Datalink:
             codes += [airport.ident] + ([US_CLEARANCE] if uses_faa_style(airport.ident) else [])
         return codes
 
-    def _send(self, plane: Aircraft, unit: str, text: str, answers: str = "NE", to: str = "", telex: bool = False) -> None:
+    def _send(
+        self, plane: Aircraft, unit: str, text: str, answers: str = "NE", to: str = "", telex: bool = False, reply=None
+    ) -> None:
         text = re.sub(r"[{}]", "", text)
         if telex:
             plane.waiting.append(f"{{{unit} telex {{{text}}}}}")
@@ -302,6 +310,11 @@ class Datalink:
         self.numbered += 1
         plane.number = self.numbered
         plane.waiting.append(f"{{{unit} cpdlc {{/data2/{plane.number}/{to}/{answers}/{text}}}}}")
+        if reply is not None:
+            # Its answer names this number: kept to know which instruction a wilco accepts.
+            plane.sent[plane.number] = reply
+            while len(plane.sent) > SENT_KEPT:
+                del plane.sent[next(iter(plane.sent))]
 
     # ---- messages from the aircraft -------------------------------------------------------------------------------
 
@@ -314,6 +327,8 @@ class Datalink:
         if len(parts) < 6 or parts[1].lower() != "data2":
             return
         number, text = parts[2] if re.fullmatch(r"[0-9]{1,9}", parts[2]) else "", parts[5].strip()
+        # The number of the message it answers: a wilco is for that instruction, which may not be the newest.
+        about = plane.sent.get(int(parts[3]), NOT_SENT) if re.fullmatch(r"[0-9]{1,9}", parts[3]) else None
         said = " ".join(text.upper().replace("@", " ").split())
         if said.startswith("REQUEST LOGON"):
             self._logon(plane, unit, number)
@@ -326,9 +341,9 @@ class Datalink:
         elif unit != plane.unit and not (unit in self.codes() and _asks_for_clearance(text)):
             self._send(plane, unit, "SERVICE UNAVAILABLE", to=number)
         elif re.match(r"(WILCO|ROGER|AFFIRM|ACCEPT)\b", said):
-            self._call(plane, unit, text, Intent("readback"), number)
+            self._call(plane, unit, text, Intent("readback"), number, about=about)
         elif re.match(r"(UNABLE|NEGATIVE)\b", said):
-            self._call(plane, unit, text, Intent("unable"), number)
+            self._call(plane, unit, text, Intent("unable"), number, about=about)
         elif not said.startswith("STANDBY"):
             raw = self.bridge.snapshot() if self.bridge.connected else {}
             self._call(plane, unit, text, read(text, raw.get("elevation_m", 0.0) / 0.3048), number)
@@ -344,8 +359,10 @@ class Datalink:
         use = f" Log on to {codes[0]}." if codes else ""
         self.emit({"type": "info", "text": f"Datalink: {unit} does not control where the aircraft is.{use}"})
 
-    def _call(self, plane: Aircraft, unit: str, text: str, intent: Intent | None, number: str, telex: bool = False) -> None:
-        """A message answered by the rules engine, as a call on the radio is."""
+    def _call(
+        self, plane: Aircraft, unit: str, text: str, intent: Intent | None, number: str, telex: bool = False, about=None
+    ) -> None:
+        """A message answered by the rules engine, as a call on the radio is. `about`: the instruction a wilco names."""
         if intent is None:
             # Kept in the journal, so that a problem report shows what an aircraft asked that was not understood.
             self.emit({"type": "info", "text": f"Datalink: {plane.callsign} wrote what Pro ATC does not answer: {text}"})
@@ -358,9 +375,9 @@ class Datalink:
         self.emit({"type": "pilot", "text": text, "source": "datalink"})
         fields = {key: value for key, value in vars(intent).items() if value not in (None, "", False)}
         self.emit({"type": "understood", "intent": intent.intent, "fields": fields, "link": "telex" if telex else "cpdlc"})
-        reply, station = answer(self.db, self.engine, self.book, intent, raw, telex)
+        reply, station = answer(self.db, self.engine, self.book, intent, raw, telex, about)
         if reply is not None and reply.text:
-            self._reply(plane, unit, station, reply.text, reply.expect, number, telex)
+            self._reply(plane, unit, station, reply, number, telex)
         else:
             if intent.intent not in ("readback", "unable"):
                 self._send(plane, unit, "UNABLE" if reply is None else "ROGER", to=number, telex=telex)
@@ -368,11 +385,11 @@ class Datalink:
         if self.after:
             self.after()
 
-    def _reply(self, plane, unit, station, text: str, expect: dict, number: str, telex: bool, unprompted: bool = False) -> None:
-        line = self.line(text, station)
-        instruction = bool(expect) or line.startswith("PROCEED DIRECT")
-        self._send(plane, unit, line, "WU" if instruction else "NE", number, telex)
-        event = {"type": "atc", "station": station.callsign if station else unit, "text": text, "shown": line,
+    def _reply(self, plane, unit, station, reply, number: str, telex: bool, unprompted: bool = False) -> None:
+        line = self.line(reply.text, station)
+        instruction = bool(reply.expect) or line.startswith("PROCEED DIRECT")
+        self._send(plane, unit, line, "WU" if instruction else "NE", number, telex, reply)
+        event = {"type": "atc", "station": station.callsign if station else unit, "text": reply.text, "shown": line,
                  "unprompted": unprompted, "link": "telex" if telex else "cpdlc"}  # fmt: skip
         self.emit(event)
 
@@ -409,7 +426,7 @@ class Datalink:
                 return
             self.engine.on_air(reply)
             link(self.engine, reply)
-            self._reply(plane, plane.unit, station, reply.text, reply.expect, "", False, unprompted=True)
+            self._reply(plane, plane.unit, station, reply, "", False, unprompted=True)
 
     # ---- weather --------------------------------------------------------------------------------------------------
 

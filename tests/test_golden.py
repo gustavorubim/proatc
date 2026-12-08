@@ -311,7 +311,7 @@ def test_a_saved_log_replays_to_the_same_answers(tmp_path):
 
     parked = at(50.996, -1.0, ground=True)
     clearance = record(parked, 121700, "request_clearance", flight_rules="IFR", destination="Paris")
-    record(parked, 121700, "readback", squawk=clearance.expect["squawk"])
+    record(parked, 121700, "readback", squawk=clearance.expect["squawk"], altitude=clearance.expect["altitude"])
     record(parked, 121700, "request_taxi")
     record(parked, 121700, "readback", runway="09R")
     record(at(50.999, -1.0, ground=True), 121700, "request_crossing")

@@ -30,6 +30,8 @@ export interface Store {
   engine: EngineState | null
   log: Line[]
   transmitting: boolean
+  /** Where the last call is on its way to an answer, for the indicator by the talk button. */
+  activity: Activity
   /** How far start-up has got: the loading bar, until the engine is ready. */
   loading: Loading
   lastInstruction: { station: string; text: string } | null
@@ -62,11 +64,41 @@ export interface Store {
 
 export const MAX_LINES = 300
 
+/** A call on its way to an answer: the key held, the words being written down, their meaning being worked out
+ * (the language model), and the controller's answer being decided and voiced. */
+export type Activity = 'idle' | 'listening' | 'transcribing' | 'understanding' | 'replying'
+
+/** The stage a call reaches with this message from the engine. Anything that ends a call (an answer, a silence, an
+ * error, a note such as "too short") ends the indicator too. */
+export function activityAfter(activity: Activity, message: EngineMessage): Activity {
+  switch (message.type) {
+    case 'tx':
+      return message.on ? 'listening' : 'transcribing'
+    case 'pilot':
+      return message.source === 'datalink' ? activity : 'understanding'
+    case 'understood':
+      return activity === 'understanding' ? 'replying' : activity
+    case 'atc':
+      return message.unprompted ? activity : 'idle'
+    case 'silent':
+    case 'error':
+    case 'coach':
+      return 'idle'
+    case 'info':
+      // "too short", "nothing heard": a call that ends before it is written down. A note at any other time (a radio
+      // tuned, a datalink logon) is not about the call under way.
+      return activity === 'transcribing' ? 'idle' : activity
+    default:
+      return activity
+  }
+}
+
 export const initialStore: Store = {
   link: 'connecting',
   engine: null,
   log: [],
   transmitting: false,
+  activity: 'idle',
   loading: initialLoading,
   lastInstruction: null,
   contacts: [],
@@ -192,6 +224,12 @@ export function reduce(store: Store, action: Action): Store {
   }
 
   const message = action.message
+  const next = reduceMessage(store, message)
+  const activity = activityAfter(store.activity, message)
+  return activity === next.activity ? next : { ...next, activity }
+}
+
+function reduceMessage(store: Store, message: EngineMessage): Store {
   switch (message.type) {
     case 'state':
       return { ...store, engine: message }
@@ -229,14 +267,15 @@ export function reduce(store: Store, action: Action): Store {
       }
     }
     case 'silent':
-      return push(store, 'note', '', message.text ?? 'Readback correct. The controller stays silent.')
+      return push(store, 'note', '', message.text ?? 'The controller stays silent.')
     case 'timings':
       return annotate(store, 'atc', `${message.total.toFixed(1)} s`)
     case 'atis':
       return push(store, 'atis', `${message.airport} ATIS ${message.mhz}`, message.text)
     case 'info': {
       const next = push(store, 'note', '', message.text)
-      return message.text.startsWith(NEW_FLIGHT) ? { ...next, contacts: [] } : next
+      // A new flight: the last one's controllers and its last instruction are not this one's.
+      return message.text.startsWith(NEW_FLIGHT) ? { ...next, contacts: [], lastInstruction: null } : next
     }
     case 'error':
       return push(store, 'error', '', message.text)

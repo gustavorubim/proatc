@@ -50,6 +50,16 @@ describe('the flight strip', () => {
     expect(stripCells(level).find((cell) => cell.label === 'Cleared')?.value).toBe('15,000 ft')
   })
 
+  it('says whether the approach is cleared or only to be expected, and the frequency to call next', () => {
+    const expected = engine({ flight: { approach: 'I L S runway 01L', next_frequency: '118.800' } })
+    const cells = stripCells(expected).map((cell) => `${cell.label} ${cell.value}`)
+    expect(cells).toContain('Approach ILS 01L (expect)')
+    expect(cells).toContain('Next 118.800')
+    const cleared = engine({ flight: { approach: 'I L S runway 01L', approach_cleared: true } })
+    expect(stripCells(cleared).map((cell) => cell.value)).toContain('ILS 01L')
+    expect(stripAlert(engine({ flight: { holding_for_traffic: true } }))).toBe('HELD FOR TRAFFIC')
+  })
+
   it('says first what must not be missed', () => {
     expect(stripAlert(CLEARED)).toBe('HOLD SHORT 27R')
     expect(stripAlert(engine({ flight: { hold_short: '27R', emergency: 'mayday' } }))).toBe('MAYDAY')

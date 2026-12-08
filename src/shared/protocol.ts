@@ -262,6 +262,24 @@ export interface Datalink {
   heard: boolean
 }
 
+/** Why X-Plane cannot be read, by kind; `text` is what to tell the person. */
+export interface XPlaneProblem {
+  kind: 'refused' | 'version' | 'no_flight' | 'timeout' | 'lost' | 'other'
+  text: string
+}
+
+/** The link to X-Plane: data coming in, how old the last of it is, and why there is none. */
+export interface XPlaneLink {
+  connected: boolean
+  /** Seconds since the sim last sent a value; null when it never has. */
+  age_s: number | null
+  /** Connected, but nothing has come for a few seconds. */
+  stale: boolean
+  /** The sim says it is paused. */
+  paused?: boolean
+  problem: XPlaneProblem | null
+}
+
 export interface EngineState {
   datalink?: Datalink | null
   type: 'state'
@@ -275,6 +293,10 @@ export interface EngineState {
     stt_device: string | null
     can_tune?: boolean
     provider?: string
+    /** 'off', 'readbacks' or 'full': what the copilot does on the radio. */
+    copilot?: string
+    /** The link to X-Plane (xpbridge.status): null before the engine is ready. */
+    xplane?: XPlaneLink | null
   }
   aircraft: { callsign?: string; aircraft_type?: string; on_ground?: boolean; altitude_ft?: number } | null
   radio: {
@@ -306,6 +328,10 @@ export interface EngineState {
     star?: string
     cleared_altitude_ft?: number
     approach?: string
+    /** The approach above is cleared, not only to be expected. */
+    approach_cleared?: boolean
+    /** Held short or in position for traffic: the takeoff clearance follows unasked. */
+    holding_for_traffic?: boolean
     heading?: number
     speed_kt?: number
     direct_to?: string

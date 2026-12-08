@@ -1,5 +1,7 @@
 """Procedures, en-route centres, vectors and the instrument flight from clearance to the approach."""
 
+import dataclasses
+
 import pytest
 
 from proatc import ifr
@@ -260,6 +262,11 @@ def test_step_levels():
     assert _next_level(26000, 27500, 13000) == 16000
     assert _next_level(16000, 17000, 13000) == 13000
     assert _next_level(8000, 8000, 6000) == 6000
+    # A centre's descent that would leave less than its smallest step to the hand-off level goes all the way. Found
+    # flying Miami to Tampa: from flight level two four zero to 18,000 ft, then 14,000 ft ninety seconds later.
+    assert _next_level(24000, 25400, 14000, 6000, ifr.DESCENT_REST_FT) == 14000
+    assert _next_level(36000, 36000, 14000, 6000, ifr.DESCENT_REST_FT) == 30000  # far from it: still a step
+    assert _next_level(36000, 36000, 14000, 18000, ifr.DESCENT_REST_FT) == 14000  # 4,000 ft would be left
 
 
 def test_departure_centres_descent_and_handoff_to_approach(world):
@@ -611,6 +618,44 @@ def test_the_controller_notices_a_level_bust_a_wrong_heading_and_a_wrong_squawk(
     clock[0] += 60
     assert engine.tick(approach, ISSUE, still_west).text == f"{CALLSIGN}, fly heading zero niner zero"
     assert engine.tick(approach, ISSUE, still_west) is None
+
+
+def test_a_level_held_off_the_cleared_level_is_a_bust_even_with_no_vertical_speed(world):
+    # Found on a real flight, Miami to Tampa, with the sim sped up: cleared flight level two four zero, the aircraft
+    # went from 23,600 ft to 25,500 ft between two looks and levelled there, a minute at 1,400 ft above its level with
+    # nothing said. Climbing through the level was all that was called, and by the next look it was level.
+    db, engine, centers = world
+    clock = [1000.0]
+    engine.now = lambda: clock[0]
+    flight = engine.flight
+    flight.has_been_airborne, flight.origin_ident, flight.squawk = True, "EGXX", "4521"
+    west = centers.on_frequency(127500, 51.0, 0.0)
+    engine.handle(Intent("check_in"), west, None, at(51.0, 0.0, feet=20000, heading=90))
+    flight.pending, flight.cleared_ft = None, 24000  # cleared flight level two four zero, read back
+    flight.plan = dataclasses.replace(flight.plan, cruise_ft=24000)  # its cruise: no climb to give
+
+    def level(feet):
+        return {**at(51.0, 0.1, feet=feet, heading=90), "vs_fpm": 0.0}
+
+    engine.tick(west, None, {**at(51.0, 0.1, feet=23700, heading=90), "vs_fpm": 1500.0})  # reaching it
+    assert engine.tick(west, None, level(25400)) is None  # level above it: given a moment
+    clock[0] += ifr.LEVEL_OFF_S - 1
+    assert engine.tick(west, None, level(25400)) is None
+    clock[0] += 2
+    bust = engine.tick(west, None, level(25400))
+    assert bust.text == f"{CALLSIGN}, check your level, cleared flight level two four zero" and bust.event == "level_bust"
+    clock[0] += 60
+    assert engine.tick(west, None, level(25400)) is None  # said once
+
+    # Within the tolerance, and on the way down to a lower level from above, nothing is said however long it lasts.
+    flight.bust_called_for = None
+    assert engine.tick(west, None, level(24300)) is None
+    clock[0] += 60
+    assert engine.tick(west, None, level(24300)) is None
+    flight.cleared_ft, flight.descent_given = 18000, True  # at pilot's discretion: when to leave 24,000 is the pilot's
+    engine.tick(west, None, level(24000))
+    clock[0] += 120
+    assert engine.tick(west, None, level(24000)) is None
 
 
 def test_an_unanswered_instruction_is_said_again_once(world):

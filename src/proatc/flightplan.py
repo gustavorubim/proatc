@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 
 import httpx
@@ -106,6 +107,28 @@ def fetch_simbrief(user: str) -> FlightPlan:
         raise PlanError("SimBrief sent something that is not a briefing.") from error
 
 
+LOWEST_CRUISE_FT, HIGHEST_CRUISE_FT = 1000, 60000
+
+
+def cruise_level(said: str | int | None) -> int | None:
+    """The cruise altitude in feet from what was typed: 'FL350', '350' (a flight level), '35000' or '35,000 ft'
+    (feet). Anything else is refused rather than read in part: 'FL35O' is not 3,500 ft."""
+    text = " ".join(str(said if said is not None else "").split()).upper()
+    if not text:
+        return None
+    level = re.fullmatch(r"(?:FL ?)?(\d{2,3})", text)
+    feet = re.fullmatch(r"(\d{1,2},?\d{3})(?: ?(?:FT|FEET))?", text)
+    if level:
+        cruise = int(level.group(1)) * 100
+    elif feet:
+        cruise = int(feet.group(1).replace(",", ""))
+    else:
+        raise PlanError("The cruise level must be a flight level such as FL350 or 350, or feet such as 35000.")
+    if not LOWEST_CRUISE_FT <= cruise <= HIGHEST_CRUISE_FT:
+        raise PlanError("The cruise level must be between FL010 and FL600.")
+    return cruise
+
+
 def manual(
     destination: str, cruise_fl: str | int | None = None, route: str = "", origin: str | None = None, callsign: str = ""
 ) -> FlightPlan:
@@ -115,12 +138,6 @@ def manual(
         raise PlanError("The callsign must be letters and digits, such as BAW123 or N512SR.")
     if not (3 <= len(destination) <= 4 and destination.isalnum()):
         raise PlanError("The destination must be an airport code such as LFPG.")
-    cruise = None
-    if cruise_fl not in (None, ""):
-        digits = "".join(c for c in str(cruise_fl) if c.isdigit())
-        if not digits:
-            raise PlanError("The cruise level must be a number such as 360.")
-        # 360 means FL360; 36000 means feet.
-        cruise = int(digits) * 100 if int(digits) < 1000 else int(digits)
+    cruise = cruise_level(cruise_fl)
     return FlightPlan(origin=origin, destination=destination, route=route.upper().split(), cruise_ft=cruise,
                       callsign=callsign or None)  # fmt: skip

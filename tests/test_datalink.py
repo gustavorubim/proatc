@@ -221,7 +221,9 @@ def test_the_toliss_clearance_request_gives_its_destination_when_no_plan_is_load
     link.engine.flight.plan = None
     send(link, "cpdlc", "EGXX", "/data2/1//Y/REQUEST EGXX-LFXX EGXX.WESTA.LFXX")
     answer = send(link, "poll")
-    assert "CLEARED TO EASTFIELD" in answer and "SQUAWK" in answer, answer
+    # The destination is an airport: it becomes the flight's plan, and the clearance has an initial altitude.
+    assert "CLEARED TO LFXX" in answer and "CLIMB" in answer and "SQUAWK" in answer, answer
+    assert link.engine.flight.plan.origin == "EGXX" and link.engine.flight.plan.destination == "LFXX"
 
 
 def test_a_message_cannot_end_another(link):

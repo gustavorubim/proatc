@@ -391,6 +391,17 @@ def _part(failed: list | None, name: str, make, default=None):
         return default
 
 
+def connection(session: Session) -> dict | None:
+    """The link to X-Plane as the window shows it: whether data comes in, how old it is, and why not (xpbridge)."""
+    bridge = session.bridge if session.ready else None
+    status = getattr(bridge, "status", None)
+    if status is None:
+        return None
+    found = dict(status())
+    found["paused"] = bool(found["connected"] and bridge.snapshot().get("paused"))
+    return found
+
+
 def build_state(session: Session, db: AirportDB, failed: list | None = None) -> dict:
     """Everything the app shows that is not a one-off event."""
     config = session.config
@@ -404,6 +415,7 @@ def build_state(session: Session, db: AirportDB, failed: list | None = None) -> 
             "provider": config.llm.provider,
             "ptt_key": config.ptt.key,
             "stt_device": session.stt.device if session.ready else None,
+            "copilot": config.atc.copilot,
         },
         "aircraft": None,
         "radio": None,
@@ -423,6 +435,7 @@ def build_state(session: Session, db: AirportDB, failed: list | None = None) -> 
         "computer": session.computer,
         "sound_check": {"running": session._checking, "last": session.last_sound_check},
     }
+    state["status"]["xplane"] = _part(failed, "X-Plane connection", lambda: connection(session), None)
     if session.joystick:
         state["settings"]["options"] = {**session.options, "joysticks": list(session.joystick.names)}
     if session.ready and session.engine.flight.plan:
@@ -1004,8 +1017,7 @@ class AppServer:
         elif name == "clear_plan":
             session.engine.set_plan(None)
         elif name == "new_flight":
-            session.engine.reset()
-            self.emit({"type": "info", "text": "New flight: clearances and contacts cleared."})
+            session.engine.reset()  # which says so in the app (Session: engine.on_new_flight)
         elif name == "chart":
             found = session.engine.chart(str(command.get("ident", "")).strip().upper()[:8])
             if found:

@@ -2151,3 +2151,77 @@ a.button {
     font-size: 13px;
   }
 }
+
+/* ---- the clearance in force, above the conversation ---- */
+
+.clearance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 16px 0;
+}
+
+.clearance .item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.clearance label {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.clearance .item.pending {
+  border-style: dashed;
+}
+
+.clearance .item.alert {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ---- who else is on the radio: the datalink and the copilot ---- */
+
+.helpers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+/* ---- the call under way, and lines that came while reading back up ---- */
+
+.activity {
+  align-self: flex-start;
+  margin: 0 0 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.activity-listening {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.unread {
+  align-self: center;
+  margin: -44px 0 8px;
+  position: relative;
+  z-index: 1;
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--panel-2);
+  color: var(--accent);
+  cursor: pointer;
+}

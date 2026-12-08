@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { type FormEvent, type UIEvent, useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { Command, Debrief, EngineMessage, EngineState, Suggestion, UpdateState } from '../../shared/protocol'
 import { ReviewDialog } from './ReviewDialog'
 import { AirportMap } from './AirportMap'
@@ -9,7 +9,8 @@ import { controllers, formatLevel, KIND_LABEL, type Layout, rememberLayout, save
 import { PlanCycle, PlanWarning } from './PlanAirac'
 import { SettingsDialog } from './Settings'
 import { StartupProgress } from './StartupProgress'
-import { fillDestination, initialStore, type Line, reduce, stillOffered } from './store'
+import { ACTIVITY_LABEL, approachLabel, clearanceItems, xplaneLight } from './status'
+import { type Activity, fillDestination, initialStore, type Line, reduce, stillOffered } from './store'
 import { TrafficMap } from './TrafficMap'
 import { updateView } from './updates'
 
@@ -340,11 +341,15 @@ function Pill({ ok, label, detail }: { ok: boolean | 'wait'; label: string; deta
   )
 }
 
+/** Where the plan shown came from, after its title. */
+const PLAN_SOURCE: Record<string, string> = { simbrief: ' · SimBrief', clearance: ' · from the clearance' }
+
 function PlanCard({ engine, send }: { engine: EngineState | null; send: (command: Command) => void }) {
   const plan = engine?.plan
   const [user, setUser] = useState('')
   const [destination, setDestination] = useState('')
   const [cruise, setCruise] = useState('')
+  const [route, setRoute] = useState('')
   const [callsign, setCallsign] = useState('')
   const [manual, setManual] = useState(false)
   const saved = engine?.simbrief_user ?? ''
@@ -354,7 +359,7 @@ function PlanCard({ engine, send }: { engine: EngineState | null; send: (command
     return (
       <section className="card">
         <div className="eyebrow">
-          Flight plan{plan.source === 'simbrief' ? ' · SimBrief' : ''}
+          Flight plan{PLAN_SOURCE[plan.source ?? ''] ?? ''}
           <button className="link" onClick={() => send({ cmd: 'clear_plan' })}>
             clear
           </button>
@@ -379,7 +384,7 @@ function PlanCard({ engine, send }: { engine: EngineState | null; send: (command
           className="plan-form"
           onSubmit={(event) => {
             event.preventDefault()
-            if (destination.trim()) send({ cmd: 'plan', destination, cruise, route: '', callsign })
+            if (destination.trim()) send({ cmd: 'plan', destination, cruise, route, callsign })
           }}
         >
           <input
@@ -387,7 +392,12 @@ function PlanCard({ engine, send }: { engine: EngineState | null; send: (command
             value={destination}
             onChange={(e) => setDestination(e.target.value)}
           />
-          <input placeholder="Cruise, e.g. 360" value={cruise} onChange={(e) => setCruise(e.target.value)} />
+          <input placeholder="Cruise, e.g. FL360" value={cruise} onChange={(e) => setCruise(e.target.value)} />
+          <input
+            placeholder="Route, e.g. ALFAX UL9 BRAVO (optional)"
+            value={route}
+            onChange={(e) => setRoute(e.target.value)}
+          />
           <input
             placeholder="Callsign, e.g. BAW123 (optional)"
             value={callsign}
@@ -442,7 +452,7 @@ function TunedCard({ engine }: { engine: EngineState | null }) {
       <div className="eyebrow">Tuned</div>
       <div className="freq">{radio?.mhz ?? '---.---'}</div>
       <div className="station">
-        {station ? station.callsign : engine?.status.sim ? 'No station in range' : 'Simulator not connected'}
+        {station ? station.callsign : engine?.status.sim ? 'No station in range' : xplaneLight(engine).label}
       </div>
       {station?.airport && (
         <div className="muted">
@@ -467,7 +477,66 @@ function TunedCard({ engine }: { engine: EngineState | null }) {
           </span>
         </div>
       )}
+      <RadioHelpers engine={engine} />
     </section>
+  )
+}
+
+const COPILOT_LABEL: Record<string, string> = { readbacks: 'reads back', full: 'flies the radio' }
+
+/** Who else is on the radio with the pilot: the aircraft's datalink and the copilot, with what each is doing. */
+function RadioHelpers({ engine }: { engine: EngineState | null }) {
+  const datalink = engine?.datalink
+  const copilot = engine?.status.copilot
+  const helpers: { key: string; label: string; on: boolean; title: string }[] = []
+  if (datalink?.on) {
+    helpers.push({
+      key: 'cpdlc',
+      label: datalink.unit ? `CPDLC · ${datalink.unit}` : 'CPDLC · not logged on',
+      on: Boolean(datalink.unit),
+      title: datalink.unit
+        ? `The aircraft is logged on to ${datalink.unit}: instructions from it may come in writing`
+        : datalink.codes.length
+          ? `Log on to ${datalink.codes.join(' or ')} in the aircraft to receive instructions in writing`
+          : 'No controller here takes a datalink logon'
+    })
+  }
+  if (copilot && copilot !== 'off') {
+    helpers.push({
+      key: 'copilot',
+      label: `Copilot · ${COPILOT_LABEL[copilot] ?? copilot}`,
+      on: true,
+      title:
+        copilot === 'full'
+          ? 'The copilot reads back, checks in and follows hand-offs (Settings)'
+          : 'The copilot reads back instructions (Settings)'
+    })
+  }
+  if (!helpers.length) return null
+  return (
+    <div className="helpers">
+      {helpers.map((helper) => (
+        <span key={helper.key} className={helper.on ? 'chip chip-atis' : 'chip'} title={helper.title}>
+          {helper.label}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+/** The clearance in force, across the conversation: what to fly now, whatever has been said since. */
+function ClearanceBar({ engine }: { engine: EngineState | null }) {
+  const items = clearanceItems(engine)
+  if (!items.length) return null
+  return (
+    <div className="clearance" aria-label="Clearance in force">
+      {items.map((item) => (
+        <span key={`${item.label}-${item.value}`} className={item.tone ? `item ${item.tone}` : 'item'}>
+          <label>{item.label}</label>
+          <span className="mono">{item.value}</span>
+        </span>
+      ))}
+    </div>
   )
 }
 
@@ -527,7 +596,7 @@ function FlightCard({ engine, send, brief }: CardProps & { brief?: boolean }) {
           ) : null}
           {!brief && flight.sid && <span className="chip">SID {flight.sid}</span>}
           {!brief && flight.star && <span className="chip">STAR {flight.star}</span>}
-          {!brief && flight.approach && <span className="chip">{flight.approach.replaceAll(' ', '')}</span>}
+          {!brief && flight.approach && <span className="chip">{approachLabel(flight.approach)}</span>}
           {flight.heading ? <span className="chip">HDG {String(flight.heading).padStart(3, '0')}</span> : null}
           {flight.speed_kt ? <span className="chip">{flight.speed_kt} kt</span> : null}
           {flight.direct_to && <span className="chip">DCT {flight.direct_to}</span>}
@@ -807,9 +876,38 @@ export function App() {
     })
   }
 
+  // The conversation follows new lines only while it is scrolled to its end: someone reading back up is not pulled
+  // down, and is told that lines have come instead. The last line's id, not the count: the count stops changing
+  // once the oldest lines are let go (MAX_LINES).
+  const lastId = store.log.length ? store.log[store.log.length - 1].id : 0
+  const [unread, setUnread] = useState(0)
+  const atEnd = useRef(true)
+  const seenId = useRef(lastId)
   useEffect(() => {
-    logEnd.current?.scrollIntoView({ block: 'end' })
-  }, [store.log.length])
+    const added = store.log.filter((line) => line.id > seenId.current).length
+    seenId.current = lastId
+    if (atEnd.current) logEnd.current?.scrollIntoView({ block: 'end' })
+    else if (added) setUnread((count) => count + added)
+  }, [lastId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const onLogScroll = (event: UIEvent<HTMLDivElement>): void => {
+    const box = event.currentTarget
+    atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 48
+    if (atEnd.current) setUnread(0)
+  }
+  const toEnd = (): void => {
+    atEnd.current = true
+    setUnread(0)
+    logEnd.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })
+  }
+
+  // The indicator of the call under way goes after a while even if no answer ever comes to end it.
+  const [shownActivity, setShownActivity] = useState<Activity>('idle')
+  useEffect(() => {
+    setShownActivity(store.activity)
+    if (store.activity === 'idle' || store.activity === 'listening') return
+    const giveUp = setTimeout(() => setShownActivity('idle'), 30000)
+    return () => clearTimeout(giveUp)
+  }, [store.activity])
 
   useEffect(() => {
     if (store.savedLog) void window.proatc?.reveal(store.savedLog)
@@ -938,10 +1036,7 @@ export function App() {
           </div>
           <div className="lights">
             <Pill ok={ready ? true : store.fatal ? false : 'wait'} label={ready ? 'Engine ready' : 'Engine starting'} />
-            <Pill
-              ok={Boolean(engine?.status.sim)}
-              label={engine?.status.sim ? 'X-Plane connected' : 'X-Plane not connected'}
-            />
+            <Pill {...xplaneLight(engine)} />
             {engine?.status.provider === 'local' ? (
               <Pill ok label="Local model" detail={engine.status.model} />
             ) : (
@@ -979,6 +1074,7 @@ export function App() {
         )}
 
         <main className="main">
+          {layout !== 'strip' && <ClearanceBar engine={engine} />}
           {store.lastInstruction && (
             <div className="instruction">
               <div className="eyebrow">
@@ -1007,7 +1103,7 @@ export function App() {
             />
           )}
 
-          <div className="log">
+          <div className="log" onScroll={onLogScroll}>
             {store.fatal && <div className="line line-error">{store.fatal}</div>}
             {!ready && !store.fatal && <StartupProgress percent={store.loading.percent} />}
             {ready && store.log.length === 0 && (
@@ -1019,7 +1115,8 @@ export function App() {
                 ) : (
                   'Click a call below, or type one.'
                 )}
-                {!engine?.status.sim && ' Start X-Plane and load a flight for real airports and frequencies.'}
+                {!engine?.status.sim &&
+                  ` ${engine?.status.xplane?.problem?.text ?? 'Start X-Plane and load a flight for real airports and frequencies.'}`}
               </div>
             )}
             {store.log.map((line) => (
@@ -1027,8 +1124,18 @@ export function App() {
             ))}
             <div ref={logEnd} />
           </div>
+          {unread > 0 && (
+            <button className="unread" onClick={toEnd}>
+              {unread === 1 ? '1 new line' : `${unread} new lines`} ↓
+            </button>
+          )}
 
           <div className="composer">
+            {shownActivity !== 'idle' && (
+              <div className={`activity activity-${shownActivity}`} aria-live="polite">
+                {ACTIVITY_LABEL[shownActivity]}
+              </div>
+            )}
             {asking ? (
               <form className="ask" onSubmit={submitDestination}>
                 <span>Destination for the clearance request</span>

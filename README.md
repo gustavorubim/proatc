@@ -36,7 +36,7 @@ These links always give the newest version. [All releases](https://github.com/gu
 3. Click "Add OpenRouter key" and paste a key from [openrouter.ai/keys](https://openrouter.ai/keys).
 4. Start X-Plane 12, load a flight, click a frequency in the app and hold right Ctrl to talk.
 
-Needs X-Plane 12.1.1 or newer. Works with SimBrief and Navigraph. No plugin to install.
+Needs X-Plane 12.4 or newer. Works with SimBrief and Navigraph. No plugin to install.
 
 Windows is the system Pro ATC is developed and flown on. The Mac and Linux versions are new: they are built and started by automated tests, and not yet flown. If you try one, [tell us how it went](https://github.com/gustavorubim/proatc/issues/new/choose). Intel Macs are not supported yet.
 

@@ -524,6 +524,21 @@ class AirportDB:
         ]
         return airport
 
+    def named(self, said: str) -> Airport | None:
+        """The airport a place's name stands for, as a pilot says it with no code: 'Tampa', 'London Heathrow'. Its
+        spoken name is that name; of several, the one with the longest runway. None when none is called that: 'London'
+        or 'New York' does not say which, and a clearance to the wrong airport is worse than one to a name alone."""
+        said = " ".join(said.split()).lower()
+        if len(said) < 3:
+            return None
+        rows = self.db.execute(
+            "SELECT a.ident, a.name, MAX(r.length_m) FROM airports a JOIN runways r ON r.ident = a.ident "
+            "WHERE a.name LIKE ? AND a.ident GLOB '[A-Z][A-Z][A-Z][A-Z]' GROUP BY a.ident",
+            (f"%{said.split()[0]}%",),
+        ).fetchall()
+        exact = [(length or 0.0, ident) for ident, name, length in rows if clean_name(name).lower() == said]
+        return self.airport(max(exact)[1]) if exact else None
+
     def record_lines(self, airport: Airport) -> list[str]:
         """This airport's raw apt.dat rows (taxiways, stands), read straight from the file that defines it."""
         source = self.db.execute(
