@@ -71,7 +71,8 @@ def test_far_out_the_descent_goes_by_the_miles_to_fly_not_the_distance():
     straight_in = next_vector(ahead, 270.0, PLATFORM, 20000)
     the_long_way = next_vector(behind, 270.0, PLATFORM, 20000)
     assert straight_in.stage == the_long_way.stage == "descend"
-    assert straight_in.altitude_ft == 10000  # 225 ft a mile for the thirty miles beyond where final is joined
+    assert straight_in.due_ft == 10000  # 225 ft a mile for the thirty miles beyond where final is joined
+    assert straight_in.altitude_ft == 8000  # given: the level due nine miles (BLOCK_NM) further on
     assert the_long_way.altitude_ft > straight_in.altitude_ft + 5000
     assert next_vector(behind, 270.0, PLATFORM, 9000).altitude_ft == 9000  # and never a climb
 
@@ -111,12 +112,15 @@ def test_a_descent_on_the_leg_being_flown_leaves_the_heading_as_it_was_given(wor
     # From out on the approach side, high: a leg slanting in to final, at 45 degrees to it.
     engine.handle(Intent("check_in"), approach, ISSUE, at(51.25, 6.1, feet=12000, heading=270))
     engine.flight.pending = None
+    # Flight level 90 given at the check-in already (the level due nine miles on): the turn has no level to add.
     slanting = engine.tick(approach, ISSUE, at(51.23, 6.07, feet=11000, heading=270))
-    assert slanting.expect == {"heading": 225, "altitude": 9000} and engine.flight.arrival.stage == "base"
+    assert slanting.expect == {"heading": 225} and engine.flight.arrival.stage == "base"
     engine.flight.pending = None
     # Along it, the next level down, and nothing else. The leg is worked out afresh at every look, and for an
     # aircraft already on a base leg it is one square to final: said with the descent, that turned the aircraft away
     # from final ("turn left heading zero three five") and back again, and it joined final ten miles further out.
     lower = engine.tick(approach, ISSUE, at(51.17, 5.99, feet=9000, heading=225))
-    assert lower.text == f"{CALLSIGN}, descend flight level zero seven zero" and lower.expect == {"altitude": 7000}
+    assert lower.text == f"{CALLSIGN}, descend altitude five thousand feet, Q N H one zero one three" and lower.expect == {
+        "altitude": 5000
+    }
     assert engine.flight.arrival.heading == 225

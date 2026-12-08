@@ -42,6 +42,9 @@ DESCENT_FT_PER_NM = 400  # a little over three degrees: the steepest descent cou
 # altitude is given once the line is within this many feet of it (`with_the_miles`).
 PATTERN_LEAD_NM = 7
 PATTERN_STEP_FT = 2000
+# A descent given on the way in is to the level the line reaches this many miles further on: fewer, larger steps, as
+# real approach controllers give them (adsb.lol: two below 11,000 ft in Florida, against five before).
+BLOCK_NM = 9
 
 
 @dataclass
@@ -80,6 +83,7 @@ class Vector:
     heading_true: float | None
     altitude_ft: int
     again: bool = False  # turned out from a base leg for a new one
+    due_ft: int | None = None  # on the way in, the level due now: a further descent is given when it is lower
 
 
 def _round_up(feet: float, step: int = 1000) -> int:
@@ -108,8 +112,10 @@ def next_vector(
         # As real arrivals come down: so many feet for every mile beyond the point where final is joined.
         # The miles are the ones it will fly: an aircraft coming from behind the airport is thirty miles from the
         # runway and sixty from landing, and by the distance alone it was brought down to its last level there.
-        target = platform_ft + APPROACH_FT_PER_NM * (miles_to_run(position, final_nm, None) - final_nm)
-        return Vector("descend", None, max(pattern, min(_round_up(target), _round_up(current_ft))))
+        to_join = miles_to_run(position, final_nm, None) - final_nm
+        due = max(pattern, min(_round_up(platform_ft + APPROACH_FT_PER_NM * to_join), _round_up(current_ft)))
+        ahead = platform_ft + APPROACH_FT_PER_NM * max(to_join - BLOCK_NM, 0.0)
+        return Vector("descend", None, max(pattern, min(_round_up(ahead), due)), due_ft=due)
 
     far_enough = position.along_nm >= final_nm + BASE_BEYOND_NM
     latest = final_nm - LATEST_JOIN_NM - (BASE_DRIFT_NM if on_base else 0)
@@ -132,9 +138,11 @@ def next_vector(
     return turn_out(position, course_true, pattern)
 
 
-def with_the_miles(vector: Vector, position: Position, platform_ft: int, final_nm: float, ceiling_ft: float) -> int:
+def with_the_miles(
+    vector: Vector, position: Position, platform_ft: int, final_nm: float, ceiling_ft: float, lead_nm: float = PATTERN_LEAD_NM
+) -> int:
     """The altitude that comes with a downwind or base leg: the leg's own, or, on a leg with many miles still to
-    fly, the line real arrivals come down along (`APPROACH_FT_PER_NM`), read `PATTERN_LEAD_NM` further on, so that
+    fly, the line real arrivals come down along (`APPROACH_FT_PER_NM`), read `lead_nm` further on, so that
     the aircraft has the room to get down to it. Never a climb: no higher than `ceiling_ft`, where the aircraft
     is or is cleared to.
 
@@ -147,7 +155,7 @@ def with_the_miles(vector: Vector, position: Position, platform_ft: int, final_n
     the centreline flew all of it at the altitude final is joined at, seven minutes level, where real arrivals
     are 7,700 ft above the airport."""
     to_join = miles_to_run(position, final_nm, vector.stage) - final_nm
-    line = _round_up(platform_ft + APPROACH_FT_PER_NM * max(to_join - PATTERN_LEAD_NM, 0.0))
+    line = _round_up(platform_ft + APPROACH_FT_PER_NM * max(to_join - lead_nm, 0.0))
     if line <= vector.altitude_ft + PATTERN_STEP_FT or ceiling_ft < vector.altitude_ft + PATTERN_STEP_FT:
         return vector.altitude_ft
     return max(vector.altitude_ft, min(line, _round_up(ceiling_ft)))

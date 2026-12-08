@@ -34,11 +34,19 @@ LONG_LEVEL_S = 600
 MANY_CLEARANCES = 9
 LONG_FINAL_NM = 20
 ABOVE_PATH_FT = 500  # cleared for the approach this far above a three degree path (1,000 ft is a problem)
+# A descent "low down": from a level no more than this above the airport, as real ones are counted from the altitudes
+# pilots select (atc-study, adsb.lol): a drop of 1,000 ft or more, to a level at least 1,500 ft above the airport.
+LOW_FT = 11000
+LOW_STEP_FT = 1000
+LOW_ABOVE_FT = 1500
+SOON_S = 60  # a descent this soon after the one before it
 
 # (key, what it is, decimals), in the order they are printed.
 MEASURES = (
     ("clearances", "descent clearances", 0),
     ("from_approach", "of which from approach", 0),
+    ("low_descents", f"of which from {LOW_FT:,} ft above the airport or lower", 0),
+    ("soon_descents", f"descents within {SOON_S} s of the one before", 0),
     ("level_offs", "level-offs of a minute or more on the way down", 0),
     ("level_s", "seconds level on the way down", 0),
     ("level_offs_last", f"level-offs in the last {LAST_NM} miles to fly", 0),
@@ -90,6 +98,17 @@ def measure(track: list[tuple[float, float, float]], cruise_ft: float, elevation
     found["level_offs_last"], found["level_s_last"] = len(close), sum(level[3] for level in close)
     found["levels"] = [list(level) for level in levels]
     return found
+
+
+def descents(given: list[tuple[float, float, float]], elevation_ft: float) -> dict:
+    """How the descents were given: (level given, level held before, seconds) for each, in order."""
+    low = [
+        (to, held)
+        for to, held, _ in given
+        if held - elevation_ft <= LOW_FT and held - to >= LOW_STEP_FT and to - elevation_ft >= LOW_ABOVE_FT
+    ]
+    soon = sum(1 for (_, _, before), (_, _, t) in zip(given, given[1:]) if t - before < SOON_S)
+    return {"low_descents": len(low), "soon_descents": soon}
 
 
 def planned(plans: list[tuple[float, float]], flown_nm: float) -> dict:
