@@ -50,6 +50,8 @@ MEASURES = (
     ("ft_20", "ft above the airport, 20 miles to fly", 0),
     ("final_nm", "final joined, miles out", 1),
     ("join_ft", "ft above the airport where final was joined", 0),
+    ("plan_nm", "the plan's miles to run, minus the miles then flown", 1),
+    ("plan_off_nm", "the same, whichever way it was out", 1),
 )
 
 
@@ -88,6 +90,21 @@ def measure(track: list[tuple[float, float, float]], cruise_ft: float, elevation
     found["level_offs_last"], found["level_s_last"] = len(close), sum(level[3] for level in close)
     found["levels"] = [list(level) for level in levels]
     return found
+
+
+def planned(plans: list[tuple[float, float]], flown_nm: float) -> dict:
+    """How the way in that approach worked out (`arrivalplan`) agreed with the way that was then flown. `plans`:
+    (the miles flown so far, the plan's miles to run) each time a plan was made; `flown_nm`: the miles flown at
+    touchdown. The median over the plans of a flight of the plan's miles minus the miles then flown, and the
+    median of how far out it was either way. A plan is the controller's intention at one look, not a promise:
+    a downwind leg extended for traffic or a final refitted makes the later miles longer than an earlier plan."""
+    if not plans:
+        return {}
+    out = [to_run - (flown_nm - at) for at, to_run in plans]
+    return {
+        "plan_nm": round(statistics.median(out), 1),
+        "plan_off_nm": round(statistics.median(abs(miles) for miles in out), 1),
+    }
 
 
 def _height_at(track, togo: list[float], mark: float) -> float | None:
@@ -187,6 +204,9 @@ def against(records: list[dict], before: list[dict]) -> str:
             lines += [f"    {now['flight']}: {show(was, now)}" for was, now in pairs]
     landed = [(was, now) for was, now in both if was.get("landed") and now.get("landed")]
     if landed:
+        shared = [key for key, _, _ in MEASURES if any(key in was and key in now for was, now in landed)]
+        same = sum(1 for was, now in landed if all(was.get(key) == now.get(key) for key in shared))
+        lines.append(f"  flights that landed in both with every measure the same: {same} of {len(landed)}")
         lines.append(f"  measures of the {len(landed)} flights that landed in both (before -> now):")
         for key, name, decimals in MEASURES:
             pairs = [(was[key], now[key]) for was, now in landed if was.get(key) is not None and now.get(key) is not None]

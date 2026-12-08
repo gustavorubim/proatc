@@ -28,8 +28,8 @@ import math
 import random
 from dataclasses import dataclass, replace
 
+from . import arrivalplan, fitting, holding, restrictions, speeds, vfr
 from . import atis as atis_text
-from . import fitting, holding, restrictions, speeds, vfr
 from . import phraseology as say
 from .atis import RunwaysInUse, split_runways, uses_faa_style
 from .intents import Intent
@@ -229,6 +229,7 @@ class Arrival:
     turned_out: bool = False  # turned out once already for being too high to join the glide path
     variant: str | None = None  # the approach's letter, when it has one: Z of the R NAV Z runway 21
     vectored: bool = False  # the pilot asked for vectors: the approach is not cleared from an initial fix again
+    plan: arrivalplan.Plan | None = None  # the way in as it stands (the journal's; nothing a controller says reads it)
 
     @property
     def named(self) -> str:
@@ -1312,6 +1313,22 @@ def _held_up_further_out(engine, arrival: Arrival, airport: Airport, position, v
     return max(safe, out_there) > vector.altitude_ft
 
 
+def _plan(engine, arrival: Arrival, raw: dict, stage: str | None, on_arrival: bool) -> arrivalplan.Plan:
+    """The way in as it stands at this look: the rest of the arrival and the turn onto final from it for an aircraft
+    left on its arrival, else the pattern the vectors make from where it is (`arrivalplan`). Kept for the journal
+    and for the sweeps, which set its miles to run beside the miles then flown. Nothing said depends on it."""
+    ahead = points_ahead(engine.flight.star_path, raw["lat"], raw["lon"]) if on_arrival else None
+    if ahead:
+        points = [(raw["lat"], raw["lon"]), *ahead[1]]
+        plan = arrivalplan.on_arrival(
+            arrival.flown, points, arrival.threshold, arrival.course_true, arrival.final_nm, DOWNWIND_WITHIN_DEG
+        )
+    else:
+        here = (raw["lat"], raw["lon"])
+        plan = arrivalplan.vectored(arrival.flown, here, arrival.threshold, arrival.course_true, arrival.final_nm, stage)
+    return replace(plan, made_at=engine.now())
+
+
 def _star_to_runway(engine, airport: Airport, runway: str) -> None:
     """The arrival's track to the runway approach gives: its part for that runway, when it has one, in place of the
     part for the runway the flight plan named. The pilot flies the arrival to the runway it is told to expect."""
@@ -1376,6 +1393,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
             level = min(math.ceil(target / 1000) * 1000, math.ceil(_feet(raw) / 1000) * 1000)
             vector = Vector("descend", None, int(max(pattern_ft(arrival.platform_ft, safe), level)))
     on_star = star.to_run_nm if star else None
+    arrival.plan = _plan(engine, arrival, raw, vector.stage, star is not None)
     floor = 0
     # The sector altitude's circle is centred on the airport, not on the runway's threshold, which at a large airport
     # is miles away from it: measured from the threshold, a vector just outside the circle went below the terrain.

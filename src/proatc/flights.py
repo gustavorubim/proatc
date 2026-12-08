@@ -440,6 +440,8 @@ class GateToGate:
         self.seen_kinds: set[tuple[str, str]] = set()
         # What the flight looked like, for the measures (`flown.py`): none of it changes what the pilot does.
         self.track: list[tuple[float, float, float]] = []  # (seconds, feet, miles flown) while airborne
+        self.planned: list[tuple[float, float]] = []  # (miles flown, the plan's miles to run) at each new plan
+        self._plan_seen = None
         self.flown_nm = 0.0
         self.descents: list[tuple[str, float, float]] = []  # (kind of station, feet when said, level given)
         self.joined: tuple[float, float] | None = None  # (miles out, feet) where final was joined
@@ -1381,6 +1383,10 @@ class GateToGate:
         plane.feet += change
         plane.vs_fpm = change * 60 / step
         self.track.append((self.t, plane.feet, self.flown_nm))
+        arrival = self.engine.flight.arrival
+        if arrival is not None and arrival.plan is not None and arrival.plan is not self._plan_seen:
+            self._plan_seen = arrival.plan
+            self.planned.append((self.flown_nm, arrival.plan.to_run_nm))
         if plane.feet - self._ground_elevation() < 0:
             self.problem("flown into the ground", f"{plane.feet:,.0f} ft, as cleared", stop=True)
         if self.stage == "arrival":
@@ -1459,6 +1465,7 @@ class GateToGate:
         if not self.landed:
             return found
         found.update(flown.measure(self.track, self.cruise, self.destination.elev_ft))
+        found.update(flown.planned(self.planned, self.track[-1][2] if self.track else 0.0))
         found["clearances"] = len(self.descents)
         found["from_approach"] = sum(1 for kind, _, _ in self.descents if kind != "center")
         found["runway"] = self.landing_runway
