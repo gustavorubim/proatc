@@ -226,3 +226,23 @@ def test_the_app_is_told_the_centre_for_where_the_aircraft_is(world, tmp_path, m
     assert build_state(session, db)["centre"] == {"mhz": "128.600", "callsign": "Eastland Control", "tuned": True}
     session.bridge = FakeBridge({**lost, "on_ground": 1})
     assert build_state(session, db)["centre"] is None
+
+
+def test_a_centre_given_by_8_33_channels_is_on_the_radio():
+    # Reported flying Lulea to Oslo: after Lulea's approach handed off, nobody answered. The sim's data gives Sweden
+    # Control and Polaris (and Rhein, Hannover, Vilnius, Ljubljana) only as CHAN lines, 8.33 kHz channels named in
+    # kHz, with no FREQ line, and a centre with no frequency was dropped: the whole country had no centre.
+    lines = ["CONTROLLER", "NAME SWEDEN", "FACILITY_ID ESAA", "ROLE ctr", "ALT_REPORT FL", "CHAN 118205", "CHAN 124855"]
+    lines += ["AIRSPACE_POLYGON_BEGIN 0 60000", "POINT 69.0 11.0", "POINT 69.0 24.0", "POINT 55.0 24.0"]
+    lines += ["POINT 55.0 11.0", "AIRSPACE_POLYGON_END", "CONTROLLER_END"]
+    index = CenterIndex(parse_atc(lines))
+    sweden = index.at(63.8, 19.0, 24000)
+    assert sweden is not None and sweden.callsign == "Sweden Control"
+    assert sweden.freqs_khz == [118205, 124855]
+    station = index.on_frequency(124855, 63.8, 19.0)
+    assert station is not None and station.center is sweden
+    # A centre with both keeps giving its FREQ frequency first; a channel it already has is not listed twice.
+    both = ["CONTROLLER", "NAME MUNICH", "FACILITY_ID EDMM", "ROLE ctr", "CHAN 118235", "FREQ 12580", "CHAN 125805"]
+    both += lines[7:]
+    munich = CenterIndex(parse_atc(both)).at(63.8, 19.0, 24000)
+    assert munich is not None and munich.freqs_khz == [125800, 118235]
