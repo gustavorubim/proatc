@@ -6,6 +6,7 @@ flights come back in the order they were asked for."""
 
 from __future__ import annotations
 
+import json
 import math
 import random
 
@@ -93,3 +94,41 @@ def test_flights_flown_at_once_come_back_in_order_and_as_flown_one_by_one(tmp_pa
     at_once = list(flights.flights_flown(db, pairs, _fly, workers=3, share=_no_shared))
     assert at_once == one_by_one
     assert [said[0] for _, _, (_, said) in at_once] == [f"{origin}-{destination}" for origin, destination in pairs]
+
+
+def test_a_smaller_sample_is_the_start_of_the_sample_of_every_airport(tmp_path):
+    db = index(tmp_path)
+    every = flights.pick_flights(db, None)
+    assert len(every) > 20
+    assert flights.pick_flights(db, 10) == every[:10]  # a 1,000-flight sweep is the start of the sweep of every airport
+
+
+def test_the_battery_writes_each_sweep_and_counts_flights_with_a_problem_now_and_none_before(tmp_path, monkeypatch):
+    from proatc import battery
+
+    def swept(problems):
+        def run_sweep(db, sweep, workers, progress=None):
+            records = [{"flight": f"A{n}-B{n}", "problems": problems.get(n, [])} for n in range(5)]
+            return f"report of {sweep.name}", records, 12.0
+
+        return run_sweep
+
+    said: list[str] = []
+    monkeypatch.setattr(battery, "run_sweep", swept({1: ["silent"], 2: ["bounce"]}))
+    assert battery.run(None, tmp_path / "before", only="stars", say=said.append) == 0
+    assert sorted(path.name for path in (tmp_path / "before").iterdir()) == [
+        "battery.json", "battery.txt", *(f"stars-{seed}.{kind}" for seed in (1, 2, 3) for kind in ("jsonl", "txt"))
+    ]  # fmt: skip
+    assert (tmp_path / "before" / "stars-1.txt").read_text(encoding="utf-8") == "report of stars-1\n"
+    # Now flight 1 is put right, flight 2 has another problem, and flight 3 has one where it had none.
+    monkeypatch.setattr(battery, "run_sweep", swept({2: ["silent"], 3: ["bounce"]}))
+    assert battery.run(None, tmp_path / "now", against=tmp_path / "before", only="stars-1,climb", say=said.append) == 1
+    rows = {row["sweep"]: row for row in json.loads((tmp_path / "now" / "battery.json").read_text(encoding="utf-8"))}
+    assert rows["stars-1"] == {"sweep": "stars-1", "flights": 5, "problems": 2, "seconds": 12, "both": 5, "worse": 1,
+                               "better": 1, "other": 1, "before": 2}  # fmt: skip
+    assert "a problem now, none before: 1\n    A3-B3: bounce" in (tmp_path / "now" / "stars-1.against.txt").read_text(
+        encoding="utf-8"
+    )
+    table = (tmp_path / "now" / "battery.txt").read_text(encoding="utf-8")
+    assert "(not in the earlier battery)" in table.splitlines()[1]  # the climb: not run before
+    assert [sweep.name for sweep in battery.chosen("full,mistakes")] == ["full-1", "full-2", "full-3", "mistakes-1", "mistakes-2"]

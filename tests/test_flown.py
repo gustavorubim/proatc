@@ -178,6 +178,7 @@ def test_the_engine_is_set_beside_real_flights(full_world, tmp_path):  # noqa: F
     assert any("flight level two zero zero" in line or "two zero thousand" in line for line in said)  # the level given was filed
     assert any("runway two seven" in line for line in said)  # and the wind given decided the runway
     records = [record, realcheck.fly_case(db, shared, case, 2)[0]]
+    assert realcheck.fly_cases(db, [case], share=lambda db: shared) == records  # each seed of each case, in order
     rows = {row["key"]: row for row in realcheck.compare([case], records)}
     assert rows["tod_nm"]["real"] == [60] and len(rows["tod_nm"]["engine"]) == 1
     label, difference = rows["tod_nm"]["differences"][0]
