@@ -74,6 +74,14 @@ def real_runways(ident: str, found) -> None:
         _REAL[ident.upper()] = found
 
 
+def real_summary() -> dict:
+    """What each airport's real ATIS says of its runways, as the journal keeps it: a replay is given it back."""
+    return {
+        ident: {"landing": list(found.landing), "departing": list(found.departing), "closed": sorted(found.closed)}
+        for ident, found in sorted(_REAL.items())
+    }
+
+
 def observed_runways(ident: str, found, believed: bool = False) -> None:
     """What real aircraft are seen landing on and leaving at the airport, or None when nothing is seen (or it
     is not to be used). `believed`: whatever the wind; otherwise only where the wind allows those runways."""

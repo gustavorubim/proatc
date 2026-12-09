@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from proatc import ifr
+from proatc.atis import Issue
 from proatc.centers import CenterIndex, parse_atc
 from proatc.engine import Engine
 from proatc.flightplan import FlightPlan
@@ -20,6 +21,7 @@ from proatc.intents import Intent
 from proatc.navdata import AirportDB, build_index
 from proatc.navfix import NavFix
 from proatc.procedures import parse_cifp
+from proatc.weather import Weather
 from tests.test_ifr import APT, ATC, CALLSIGN, CIFP_EAST, CIFP_WEST, ISSUE, at
 
 THRESHOLD, NM_LON = (51.0, 5.37), 1 / 37.76  # runway 27 at Eastfield: final lies east of it, a downwind leg is flown east
@@ -305,3 +307,43 @@ def test_a_descent_given_before_it_is_needed_is_the_pilots_to_start(arrivals, mo
     assert "descend at pilot's discretion, maintain" in early.text and early.expect["altitude"] < 24000
     assert "when ready, descend" in due(needed + 5, False).text
     assert "discretion" not in due(needed - 1, True).text  # no longer early: an instruction
+
+
+def test_when_the_airport_turns_round_the_arrival_is_flown_to_the_new_runway_and_not_vectored_off(arrivals):
+    # Found flying into Tampa on the Blfrg three arrival, filed to runway 1L: the real airport turned round to 19L
+    # while approach was working the flight. The arrival's part for 19L is a downwind leg east of the airport, but the
+    # track kept was the part for 1L, which leads nowhere near 19L's pattern: approach took the aircraft off its
+    # arrival with "turn right heading zero one zero" six miles before the arrival's own turn.
+    db, engine = arrivals
+    easterly = Issue("D", Weather(wind_dir_true=90, wind_kt=10, qnh_hpa=1013.2), 12 * 3600)
+    file(engine, "FORK1A", "INBND", runway="09")
+    approach = db.station(124300, 51.0, 5.0)
+    on_arrival = at(50.80, 4.53, feet=13000, heading=320)  # between Inbnd and Split, flying along the arrival
+    first = engine.handle(Intent("check_in"), approach, easterly, on_arrival)
+    engine.flight.pending = None
+    assert engine.flight.arrival.runway == "09" and engine.flight.star_fixes[-1][0] == "RIGHT"
+    changed = engine.tick(approach, ISSUE, on_arrival)  # the wind, and the runway in use, have turned to 27
+    engine.flight.pending = None
+    assert "runway change" in first.text or changed is not None
+    assert engine.flight.arrival.runway == "27"
+    assert [name for name, _, _ in engine.flight.star_fixes] == ["INBND", "SPLIT", "TURNP", "LEFTY"]
+    # On the way to Split and round the arrival's turn onto its downwind leg: left on it, no heading.
+    for lat, lon, heading in ((50.95, 4.36, 320), (51.08, 4.23, 330), (51.10, 4.50, 90), (51.10, 4.85, 90)):
+        assert "heading" not in said(engine, approach, at(lat, lon, feet=9000, heading=heading))
+    assert engine.flight.arrival.heading is None
+
+
+def test_a_runway_the_pilot_asks_for_on_the_way_in_is_flown_to_along_its_own_part_of_the_arrival(arrivals):
+    # The same with the runway changed at the pilot's request (`ifr.replan`): the arrival is flown to the new runway.
+    db, engine = arrivals
+    file(engine, "FORK1A", "INBND", runway="27")
+    approach = db.station(124300, 51.0, 5.0)
+    on_arrival = at(50.80, 4.53, feet=13000, heading=320)
+    engine.handle(Intent("check_in"), approach, ISSUE, on_arrival)
+    engine.flight.pending = None
+    assert engine.flight.arrival.runway == "27" and engine.flight.star_fixes[-1][0] == "LEFTY"
+    light = Issue("E", Weather(wind_dir_true=270, wind_kt=3, qnh_hpa=1013.2), 12 * 3600)
+    reply = engine.handle(Intent("request_runway", runway="09"), approach, light, on_arrival)
+    engine.flight.pending = None
+    assert "expect" in reply.text and engine.flight.arrival.runway == "09"
+    assert [name for name, _, _ in engine.flight.star_fixes] == ["INBND", "SPLIT", "RIGHT"]

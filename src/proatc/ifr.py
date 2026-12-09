@@ -2012,6 +2012,7 @@ def replan(engine, station, issue, raw):
         return None
     new.qnh_given, new.delay_decided = old.qnh_given, True
     new.stage = "descend" if old.stage else None  # the next tick gives the vectors for the new runway
+    _star_to_runway(engine, station.airport, new.flown)  # and the arrival is flown to it
     return new
 
 
@@ -2026,6 +2027,9 @@ def _runway_change(engine, station, issue, raw, callsign):
         return None
     new.qnh_given, new.delay_decided = old.qnh_given, True
     new.stage = "descend"  # already being worked by this controller: the next tick gives the new vectors
+    # The arrival is flown to the new runway: its part for that runway in place of the old one's. Kept on the old
+    # part, which leads nowhere near the new runway's pattern, the aircraft was taken off its arrival at once.
+    _star_to_runway(engine, station.airport, new.flown)
     return _reply(engine, f"{callsign}, runway change, expect {new.words()}", {"runway": new.runway})
 
 

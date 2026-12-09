@@ -53,9 +53,11 @@ def test_a_hop_that_never_reaches_its_filed_level_is_measured_from_its_highest()
 
 def test_findings_name_the_flights_worth_reading():
     quiet = {"level_offs": 1, "level_s": 200, "clearances": 5, "final_nm": 11.0, "above_path_ft": 100, "high_said": 0}
+    quiet["unworked_nm"] = 20
     assert flown.findings(quiet) == []
     loud = {"level_offs": 4, "level_s": 700, "clearances": 9, "final_nm": 24.0, "above_path_ft": 800, "high_said": 1}
-    assert len(flown.findings(loud)) == 6
+    loud["unworked_nm"] = 150
+    assert len(flown.findings(loud)) == 7
     assert "levelled off 3 times or more on the way down" in flown.findings({"level_offs": 3})
 
 
@@ -70,6 +72,7 @@ def test_a_flight_gate_to_gate_leaves_a_record(full_world):  # noqa: F811
     assert 0 <= record["from_approach"] <= record["clearances"]
     assert record["tod_nm"] > 40 and 2 < record["final_nm"] < 30 and record["join_ft"] > 500
     assert record["level_offs"] == len(record["levels"]) and record["findings"] == flown.findings(record)
+    assert record["unworked_nm"] == 0  # a controller answered all the way
     # The same flight again is the same flight: the record does not change what is flown.
     assert fly_recorded(db, shared, origin, WITH_PROCEDURES)[2] == record
     assert flights.fly_full(db, shared, origin, WITH_PROCEDURES)[1] == said

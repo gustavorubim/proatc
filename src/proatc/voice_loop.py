@@ -23,7 +23,7 @@ from . import airac, flightreview, phrasing, questions, realtraffic, resolver, s
 from . import report as problem_report
 from .airspace import open_airspace
 from .airways import open_airways
-from .atis import AtisBook, forget_observed
+from .atis import AtisBook, forget_observed, real_summary
 from .audio_io import MIC_RATE, Player, Recorder
 from .centers import CenterIndex
 from .clock import REAL, Clock
@@ -202,13 +202,15 @@ class Session:
         context = self._context()
         if context is None:
             return
-        if self.engine.runway_watch is not None:
-            # The runways real aircraft are seen using, when that changes: a replay is given them back (replay.py),
-            # and a runway that surprised the pilot can be traced to the aircraft it was read from.
-            seen = self.engine.runway_watch.summary()
-            if seen != self._traced_runways:
-                self._traced_runways = seen
-                self.log.note("runways", seen=seen, real_weather=bool(self.engine._real_weather))
+        if self.engine.runway_watch is not None or self.engine.real_atis is not None:
+            # The runways real aircraft are seen using, and the ones the real ATIS gives, when either changes: a replay
+            # is given them back (replay.py), and a runway that surprised the pilot can be traced to where it came
+            # from. Without the ATIS's, a flight whose runway the real airport turned round could not be replayed.
+            seen = self.engine.runway_watch.summary() if self.engine.runway_watch is not None else {}
+            note = {"seen": seen, "atis": real_summary()}
+            if note != self._traced_runways:
+                self._traced_runways = note
+                self.log.note("runways", **note, real_weather=bool(self.engine._real_weather))
         if self.real_traffic is not None:
             # The aircraft themselves are left out of a trace; what the feed was doing is kept. Counted from the sim's
             # whole picture: what the log keeps with a call (`replay.snapshot`) is only the aircraft near enough to matter.
