@@ -383,11 +383,13 @@ def _say_now(line: str) -> None:
     print(line, flush=True)
 
 
-def cmd_bench_real(config, path: str, show: str | None = None, dump: str | None = None, descent: float | None = None) -> int:
+def cmd_bench_real(
+    config, path: str, show: str | None = None, dump: str | None = None, descent: float | None = None, workers: int | None = None
+) -> int:
     """The engine's flights of given city pairs beside real ones (`realcheck.py`). `show`: one pair's radio work.
-    `descent`: the model pilot's rate down below 10,000 ft, in place of a jet's."""
+    `descent`: the model pilot's rate down below 10,000 ft, in place of a jet's. `workers`: flights flown at once."""
     from . import flown, realcheck
-    from .flights import shared_data
+    from .flights import default_workers, shared_data
     from .navdata import AirportDB
 
     sys.stdout.reconfigure(errors="replace")
@@ -406,7 +408,8 @@ def cmd_bench_real(config, path: str, show: str | None = None, dump: str | None 
                 print("\n".join(line for line in said if not line.startswith(("clearance", "push", "taxi"))))
                 print(flown.measures_summary([record]))
         return 0
-    records = realcheck.fly_cases(db, cases, progress=_say_now, low_fpm=descent)
+    workers = default_workers() if workers is None else workers
+    records = realcheck.fly_cases(db, cases, progress=_say_now, low_fpm=descent, workers=workers)
     print(realcheck.summary(source, cases, records))
     if dump:
         flown.dump(records, dump)
@@ -424,9 +427,25 @@ def cmd_verify_data(config, count: int) -> int:
     return 1 if report.failures else 0
 
 
+def cmd_verify_battery(config, out: str, against: str | None, workers: int | None, only: str | None) -> int:
+    """Every flight check in one go, into a folder, and beside an earlier one (`battery.py`)."""
+    from . import battery
+    from .flights import default_workers
+    from .navdata import AirportDB
+
+    sys.stdout.reconfigure(errors="replace")  # station names in any language, to a console that may not have them
+    db = AirportDB.open(config.sim.xplane_path)
+    return battery.run(db, out, against, default_workers() if workers is None else workers, only, say=_say_now)
+
+
+def _flight_count(text: str) -> int | None:
+    """`--flights`: a number, or "all" for one flight from every airport the sweep can start from."""
+    return None if text.strip().lower() == "all" else int(text)
+
+
 def cmd_verify_flights(
     config,
-    count: int,
+    count: int | None,
     show: str | None,
     full: bool = False,
     mistakes: int | None = None,
@@ -662,10 +681,14 @@ def main() -> int:
     real_check.add_argument(
         "--descent", type=float, metavar="FPM", help="the model pilot's rate down below 10,000 ft (1500; the sweeps' pilot: 2500)"
     )
+    real_check.add_argument("--workers", type=int, metavar="N", help="flights flown at once (default: one a core, less two)")
     verify = sub.add_parser("verify-data", help="run the engine over many real airports of this X-Plane and report problems")
     verify.add_argument("--airports", type=int, default=300)
     flights = sub.add_parser("verify-flights", help="fly whole flights between real airports worldwide and report what broke")
-    flights.add_argument("--flights", type=int, default=300)
+    flights.add_argument(
+        "--flights", type=_flight_count, default=300, metavar="N",
+        help="how many flights (default 300), or 'all': one from every airport with a controller (a tower, with --full)",
+    )  # fmt: skip
     flights.add_argument("--show", help="print one flight's radio work, e.g. KBOS-KIAD")
     flights.add_argument(
         "--full", action="store_true", help="fly gate to gate: from a stand at the origin to a stand at the destination"
@@ -705,6 +728,13 @@ def main() -> int:
         "--workers", type=int, metavar="N",
         help="flights flown at once, each in a process of its own (default: one a core, less two); 1 flies them one by one",
     )  # fmt: skip
+    battery = sub.add_parser(
+        "verify-battery", help="every verify-flights sweep in one go, into a folder; compared with an earlier one"
+    )
+    battery.add_argument("--out", required=True, metavar="FOLDER", help="where each sweep's report and flights are written")
+    battery.add_argument("--against", metavar="FOLDER", help="an earlier battery's folder, to compare with flight by flight")
+    battery.add_argument("--only", metavar="NAMES", help="only these sweeps, by the start of their names: 'stars,mistakes'")
+    battery.add_argument("--workers", type=int, metavar="N", help="flights flown at once (default: one a core, less two)")
     real = sub.add_parser("traffic", help="real-world traffic: save a few minutes of it, or look at a saved feed")
     real_sub = real.add_subparsers(dest="action", required=True)
     record = real_sub.add_parser("record", help="save the real aircraft around an airport to a file (asks adsb.lol)")
@@ -778,7 +808,9 @@ def main() -> int:
                 args.aircraft, args.dump, args.against, args.workers,
             )  # fmt: skip
         if args.command == "bench-real":
-            return cmd_bench_real(config, args.file, args.show, args.dump, args.descent)
+            return cmd_bench_real(config, args.file, args.show, args.dump, args.descent, args.workers)
+        if args.command == "verify-battery":
+            return cmd_verify_battery(config, args.out, args.against, args.workers, args.only)
         if args.command == "verify-data":
             return cmd_verify_data(config, args.airports)
         if args.command == "airport":

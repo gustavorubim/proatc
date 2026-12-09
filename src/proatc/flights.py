@@ -58,9 +58,11 @@ CLOSE_IN_NM = 30
 BOUNCE_WITHIN_NM = 60  # sent to the same controller twice within this distance
 
 
-def pick_flights(db: AirportDB, count: int, seed: int = 1, towered: bool = False) -> list[tuple[str, str]]:
+def pick_flights(db: AirportDB, count: int | None, seed: int = 1, towered: bool = False) -> list[tuple[str, str]]:
     """Pairs of airports that have a tower or an approach controller, 120 to 1,200 miles apart, worldwide. With
-    `towered`, both have a tower that controls traffic (not an information service), to start and end on the ground."""
+    `towered`, both have a tower that controls traffic (not an information service), to start and end on the ground.
+    One flight from each such airport, in an order drawn from `seed`; `count` None: from every one of them. A smaller
+    count gives the first flights of the larger, so a sweep of 1,000 is the start of a sweep of every airport."""
     rows = db.db.execute(
         "SELECT a.ident, a.lat, a.lon, f.kind, f.label FROM airports a JOIN freqs f ON f.ident = a.ident "
         "WHERE f.kind IN ('tower', 'approach') ORDER BY a.ident, f.rowid"
@@ -71,7 +73,7 @@ def pick_flights(db: AirportDB, count: int, seed: int = 1, towered: bool = False
     rng.shuffle(rows)
     pairs: list[tuple[str, str]] = []
     for ident, lat, lon in rows:
-        if len(pairs) >= count:
+        if count is not None and len(pairs) >= count:
             break
         for _ in range(30):
             other, other_lat, other_lon = rng.choice(rows)
@@ -243,33 +245,44 @@ def default_workers() -> int:
 
 def flights_flown(db: AirportDB, pairs: list[tuple[str, str]], fly, workers: int = 1, share=None):
     """(origin, destination, what `fly(db, shared, origin, destination)` returned) for each pair, in the order of
-    `pairs`. With `workers` above one the flights are flown that many at once, each process with its own connection
-    to the index and its own `shared_data`: a flight starts afresh (`Engine` forgets the last one's stations), so
-    a flight flies the same in any process and in any order. `fly` must then be a module's function, or a
-    `functools.partial` of one, and so must `share`: what reads the data the flights share (`shared_data`)."""
+    `pairs`, flown `workers` at once (`in_parallel`)."""
+    outcomes = in_parallel(db, pairs, partial(_between, fly), workers, share)
+    for (origin, destination), outcome in zip(pairs, outcomes, strict=True):
+        yield origin, destination, outcome
+
+
+def _between(fly, db: AirportDB, shared: dict, pair: tuple[str, str]):
+    return fly(db, shared, *pair)
+
+
+def in_parallel(db: AirportDB, items: list, work, workers: int = 1, share=None):
+    """What `work(db, shared, item)` returned for each item, in the order of `items`. With `workers` above one the
+    items are worked that many at once, each process with its own connection to the index and its own `shared_data`:
+    a flight starts afresh (`Engine` forgets the last one's stations), so a flight flies the same in any process and
+    in any order. `work` must then be a module's function, or a `functools.partial` of one, and so must `share`:
+    what reads the data the flights share (`shared_data`)."""
     share = share or shared_data
-    workers = min(workers, len(pairs))
+    workers = min(workers, len(items))
     if workers <= 1:
         shared = share(db)
-        for origin, destination in pairs:
-            yield origin, destination, fly(db, shared, origin, destination)
+        for item in items:
+            yield work(db, shared, item)
         return
     context = get_context("spawn")  # the same start on every system: nothing of this process's state is carried
-    with ProcessPoolExecutor(workers, mp_context=context, initializer=_start_worker, initargs=(db.path, fly, share)) as pool:
-        for (origin, destination), outcome in zip(pairs, pool.map(_fly_in_worker, pairs, chunksize=1), strict=True):
-            yield origin, destination, outcome
+    with ProcessPoolExecutor(workers, mp_context=context, initializer=_start_worker, initargs=(db.path, work, share)) as pool:
+        yield from pool.map(_work_in_worker, items, chunksize=1)
 
 
-_WORKER: dict = {}  # in a worker process of `flights_flown`: its index, shared data and way of flying
+_WORKER: dict = {}  # in a worker process of `in_parallel`: its index, shared data and work
 
 
-def _start_worker(path, fly, share) -> None:
+def _start_worker(path, work, share) -> None:
     db = AirportDB(path)
-    _WORKER.update(db=db, shared=share(db), fly=fly)
+    _WORKER.update(db=db, shared=share(db), work=work)
 
 
-def _fly_in_worker(pair: tuple[str, str]):
-    return _WORKER["fly"](_WORKER["db"], _WORKER["shared"], *pair)
+def _work_in_worker(item):
+    return _WORKER["work"](_WORKER["db"], _WORKER["shared"], item)
 
 
 # ---- gate to gate -----------------------------------------------------------------------------------------------

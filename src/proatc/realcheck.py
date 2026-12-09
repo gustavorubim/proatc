@@ -33,10 +33,11 @@ from __future__ import annotations
 
 import json
 import statistics
+from functools import partial
 from pathlib import Path
 
 from . import flown
-from .flights import JET_LOW_FPM, GateToGate, shared_data
+from .flights import JET_LOW_FPM, GateToGate, in_parallel
 from .navdata import AirportDB
 
 FURTHEST = 3  # the pairs furthest from the real figure, named for each measure
@@ -66,18 +67,24 @@ def fly_case(db: AirportDB, shared: dict, case: dict, seed: int, low_fpm: float 
     return record, said
 
 
-def fly_cases(db: AirportDB, cases: list[dict], progress=None, low_fpm: float | None = None) -> list[dict]:
-    """Every case, once for each of its seeds: the records, in order."""
-    shared = shared_data(db)
+def fly_cases(
+    db: AirportDB, cases: list[dict], progress=None, low_fpm: float | None = None, workers: int = 1, share=None
+) -> list[dict]:
+    """Every case, once for each of its seeds: the records, in order. `workers`, `share`: flights flown at once, and
+    what reads the data they share (`flights.in_parallel`)."""
+    flights = [(case, seed) for case in cases for seed in case.get("seeds", (1, 2, 3))]
     records = []
-    for case in cases:
-        for seed in case.get("seeds", (1, 2, 3)):
-            record, _ = fly_case(db, shared, case, seed, low_fpm)
-            records.append(record)
-            if progress:
-                state = "landed" if record["landed"] else "did not land: " + ", ".join(record["problems"])
-                progress(f"{record['label']:<28} seed {seed}: {state}")
+    for record in in_parallel(db, flights, partial(_fly_record, low_fpm=low_fpm), workers, share):
+        records.append(record)
+        if progress:
+            state = "landed" if record["landed"] else "did not land: " + ", ".join(record["problems"])
+            progress(f"{record['label']:<28} seed {record['seed']}: {state}")
     return records
+
+
+def _fly_record(db: AirportDB, shared: dict, flight: tuple[dict, int], low_fpm: float | None = None) -> dict:
+    case, seed = flight
+    return fly_case(db, shared, case, seed, low_fpm)[0]
 
 
 def compare(cases: list[dict], records: list[dict]) -> list[dict]:

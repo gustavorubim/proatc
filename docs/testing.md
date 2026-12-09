@@ -42,7 +42,28 @@ uv run proatc verify-flights --full --flights 300
 uv run proatc verify-flights --mistakes --flights 300
 ```
 
-The flight sweeps fly several flights at once, one for each core less two, each in a process of its own; `--workers 1` flies them one by one in this process. A flight flies the same in any process and in any order (`tests/test_sweep_speed.py`), so the report and a `--dump` are the same either way. The airport index keeps the rows it has read (an airport, the stations on a frequency around a position), as it does in the app.
+The flight sweeps and `bench-real` fly several flights at once, one for each core less two, each in a process of its own; `--workers 1` flies them one by one in this process. A flight flies the same in any process and in any order (`tests/test_sweep_speed.py`), so the report and a `--dump` are the same either way. The airport index keeps the rows it has read (an airport, the stations on a frequency around a position), as it does in the app.
+
+`--flights all` flies one flight from every airport that has a controller (with `--full`, a tower): about 7,000 for the climb and 4,700 gate to gate. A smaller count gives the first flights of that list, so a sweep of 1,000 is the start of the sweep of every airport.
+
+The standard check of a change to the engine is the battery: every sweep, one after another, each from every airport (the pilot who makes mistakes on 1,000 flights), into a folder, and compared flight by flight with the battery of the release the change starts from:
+
+```bash
+uv run proatc verify-battery --out logs/sweeps/0.47.2                                    # once for the release
+uv run proatc verify-battery --out logs/sweeps/my-change --against logs/sweeps/0.47.2    # on the branch
+```
+
+| Sweep | What it flies |
+|---|---|
+| `climb` | `verify-flights`: from the climb to the destination's controller |
+| `full-1`, `full-2`, `full-3` | `--full`, with engine seeds 1 to 3 (another final, another pace on the way in) |
+| `stars-1`, `stars-2`, `stars-3` | `--full --stars`, seeds 1 to 3 |
+| `asks` | `--full --asks` |
+| `stream` | `--full --stream 3` |
+| `mixed` | `--full --aircraft mixed` |
+| `mistakes-1`, `mistakes-2` | `--mistakes` 1 and 2, 1,000 flights each |
+
+Each sweep leaves its report (`<sweep>.txt`) and one line a flight (`<sweep>.jsonl`); `battery.txt` is the table of them all, and with `--against` it counts, sweep by sweep, the flights that have a problem now and had none, those put right, and those with another problem (the flights are named in `<sweep>.against.txt`). The command ends with 1 when any flight has a problem now and had none. `--only stars,mistakes` runs the sweeps whose names start so. The two batteries must be of the same X-Plane data. `logs/` is not part of the repository.
 
 CI runs the first three on Windows, macOS and Linux, and the packaged-app self-test on all three.
 
