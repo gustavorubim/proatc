@@ -347,3 +347,39 @@ def test_a_runway_the_pilot_asks_for_on_the_way_in_is_flown_to_along_its_own_par
     engine.flight.pending = None
     assert "expect" in reply.text and engine.flight.arrival.runway == "09"
     assert [name for name, _, _ in engine.flight.star_fixes] == ["INBND", "SPLIT", "RIGHT"]
+
+
+def _first_descent(db, engine, cleared: int) -> tuple[float, float, int]:
+    """Flies BEND1A from its first fix, level at `cleared`, until approach gives a descent: (miles of track still to
+    fly then, the line's level there, the level given)."""
+    file(engine, "BEND1A", "INBND", cleared=cleared)
+    approach, _ = check_in(db, engine, at(50.56, 4.80, feet=cleared, heading=3))
+    arrival, airport = engine.flight.arrival, db.airport("LFXX")
+    north = [(50.56 + n / 60, 4.80 + n / 60 * 0.09, 3) for n in range(1, 32)]  # a mile each look, to the corner
+    east = [(51.10, 4.85 + n * NM_LON, 90) for n in range(1, 30)]  # and along the arrival's downwind leg
+    for lat, lon, heading in north + east:
+        here = at(lat, lon, feet=cleared, heading=heading)
+        text = said(engine, approach, here)
+        if "descend" in text:
+            to_run = ifr._arrival_ahead(engine, arrival, airport, here).to_run_nm
+            line = arrival.platform_ft + ifr.APPROACH_FT_PER_NM * (to_run - arrival.final_nm - ifr.STEP_LEAD_NM)
+            return to_run, line, engine.flight.cleared_ft
+    raise AssertionError("no descent was given on the arrival")
+
+
+def test_an_arrival_handed_over_below_the_line_comes_down_as_the_line_reaches_it_not_2000_ft_later(arrivals):
+    # Tampa, 0.47.1: handed over at 9,000 ft with 50 miles of its arrival to fly, it was held there until the line
+    # was 2,000 ft below it (35 miles to fly), then brought down steeply. Real arrivals at that height and distance
+    # are a median 7,300 ft with 40 miles to fly; one in six is still at its level.
+    db, engine = arrivals
+    to_run, line, given = _first_descent(db, engine, 9000)
+    assert engine.flight.arrival.low
+    assert line >= 9000 - ifr.STEP_DOWN_FT / 2  # given as the line comes down to 9,000 ft, not once it is at 7,000
+    assert given <= 9000 - 3000  # few descents, and large ones, as real controllers give them
+
+
+def test_an_arrival_handed_over_on_or_above_the_line_comes_down_as_it_did(arrivals):
+    db, engine = arrivals
+    file(engine, "BEND1A", "INBND", cleared=24000)
+    check_in(db, engine, at(50.56, 4.80, feet=24000, heading=3))
+    assert engine.flight.arrival.low is False  # real arrivals higher up stay above the line: nothing changes for them

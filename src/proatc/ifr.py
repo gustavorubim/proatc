@@ -249,6 +249,9 @@ class Arrival:
     vectored: bool = False  # the pilot asked for vectors: the approach is not cleared from an initial fix again
     plan: arrivalplan.Plan | None = None  # the way in as it stands (the journal's; nothing a controller says reads it)
     descended_at: float | None = None  # when approach last gave a descent (engine clock)
+    # Came to approach below the line arrivals come down along (`APPROACH_FT_PER_NM`), with many miles still to fly:
+    # set at the first descent looked at. Such an arrival is not held at its level until the line is far below it.
+    low: bool | None = None
 
     @property
     def named(self) -> str:
@@ -1368,6 +1371,32 @@ def _star_to_runway(engine, airport: Airport, runway: str) -> None:
         flight.star_fixes, flight.star_path = fixes, [(lat, lon) for _, lat, lon in fixes]
 
 
+def _low_descent(engine, arrival: Arrival, position, raw: dict, vector: Vector, star, safe: float) -> Vector:
+    """A descent for an arrival that came in below the line: given as soon as the line comes down to its level.
+
+    The level due now waited for the line to fall 2,000 ft below the level held (`STEP_DOWN_FT`). For an arrival
+    handed over below it that was a long level run: 9,000 ft held from 50 to 35 track miles at Tampa, then a steep
+    descent. Real arrivals 8,000 to 10,000 ft above the field with 50 track miles to fly are a median 7,300 ft at 40,
+    5,300 at 30 and 3,500 at 20, and only one in six is still at its level at 40. Real controllers give few descents,
+    and large ones (two below 11,000 ft, the median): the level given is the one the line comes to twice BLOCK_NM
+    further on, about 4,000 ft lower. An arrival that came in above the line keeps the rule it had: real arrivals
+    higher up stay above the line, not below it."""
+    flight = engine.flight
+    held = flight.cleared_ft if flight.cleared_ft is not None else _feet(raw)
+    if star:
+        to_join = star.to_run_nm - arrival.final_nm - STEP_LEAD_NM
+    else:
+        to_join = miles_to_run(position, arrival.final_nm, None) - arrival.final_nm
+    line = arrival.platform_ft + APPROACH_FT_PER_NM * to_join
+    if arrival.low is None:
+        arrival.low = held < line
+    if not arrival.low or line > held:
+        return vector
+    further = arrival.platform_ft + APPROACH_FT_PER_NM * max(to_join - 2 * BLOCK_NM, 0.0)
+    level = int(max(pattern_ft(arrival.platform_ft, safe), math.ceil(further / 1000) * 1000))
+    return Vector("descend", None, level, due_ft=level)
+
+
 def _due(vector: Vector) -> int:
     """The level a vector says is due now: the trigger for the next descent on the way in."""
     return vector.due_ft if vector.due_ft is not None else vector.altitude_ft
@@ -1426,6 +1455,8 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
             due = int(max(pattern, min(math.ceil(target / 1000) * 1000, math.ceil(_feet(raw) / 1000) * 1000)))
             ahead = arrival.platform_ft + APPROACH_FT_PER_NM * max(to_join - BLOCK_NM, 0.0)
             vector = Vector("descend", None, int(max(pattern, min(math.ceil(ahead / 1000) * 1000, due))), due_ft=due)
+    if vector.stage == "descend":
+        vector = _low_descent(engine, arrival, position, raw, vector, star, safe)
     on_star = star.to_run_nm if star else None
     arrival.plan = _plan(engine, arrival, airport, raw, position, vector.stage, star, safe)
     floor = 0
