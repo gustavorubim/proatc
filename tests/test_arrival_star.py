@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from proatc import ifr
+from proatc.atis import Issue
 from proatc.centers import CenterIndex, parse_atc
 from proatc.engine import Engine
 from proatc.flightplan import FlightPlan
@@ -20,6 +21,7 @@ from proatc.intents import Intent
 from proatc.navdata import AirportDB, build_index
 from proatc.navfix import NavFix
 from proatc.procedures import parse_cifp
+from proatc.weather import Weather
 from tests.test_ifr import APT, ATC, CALLSIGN, CIFP_EAST, CIFP_WEST, ISSUE, at
 
 THRESHOLD, NM_LON = (51.0, 5.37), 1 / 37.76  # runway 27 at Eastfield: final lies east of it, a downwind leg is flown east
@@ -305,3 +307,79 @@ def test_a_descent_given_before_it_is_needed_is_the_pilots_to_start(arrivals, mo
     assert "descend at pilot's discretion, maintain" in early.text and early.expect["altitude"] < 24000
     assert "when ready, descend" in due(needed + 5, False).text
     assert "discretion" not in due(needed - 1, True).text  # no longer early: an instruction
+
+
+def test_when_the_airport_turns_round_the_arrival_is_flown_to_the_new_runway_and_not_vectored_off(arrivals):
+    # Found flying into Tampa on the Blfrg three arrival, filed to runway 1L: the real airport turned round to 19L
+    # while approach was working the flight. The arrival's part for 19L is a downwind leg east of the airport, but the
+    # track kept was the part for 1L, which leads nowhere near 19L's pattern: approach took the aircraft off its
+    # arrival with "turn right heading zero one zero" six miles before the arrival's own turn.
+    db, engine = arrivals
+    easterly = Issue("D", Weather(wind_dir_true=90, wind_kt=10, qnh_hpa=1013.2), 12 * 3600)
+    file(engine, "FORK1A", "INBND", runway="09")
+    approach = db.station(124300, 51.0, 5.0)
+    on_arrival = at(50.80, 4.53, feet=13000, heading=320)  # between Inbnd and Split, flying along the arrival
+    first = engine.handle(Intent("check_in"), approach, easterly, on_arrival)
+    engine.flight.pending = None
+    assert engine.flight.arrival.runway == "09" and engine.flight.star_fixes[-1][0] == "RIGHT"
+    changed = engine.tick(approach, ISSUE, on_arrival)  # the wind, and the runway in use, have turned to 27
+    engine.flight.pending = None
+    assert "runway change" in first.text or changed is not None
+    assert engine.flight.arrival.runway == "27"
+    assert [name for name, _, _ in engine.flight.star_fixes] == ["INBND", "SPLIT", "TURNP", "LEFTY"]
+    # On the way to Split and round the arrival's turn onto its downwind leg: left on it, no heading.
+    for lat, lon, heading in ((50.95, 4.36, 320), (51.08, 4.23, 330), (51.10, 4.50, 90), (51.10, 4.85, 90)):
+        assert "heading" not in said(engine, approach, at(lat, lon, feet=9000, heading=heading))
+    assert engine.flight.arrival.heading is None
+
+
+def test_a_runway_the_pilot_asks_for_on_the_way_in_is_flown_to_along_its_own_part_of_the_arrival(arrivals):
+    # The same with the runway changed at the pilot's request (`ifr.replan`): the arrival is flown to the new runway.
+    db, engine = arrivals
+    file(engine, "FORK1A", "INBND", runway="27")
+    approach = db.station(124300, 51.0, 5.0)
+    on_arrival = at(50.80, 4.53, feet=13000, heading=320)
+    engine.handle(Intent("check_in"), approach, ISSUE, on_arrival)
+    engine.flight.pending = None
+    assert engine.flight.arrival.runway == "27" and engine.flight.star_fixes[-1][0] == "LEFTY"
+    light = Issue("E", Weather(wind_dir_true=270, wind_kt=3, qnh_hpa=1013.2), 12 * 3600)
+    reply = engine.handle(Intent("request_runway", runway="09"), approach, light, on_arrival)
+    engine.flight.pending = None
+    assert "expect" in reply.text and engine.flight.arrival.runway == "09"
+    assert [name for name, _, _ in engine.flight.star_fixes] == ["INBND", "SPLIT", "RIGHT"]
+
+
+def _first_descent(db, engine, cleared: int) -> tuple[float, float, int]:
+    """Flies BEND1A from its first fix, level at `cleared`, until approach gives a descent: (miles of track still to
+    fly then, the line's level there, the level given)."""
+    file(engine, "BEND1A", "INBND", cleared=cleared)
+    approach, _ = check_in(db, engine, at(50.56, 4.80, feet=cleared, heading=3))
+    arrival, airport = engine.flight.arrival, db.airport("LFXX")
+    north = [(50.56 + n / 60, 4.80 + n / 60 * 0.09, 3) for n in range(1, 32)]  # a mile each look, to the corner
+    east = [(51.10, 4.85 + n * NM_LON, 90) for n in range(1, 30)]  # and along the arrival's downwind leg
+    for lat, lon, heading in north + east:
+        here = at(lat, lon, feet=cleared, heading=heading)
+        text = said(engine, approach, here)
+        if "descend" in text:
+            to_run = ifr._arrival_ahead(engine, arrival, airport, here).to_run_nm
+            line = arrival.platform_ft + ifr.APPROACH_FT_PER_NM * (to_run - arrival.final_nm - ifr.STEP_LEAD_NM)
+            return to_run, line, engine.flight.cleared_ft
+    raise AssertionError("no descent was given on the arrival")
+
+
+def test_an_arrival_handed_over_below_the_line_comes_down_as_the_line_reaches_it_not_2000_ft_later(arrivals):
+    # Tampa, 0.47.1: handed over at 9,000 ft with 50 miles of its arrival to fly, it was held there until the line
+    # was 2,000 ft below it (35 miles to fly), then brought down steeply. Real arrivals at that height and distance
+    # are a median 7,300 ft with 40 miles to fly; one in six is still at its level.
+    db, engine = arrivals
+    to_run, line, given = _first_descent(db, engine, 9000)
+    assert engine.flight.arrival.low
+    assert line >= 9000 - ifr.STEP_DOWN_FT / 2  # given as the line comes down to 9,000 ft, not once it is at 7,000
+    assert given <= 9000 - 3000  # few descents, and large ones, as real controllers give them
+
+
+def test_an_arrival_handed_over_on_or_above_the_line_comes_down_as_it_did(arrivals):
+    db, engine = arrivals
+    file(engine, "BEND1A", "INBND", cleared=24000)
+    check_in(db, engine, at(50.56, 4.80, feet=24000, heading=3))
+    assert engine.flight.arrival.low is False  # real arrivals higher up stay above the line: nothing changes for them

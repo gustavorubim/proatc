@@ -33,6 +33,7 @@ MANY_LEVEL_OFFS = 3
 LONG_LEVEL_S = 600
 MANY_CLEARANCES = 9
 LONG_FINAL_NM = 20
+UNWORKED_NM = 100  # flown this far en route with no controller: a gap in the sim's data, or centres not loaded
 ABOVE_PATH_FT = 500  # cleared for the approach this far above a three degree path (1,000 ft is a problem)
 # A descent "low down": from a level no more than this above the airport, as real ones are counted from the altitudes
 # pilots select (atc-study, adsb.lol): a drop of 1,000 ft or more, to a level at least 1,500 ft above the airport.
@@ -151,6 +152,8 @@ def findings(record: dict) -> list[str]:
         found.append(f"cleared for the approach {ABOVE_PATH_FT} ft or more above the glide path")
     if record.get("high_said"):
         found.append("told it was well above the glide path")
+    if record.get("unworked_nm", 0) >= UNWORKED_NM:
+        found.append(f"{UNWORKED_NM} miles or more flown with no controller")
     return found
 
 

@@ -34,7 +34,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import datalink
-from .atis import AtisBook, forget_observed, observed_runways
+from .atis import AtisBook, forget_observed, observed_runways, real_runways
+from .datis import RealRunways
 from .intents import Intent
 from .radio import current_station, observe
 from .realrunways import Observed
@@ -138,7 +139,18 @@ def _set_plan(engine, plan: dict | None) -> None:
     engine.set_plan(FlightPlan(**known))
 
 
-def seen_runways(event: dict) -> None:
+class JournalAtis:
+    """The real ATIS as the flight's engine had it, from the journal's notes: a replay asks no service. The engine
+    of a replay is given it, and reads the runway in use from it as the flight's engine read the real one."""
+
+    def __init__(self):
+        self.known: dict = {}
+
+    def runways(self, airport):
+        return self.known.get(airport.ident.upper())
+
+
+def seen_runways(event: dict, journal_atis: JournalAtis | None = None) -> None:
     """The runways real aircraft were seen using during the flight, as its journal noted them each time they
     changed: the engine of a replay has no traffic feed, and is told what the flight's engine knew."""
     forget_observed()
@@ -152,6 +164,22 @@ def seen_runways(event: dict) -> None:
         except (KeyError, TypeError, ValueError):
             continue  # not what the journal writes: left out
         observed_runways(str(ident), observed, observed.sure and bool(event.get("real_weather")))
+    # What the airports' real ATIS gave (journals from 0.47.2 on): the runway in use as the flight's engine had it.
+    atis = event.get("atis")
+    if not isinstance(atis, dict):
+        return
+    known = {}
+    for ident, gave in atis.items():
+        try:
+            known[str(ident).upper()] = RealRunways(
+                tuple(gave["landing"]), tuple(gave["departing"]), frozenset(gave.get("closed", ()))
+            )
+        except (KeyError, TypeError, ValueError):
+            continue  # not what the journal writes: left out
+    if journal_atis is not None:
+        journal_atis.known = known
+    for ident, found in known.items():
+        real_runways(ident, found if event.get("real_weather") else None)
 
 
 def forget_stations() -> None:
@@ -204,6 +232,8 @@ class _Replay:
         self.order = in_time_order(self.events)
         self.position = {index: place for place, (index, _) in enumerate(self.order)}
         self.engine = make_engine(payload.get("seed"))
+        self.atis = JournalAtis()
+        self.engine.real_atis = self.atis  # what the real ATIS gave, from the journal: nothing for an older one
         self.clock = _Clock()
         self.engine.now = self.clock
         self.book = AtisBook()
@@ -225,7 +255,7 @@ class _Replay:
             elif kind == "plan":  # a journal holds the plan where it was loaded or changed
                 _set_plan(self.engine, event.get("plan"))
             elif kind == "runways":
-                seen_runways(event)
+                seen_runways(event, self.atis)
             elif kind == "understood":
                 self.call(index, event, raw)
             elif kind == "atc" and event.get("unprompted"):

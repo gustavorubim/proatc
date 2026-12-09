@@ -48,6 +48,7 @@ from .weather import Cloud, Weather
 SPEED_MS = 230.0
 WEATHER = Weather(wind_dir_true=270, wind_kt=9, clouds=[Cloud(0.4, 3500)], qnh_hpa=1009)
 SILENT_MILES = 6  # this long with nobody on the tuned frequency, after first contact, is a fault
+UNWORKED_ABOVE_FT = 10000  # miles flown above this with no controller are counted (`unworked_nm`)
 TOO_MANY_HANDOFFS = 14
 CLOSE_IN_NM = 30
 BOUNCE_WITHIN_NM = 60  # sent to the same controller twice within this distance
@@ -433,6 +434,10 @@ class GateToGate:
         self.past_iaf = False  # cleared via an initial approach fix, and past it: down the procedure's profile
         self.side: str | None = None  # side of the final approach course while intercepting it
         self.silent_nm = 0.0
+        # Miles flown in the climb, cruise or descent (above UNWORKED_ABOVE_FT) with nobody answering on the radio:
+        # where the sim's data has no controller, or one the engine did not load (Sweden and Norway through 0.47.0,
+        # a whole country silent and never counted as a problem).
+        self.unworked_nm = 0.0
         self.in_contact = False
         self.vectors = 0
         self.arrival_nm = 0.0
@@ -644,6 +649,8 @@ class GateToGate:
     def _radio(self, raw: dict) -> None:
         _, station = current_station(self.db, raw) if self.khz else (None, None)
         if station is None:
+            if not self.plane.on_ground and self.plane.feet > UNWORKED_ABOVE_FT:
+                self.unworked_nm += self.plane.knots * self.step / 3600
             self._silent(raw)
             return
         self._answered(station)
@@ -1476,6 +1483,7 @@ class GateToGate:
         if self.above_path_ft is not None:
             found["above_path_ft"] = round(self.above_path_ft)
         found["high_said"] = self.high_said
+        found["unworked_nm"] = round(self.unworked_nm)
         found["findings"] = flown.findings(found)
         return found
 

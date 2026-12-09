@@ -246,3 +246,40 @@ def test_a_centre_given_by_8_33_channels_is_on_the_radio():
     both += lines[7:]
     munich = CenterIndex(parse_atc(both)).at(63.8, 19.0, 24000)
     assert munich is not None and munich.freqs_khz == [125800, 118235]
+
+
+def test_every_centre_in_the_sims_own_data_is_loaded():
+    # Run where X-Plane is installed (skipped elsewhere): each en-route centre the sim's atc.dat gives, with an
+    # airspace and a frequency of either kind, is one the engine loads. Sweden, Polaris, Rhein, Hannover, Vilnius
+    # and Ljubljana were dropped through 0.47.0, and no test or sweep noticed: their airspace was simply silent.
+    import pytest
+
+    from proatc.centers import ATC_FILES
+    from proatc.navdata import APT_RELATIVE, find_apt_dat
+
+    try:
+        apt = find_apt_dat()
+    except FileNotFoundError:
+        pytest.skip("X-Plane is not installed here")
+    root = apt.parents[len(APT_RELATIVE.parts) - 1]
+    checked = 0
+    for relative in ATC_FILES:
+        path = root / relative
+        if not path.exists():
+            continue
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        expected, block = set(), []
+        for line in lines:
+            word = line.strip().split(" ")[0]
+            block = [] if word == "CONTROLLER" else block + [line.strip()]
+            if word == "CONTROLLER_END":
+                fields = {row.split(" ")[0] for row in block}
+                name = next((row[5:].strip() for row in block if row.startswith("NAME ")), "")
+                facility = next((row[12:].strip() for row in block if row.startswith("FACILITY_ID ")), "")
+                if "ROLE ctr" in block and name and {"FREQ", "CHAN"} & fields and "POINT" in fields:
+                    expected.add((facility, name))
+        loaded = {(center.facility, center.name) for center in parse_atc(lines)}
+        assert expected - loaded == set(), f"centres in {relative} not loaded"
+        checked += len(expected)
+    if checked == 0:
+        pytest.skip("no atc.dat in this X-Plane")

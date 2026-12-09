@@ -330,6 +330,47 @@ def test_the_journal_notes_the_runways_seen_and_a_replay_is_given_them_back(tmp_
     assert runways_in_use(endtown, 240, 12) == ["24"]
 
 
+def test_the_journal_notes_the_runways_the_real_atis_gives_and_a_replay_turns_round_with_it(tmp_path, monkeypatch):
+    # Found flying into Tampa: the real airport turned round from 1L to 19L while approach was working the flight,
+    # read from its real ATIS. The journal kept only the runways real aircraft were seen using, so a replay of the
+    # flight never changed runway, and could not show what approach did after the change.
+    from proatc.datis import RealRunways
+
+    monkeypatch.setattr("proatc.voice_loop.TRACE_EVERY_S", 3600)
+    session, engine, _, _ = session_with_journal(tmp_path, monkeypatch)
+    (tmp_path / "other").mkdir()
+    db, _, _ = real_world(tmp_path / "other", {})
+    endtown = db.airport("KYYY")
+    gives = {"KYYY": RealRunways(("6",), ("6",))}
+
+    class Atis:
+        def runways(self, airport):
+            return gives.get(airport.ident)
+
+    engine.real_atis, engine._real_weather = Atis(), True
+    engine.real_runways(endtown, {"wx_source": 1})
+    session._start_journal()
+    session.trace()
+    session.trace()
+    notes = [line for line in lines(session.log.journal) if line["type"] == "runways"]
+    assert len(notes) == 1  # written when it changes, not every twenty seconds
+    assert notes[0]["atis"]["KYYY"] == {"landing": ["6"], "departing": ["6"], "closed": []}
+
+    atis.forget_runways()
+    assert runways_in_use(endtown, 240, 12) == ["24"]  # the wind's choice
+    stand_in = replay.JournalAtis()
+    replay.seen_runways(notes[0], stand_in)
+    assert runways_in_use(endtown, 240, 12) == ["6"]  # what the real ATIS gave
+    assert stand_in.runways(endtown) == RealRunways(("6",), ("6",))  # and the replay's engine reads it from there
+    gives["KYYY"] = RealRunways(("24",), ("24",))  # the airport turns round
+    engine.real_runways(endtown, {"wx_source": 1})
+    session.trace()
+    notes = [line for line in lines(session.log.journal) if line["type"] == "runways"]
+    assert len(notes) == 2 and notes[1]["atis"]["KYYY"]["landing"] == ["24"]
+    replay.seen_runways(notes[1], stand_in)
+    assert runways_in_use(endtown, 60, 12) == ["24"]
+
+
 def test_switching_real_traffic_or_real_runways_off_forgets_what_was_seen(tmp_path, monkeypatch):
     session, engine, _, _ = session_with_journal(tmp_path, monkeypatch)
     from proatc.datis import RealAtis
