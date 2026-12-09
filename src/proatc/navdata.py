@@ -57,6 +57,9 @@ STATION_WORD = {
     "departure": "Departure",
 }
 FREQ_TOLERANCE_KHZ = 5
+AREA_DEG = 0.5  # the squares `AirportDB.station` reads a frequency's stations for, once each
+AREAS_KEPT = 4096
+_MISSING = object()
 AIRBAND_KHZ = (118000, 136990)  # 118.000 to 136.975, and 136.990, the name of its last 8.33 kHz channel
 GROUND_SIDE = ("delivery", "ground", "tower")  # who an aircraft on the ground talks to
 INFORMATION_LABEL = re.compile(r"\bAFIS\b|\bInfo(rmation)?\b|\bRadio\b|\bFISO?\b", re.I)  # information, not control
@@ -470,17 +473,19 @@ class AirportDB:
         # A connection for each thread that reads (the radio, the window's state, the ATIS, the traffic): one
         # connection read by two threads at once gives a lookup the other's row or an empty one, an airport
         # without an ident among them.
-        self._path = db_path
+        self.path = db_path  # the index file: another process opens its own `AirportDB` on it
         self._local = threading.local()
         self.centers = None  # centers.CenterIndex, set by the session: en-route stations on the radio
         self.metars = None  # metar.MetarStore, set by the session: reported weather for any airport
+        self._airports: dict[str, tuple | None] = {}  # ident -> its rows (`_airport_rows`)
+        self._on_khz: dict[tuple[int, float, float], list[tuple]] = {}  # (kHz, area) -> rows (`_freq_rows`)
 
     @property
     def db(self) -> sqlite3.Connection:
         """This thread's own connection to the index. It is only ever read."""
         found = getattr(self._local, "db", None)
         if found is None:
-            found = self._local.db = sqlite3.connect(self._path)
+            found = self._local.db = sqlite3.connect(self.path)
         return found
 
     @classmethod
@@ -506,23 +511,35 @@ class AirportDB:
         return cls(db_path)
 
     def airport(self, ident: str) -> Airport | None:
-        row = self.db.execute(
-            "SELECT ident, name, lat, lon, elev_ft, offset, length FROM airports WHERE ident = ?", (ident.upper(),)
-        ).fetchone()
-        if not row:
+        rows = self._airport_rows(ident.upper())
+        if rows is None:
             return None
+        row, runways, freqs = rows
+        # A new object each time, as before the rows were kept: a caller may change its copy.
         airport = Airport(*row[:5], offset=row[5], length=row[6])
-        airport.runways = [
-            Runway(*r)
-            for r in self.db.execute(
-                "SELECT end1, lat1, lon1, end2, lat2, lon2, length_m, surface FROM runways WHERE ident = ?", (airport.ident,)
-            )
-        ]
-        airport.freqs = [
-            Freq(*f)
-            for f in self.db.execute("SELECT khz, kind, label FROM freqs WHERE ident = ? ORDER BY rowid", (airport.ident,))
-        ]
+        airport.runways = [Runway(*r) for r in runways]
+        airport.freqs = [Freq(*f) for f in freqs]
         return airport
+
+    def _airport_rows(self, ident: str) -> tuple[tuple, tuple, tuple] | None:
+        """An airport's rows in the index, read once: the index does not change while it is open, and the same few
+        airports are looked up many times a second (the radio, the ATIS, the engine)."""
+        found = self._airports.get(ident, _MISSING)
+        if found is not _MISSING:
+            return found
+        row = self.db.execute(
+            "SELECT ident, name, lat, lon, elev_ft, offset, length FROM airports WHERE ident = ?", (ident,)
+        ).fetchone()
+        if row:
+            runways = tuple(self.db.execute(
+                "SELECT end1, lat1, lon1, end2, lat2, lon2, length_m, surface FROM runways WHERE ident = ?", (row[0],)
+            ))  # fmt: skip
+            freqs = tuple(self.db.execute("SELECT khz, kind, label FROM freqs WHERE ident = ? ORDER BY rowid", (row[0],)))
+            found = (row, runways, freqs)
+        else:
+            found = None
+        self._airports[ident] = found
+        return found
 
     def named(self, said: str) -> Airport | None:
         """The airport a place's name stands for, as a pilot says it with no code: 'Tampa', 'London Heathrow'. Its
@@ -586,17 +603,45 @@ class AirportDB:
         ranked = sorted((distance_nm(lat, lon, a_lat, a_lon), ident) for ident, a_lat, a_lon in rows)
         return [(dist, self.airport(ident)) for dist, ident in ranked[:limit] if dist <= radius_nm]
 
-    def station(self, khz: int, lat: float, lon: float, feet: float | None = None) -> Station | None:
-        """The in-range station transmitting on this frequency, if any: within its distance, and, when the
-        aircraft's altitude is given, within its height above the airport."""
+    def _near_on(self, khz: int, lat: float, lon: float) -> list[tuple]:
+        """(ident, lat, lon, kHz, kind, label, elevation) of the airports listing this frequency within a degree or so
+        of the position: the ones `station` weighs."""
         dlat = 61 / 60
         dlon = dlat / max(math.cos(math.radians(lat)), 0.05)
         west_side, east_side = lon_bands(lon, dlon)  # an airport across the date line is as near as any
-        rows = self.db.execute(
+        south, north = lat - dlat, lat + dlat
+        return [
+            row for row in self._freq_rows(khz, lat, lon)
+            if south <= row[1] <= north and (west_side[0] <= row[2] <= west_side[1] or east_side[0] <= row[2] <= east_side[1])
+        ]  # fmt: skip
+
+    def _freq_rows(self, khz: int, lat: float, lon: float) -> list[tuple]:
+        """The stations on this frequency around a square of `AREA_DEG` holding the position, far enough out for any
+        position in that square (`station` keeps those near it): read once for each square, not at every look."""
+        lon = wrap_lon(lon)
+        south, west = math.floor(lat / AREA_DEG) * AREA_DEG, math.floor(lon / AREA_DEG) * AREA_DEG
+        key = (khz, south, west)
+        found = self._on_khz.get(key)
+        if found is not None:
+            return found
+        dlat = 61 / 60
+        widest = min(90.0, max(abs(south), abs(south + AREA_DEG)))  # the side of the square furthest from the equator
+        dlon = dlat / max(math.cos(math.radians(widest)), 0.05)
+        west_side, east_side = lon_bands(west + AREA_DEG / 2, AREA_DEG / 2 + dlon)
+        found = self.db.execute(
             "SELECT a.ident, a.lat, a.lon, f.khz, f.kind, f.label, a.elev_ft FROM freqs f JOIN airports a ON a.ident = f.ident "
             "WHERE f.khz BETWEEN ? AND ? AND a.lat BETWEEN ? AND ? AND (a.lon BETWEEN ? AND ? OR a.lon BETWEEN ? AND ?)",
-            (khz - FREQ_TOLERANCE_KHZ, khz + FREQ_TOLERANCE_KHZ, lat - dlat, lat + dlat, *west_side, *east_side),
+            (khz - FREQ_TOLERANCE_KHZ, khz + FREQ_TOLERANCE_KHZ, south - dlat, south + AREA_DEG + dlat, *west_side, *east_side),
         ).fetchall()
+        if len(self._on_khz) >= AREAS_KEPT:
+            self._on_khz.clear()  # a flight round the world: start again rather than keep every square it crossed
+        self._on_khz[key] = found
+        return found
+
+    def station(self, khz: int, lat: float, lon: float, feet: float | None = None) -> Station | None:
+        """The in-range station transmitting on this frequency, if any: within its distance, and, when the
+        aircraft's altitude is given, within its height above the airport."""
+        rows = self._near_on(khz, lat, lon)
         in_range = []
         for ident, a_lat, a_lon, f_khz, kind, label, elev_ft in rows:
             dist = distance_nm(lat, lon, a_lat, a_lon)

@@ -437,26 +437,28 @@ def cmd_verify_flights(
     aircraft: str = "A20N",
     dump: str | None = None,
     against: str | None = None,
+    workers: int | None = None,
 ) -> int:
-    from .flights import fly, pick_flights, shared_data, sweep_flights
+    from .flights import default_workers, fly, pick_flights, shared_data, sweep_flights
     from .navdata import AirportDB
 
     db = AirportDB.open(config.sim.xplane_path)
+    workers = default_workers() if workers is None else workers
     if full or mistakes is not None:
-        return _verify_full(db, count, show, mistakes, seed, asks, stream, stars, aircraft, dump, against)
+        return _verify_full(db, count, show, mistakes, seed, asks, stream, stars, aircraft, dump, against, workers)
     if show:
         problems, said = fly(db, shared_data(db), *show.upper().split("-")[:2])
         print("\n".join(said))
         print("problems:", problems or "none")
         return 1 if problems else 0
-    report = sweep_flights(db, pick_flights(db, count), progress=_say_now)
+    report = sweep_flights(db, pick_flights(db, count), progress=_say_now, workers=workers)
     print(report.summary().replace(" airports,", " flights,", 1))
     return 1 if report.failures else 0
 
 
 def _verify_full(
     db, count: int, show: str | None, mistakes: int | None = None, seed: int = 1, asks: bool = False, stream: int = 0,
-    stars: bool = False, aircraft: str = "A20N", dump: str | None = None, against: str | None = None,
+    stars: bool = False, aircraft: str = "A20N", dump: str | None = None, against: str | None = None, workers: int = 1,
 ) -> int:  # fmt: skip
     """Gate to gate: clearance, taxi, takeoff, the climb, the cruise, the approach, landing and taxi to a stand.
     `mistakes`: by a pilot who makes one or two mistakes a flight, chosen from this seed. `seed`: the engine's, which
@@ -464,7 +466,8 @@ def _verify_full(
     and for normal speed, once each. `stream`: with this many other aircraft kept on final for the landing runway. `stars`: filing an
     arrival (STAR) where the destination has one from the flight's side, and flying it as published. `aircraft`: the
     type the flights say they are ("mixed": one of several for each). `dump`: a file to write one line a flight to.
-    `against`: such a file from an earlier sweep of the same flights, to compare with flight by flight."""
+    `against`: such a file from an earlier sweep of the same flights, to compare with flight by flight. `workers`: how
+    many flights are flown at once, each in a process of its own."""
     from functools import partial
 
     from . import flown
@@ -490,7 +493,8 @@ def _verify_full(
         return 1 if problems else 0
     # Both ends need a tower: the flight starts and ends on the ground, with someone to talk to there.
     records: list[dict] = []
-    results, seconds = sweep_full(db, pick_flights(db, count, towered=True), progress=_say_now, fly=fly, records=records)
+    results, seconds = sweep_full(db, pick_flights(db, count, towered=True), progress=_say_now, fly=fly, records=records,
+                                  workers=workers)  # fmt: skip
     print(full_summary(results, seconds))
     if mistakes is not None:
         print(mistakes_summary(results))
@@ -697,6 +701,10 @@ def main() -> int:
     flights.add_argument(
         "--against", metavar="FILE", help="with --full: compare flight by flight with the --dump of an earlier sweep",
     )  # fmt: skip
+    flights.add_argument(
+        "--workers", type=int, metavar="N",
+        help="flights flown at once, each in a process of its own (default: one a core, less two); 1 flies them one by one",
+    )  # fmt: skip
     real = sub.add_parser("traffic", help="real-world traffic: save a few minutes of it, or look at a saved feed")
     real_sub = real.add_subparsers(dest="action", required=True)
     record = real_sub.add_parser("record", help="save the real aircraft around an airport to a file (asks adsb.lol)")
@@ -767,7 +775,7 @@ def main() -> int:
         if args.command == "verify-flights":
             return cmd_verify_flights(
                 config, args.flights, args.show, args.full, args.mistakes, args.seed, args.asks, args.stream, args.stars,
-                args.aircraft, args.dump, args.against,
+                args.aircraft, args.dump, args.against, args.workers,
             )  # fmt: skip
         if args.command == "bench-real":
             return cmd_bench_real(config, args.file, args.show, args.dump, args.descent)

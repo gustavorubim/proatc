@@ -19,13 +19,17 @@ copilot do, and checks what must hold on every one of them:
 from __future__ import annotations
 
 import math
+import os
 import random
 import re
 import time
 import traceback
 import zlib
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from functools import partial
+from multiprocessing import get_context
 
 from . import flown, ifr, restrictions, vfr
 from . import phraseology as say
@@ -202,27 +206,70 @@ def how_far(done: int, total: int, problems: int, seconds: float) -> str:
     return f"{done} of {total} flights ({100 * done // total}%), {problems} with a problem, {ahead}"
 
 
-def sweep_flights(db: AirportDB, pairs: list[tuple[str, str]], progress=None) -> Report:
-    """Fly each pair and collect what broke, in the same shape of report as the airport sweep."""
+def sweep_flights(db: AirportDB, pairs: list[tuple[str, str]], progress=None, workers: int = 1) -> Report:
+    """Fly each pair and collect what broke, in the same shape of report as the airport sweep. `workers`: see
+    `flights_flown`."""
     report = Report()
-    shared = shared_data(db)
     started = time.perf_counter()
-    for number, (origin, destination) in enumerate(pairs):
+    outcomes = flights_flown(db, pairs, partial(_caught, fly), workers)
+    for number, (origin, destination, outcome) in enumerate(outcomes):
         if progress and number and number % PROGRESS_EVERY == 0:
             failed = len({name for name, _, _ in report.failures})
             progress(how_far(number, len(pairs), failed, time.perf_counter() - started))
         report.airports += 1
         report.checks["flight"] += 1
         name = f"{origin}-{destination}"
-        try:
-            problems, _ = fly(db, shared, origin, destination)
-        except Exception:
-            report.failures.append((name, "flight", traceback.format_exc(limit=5).strip()))
+        if isinstance(outcome, str):
+            report.failures.append((name, "flight", outcome))
             continue
-        for kind, detail in problems:
+        for kind, detail in outcome[0]:
             report.failures.append((name, "flight", f"{kind}: {detail}"))
     report.seconds = time.perf_counter() - started
     return report
+
+
+def _caught(fly, db: AirportDB, shared: dict, origin: str, destination: str):
+    """`fly`, or the end of the traceback of what it raised."""
+    try:
+        return fly(db, shared, origin, destination)
+    except Exception:
+        return traceback.format_exc(limit=5).strip()
+
+
+def default_workers() -> int:
+    """Flights flown at once when the sweep is not told: one a core, less two for the rest of the machine."""
+    return max(1, (os.cpu_count() or 1) - 2)
+
+
+def flights_flown(db: AirportDB, pairs: list[tuple[str, str]], fly, workers: int = 1, share=None):
+    """(origin, destination, what `fly(db, shared, origin, destination)` returned) for each pair, in the order of
+    `pairs`. With `workers` above one the flights are flown that many at once, each process with its own connection
+    to the index and its own `shared_data`: a flight starts afresh (`Engine` forgets the last one's stations), so
+    a flight flies the same in any process and in any order. `fly` must then be a module's function, or a
+    `functools.partial` of one, and so must `share`: what reads the data the flights share (`shared_data`)."""
+    share = share or shared_data
+    workers = min(workers, len(pairs))
+    if workers <= 1:
+        shared = share(db)
+        for origin, destination in pairs:
+            yield origin, destination, fly(db, shared, origin, destination)
+        return
+    context = get_context("spawn")  # the same start on every system: nothing of this process's state is carried
+    with ProcessPoolExecutor(workers, mp_context=context, initializer=_start_worker, initargs=(db.path, fly, share)) as pool:
+        for (origin, destination), outcome in zip(pairs, pool.map(_fly_in_worker, pairs, chunksize=1), strict=True):
+            yield origin, destination, outcome
+
+
+_WORKER: dict = {}  # in a worker process of `flights_flown`: its index, shared data and way of flying
+
+
+def _start_worker(path, fly, share) -> None:
+    db = AirportDB(path)
+    _WORKER.update(db=db, shared=share(db), fly=fly)
+
+
+def _fly_in_worker(pair: tuple[str, str]):
+    return _WORKER["fly"](_WORKER["db"], _WORKER["shared"], *pair)
 
 
 # ---- gate to gate -----------------------------------------------------------------------------------------------
@@ -1507,19 +1554,19 @@ def fly_recorded(db: AirportDB, shared: dict, origin_ident: str, destination_ide
 
 
 def sweep_full(
-    db: AirportDB, pairs: list[tuple[str, str]], progress=None, fly=None, records: list[dict] | None = None
+    db: AirportDB, pairs: list[tuple[str, str]], progress=None, fly=None, records: list[dict] | None = None, workers: int = 1
 ) -> tuple[list[tuple[str, list, list]], float]:
     """Fly each pair gate to gate. Returns ([(flight, problems, radio work)], seconds). `fly` flies one flight:
     `fly_full`, `fly_recorded`, or `mistakes.fly_mistaken` for a pilot who makes mistakes. `records` is filled with
-    one record a flight (`GateToGate.record`; the problems alone from a `fly` that gives no record)."""
-    shared = shared_data(db)
+    one record a flight (`GateToGate.record`; the problems alone from a `fly` that gives no record). `workers`: see
+    `flights_flown`."""
     started = time.perf_counter()
     results = []
-    for number, (origin, destination) in enumerate(pairs):
+    for number, (origin, destination, outcome) in enumerate(flights_flown(db, pairs, fly or fly_full, workers)):
         if progress and number and number % PROGRESS_EVERY == 0:
             failed = sum(1 for _, problems, _ in results if problems)
             progress(how_far(number, len(pairs), failed, time.perf_counter() - started))
-        problems, said, *record = (fly or fly_full)(db, shared, origin, destination)
+        problems, said, *record = outcome
         results.append((f"{origin}-{destination}", problems, said))
         if records is not None:
             kinds = sorted({kind for kind, _ in problems})
