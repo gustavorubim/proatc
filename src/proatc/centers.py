@@ -25,7 +25,7 @@ ATC_FILES = (
     "Custom Data/1200 atc data/Earth nav data/atc.dat",
     "Resources/default scenery/1200 atc data/Earth nav data/atc.dat",
 )
-CACHE = PROJECT_DIR / "data" / "centers-v2.pickle"
+CACHE = PROJECT_DIR / "data" / "centers-v3.pickle"  # v3: CHAN lines read too
 
 
 BEYOND_BOUNDARY_DEG = 0.75  # about 45 NM
@@ -133,13 +133,14 @@ def parse_atc(lines) -> list[Center]:
     centers: list[Center] = []
     current: Center | None = None
     role = ""
+    channels: list[int] = []
     polygon: Polygon | None = None
     for line in lines:
         try:
             word, _, rest = line.strip().partition(" ")
             rest = rest.strip()
             if word == "CONTROLLER":
-                current, role = Center("", ""), ""
+                current, role, channels = Center("", ""), "", []
             elif current is None:
                 continue
             elif word == "NAME":
@@ -150,6 +151,11 @@ def parse_atc(lines) -> list[Center]:
                 role = rest.lower()
             elif word == "FREQ" and rest.isdigit():
                 current.freqs_khz.append(int(rest) * 10)
+            elif word == "CHAN" and rest.isdigit():
+                # An 8.33 kHz channel, by its name in kHz (118555 is 118.555): the unit the sim's radio is read in.
+                # Some centres (Sweden, Polaris, Rhein) are given only this way. Kept after the FREQ lines, so a
+                # centre that has both still gives the frequency it gave before.
+                channels.append(int(rest))
             elif word == "AIRSPACE_POLYGON_BEGIN":
                 limits = rest.split()
                 polygon = Polygon(float(limits[0]) if limits else 0, float(limits[1]) if len(limits) > 1 else 99999, [])
@@ -167,6 +173,7 @@ def parse_atc(lines) -> list[Center]:
                     current.polygons.append(polygon)
                 polygon = None
             elif word == "CONTROLLER_END":
+                current.freqs_khz += [khz for khz in channels if not current.has_frequency(khz)]
                 if role == "ctr" and current.name and current.freqs_khz and current.polygons:
                     centers.append(current)
                 current = None
