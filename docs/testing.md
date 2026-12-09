@@ -42,6 +42,8 @@ uv run proatc verify-flights --full --flights 300
 uv run proatc verify-flights --mistakes --flights 300
 ```
 
+The flight sweeps fly several flights at once, one for each core less two, each in a process of its own; `--workers 1` flies them one by one in this process. A flight flies the same in any process and in any order (`tests/test_sweep_speed.py`), so the report and a `--dump` are the same either way. The airport index keeps the rows it has read (an airport, the stations on a frequency around a position), as it does in the app.
+
 CI runs the first three on Windows, macOS and Linux, and the packaged-app self-test on all three.
 
 GitHub at times has no macOS runner to give. The job then waits 15 minutes and is cancelled without running a step, with the note "The job was not acquired by Runner of type hosted", and CI fails though nothing is wrong with the change. While that lasts, leave macOS out:
