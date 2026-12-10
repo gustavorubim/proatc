@@ -1256,6 +1256,20 @@ def points_ahead(path: list[tuple[float, float]], lat: float, lon: float) -> tup
     return leg.index, list(path[leg.index if before else leg.index + 1 :])
 
 
+def _published_floor_ft(engine, airport: Airport, raw: dict) -> int | None:
+    """The lowest altitude the arrival (STAR) publishes at the next waypoint ahead of an aircraft flying it, or None
+    when that waypoint has none in the sim's data. On its arrival an aircraft is kept to the arrival's own altitudes,
+    not to the minimum off-route altitude of the terrain below: that grid held arrivals to San Diego on LUCKI1 at
+    8,900 ft beyond 25 miles, where the arrival allows 8,000 by AZTEK and 6,100 by JEEVS, and left them 1,500 ft above
+    real ones 20 miles out. Only the next waypoint counts: one further on, with a waypoint between that has no
+    altitude in the data, says nothing of the ground before it."""
+    plan, star = engine.flight.plan, engine.flight.star_procedure
+    found = points_ahead(engine.flight.star_path, raw["lat"], raw["lon"]) if "lat" in raw and plan and star else None
+    if not found or not found[1]:
+        return None
+    return restrictions.floor_at_ft(engine, star, airport, plan.arrival_runway, route_fixes(plan.route), found[1][0])
+
+
 def _arrival_ahead(engine, arrival: Arrival, airport: Airport, raw: dict) -> ArrivalAhead | None:
     """The rest of the arrival (STAR) of an aircraft that is flying it, when the arrival itself takes it to where the
     pattern begins: along a downwind leg, or to a point it can be turned onto final from. Such an aircraft is left on
@@ -1464,8 +1478,11 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     # is miles away from it: measured from the threshold, a vector just outside the circle went below the terrain.
     beyond = distance_nm(raw["lat"], raw["lon"], airport.lat, airport.lon) > MSA_RADIUS_NM
     if beyond:
-        # Outside the minimum sector altitude's circle, the terrain below sets the floor for any vector.
-        floor = int(math.ceil(max(safe, safe_floor_ft(engine, raw)) / 100) * 100)
+        # Outside the minimum sector altitude's circle, the terrain below sets the floor for any vector; on the arrival,
+        # the altitude it publishes at its next waypoint does, as it does for the aircraft flying it.
+        published = _published_floor_ft(engine, airport, raw) if star else None
+        ground = published if published is not None else safe_floor_ft(engine, raw)
+        floor = int(math.ceil(max(safe, ground) / 100) * 100)
         due = max(vector.due_ft, floor) if vector.due_ft is not None else None
         vector = replace(vector, altitude_ft=max(vector.altitude_ft, floor), due_ft=due)
     feet = _feet(raw)

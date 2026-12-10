@@ -960,6 +960,11 @@ class GateToGate:
             floor = max(floor, airport.elev_ft + 1000)
         else:
             floor = (navfix.grid_safe_ft(plane.lat, plane.lon) if navfix else None) or 0
+            if self.engine.flight.has_been_airborne and self.destination:
+                # On its arrival, the altitude the arrival publishes at its next waypoint, where the data gives one:
+                # the grid's cell can hold mountains far from the arrival's track.
+                published = ifr._published_floor_ft(engine, self.destination, {"lat": plane.lat, "lon": plane.lon})
+                floor = min(floor, published) if published is not None else floor
         if feet < floor - 100:
             self.problem("cleared below the minimum safe altitude", f"{feet:,.0f} ft where the minimum is {floor:,.0f}: {text}")
 
