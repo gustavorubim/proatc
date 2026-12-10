@@ -102,3 +102,19 @@ def test_a_restriction_passed_over_by_a_later_one_already_given_is_not_given_aft
     assert restrictions.next_due(found, here(79), 26000) is tolla
     tolla.issued, kaoss.covered = True, True
     assert restrictions.next_due(found, here(78), 26000) is None
+
+
+def test_a_window_the_aircraft_is_already_within_asks_for_no_descent():
+    # Dulles's GIBBZ6: FL220 to 17,000 ft by GYSLO, given at FL190; FL190 to 15,000 by BBONE, 10 miles on; 11,000 ft
+    # by KILMR 22 miles after that. Level at FL190, the aircraft is within BBONE's window: KILMR's descent is the next.
+    gyslo, bbone, kilmr = on_a_line(("GYSLO", "B", 19000, 17000, 92), ("BBONE", "B", 17000, 15000, 82),
+                                    ("KILMR", "", 11000, None, 60))  # fmt: skip
+    gyslo.top_ft, bbone.top_ft = 22000, 19000
+    gyslo.issued = gyslo.passed = True
+    found = [gyslo, bbone, kilmr]
+    assert bbone.met_at(19000) and not bbone.met_at(20000) and not kilmr.met_at(11000)
+    # The descent to KILMR is the next, and given when due: not "one seven thousand, level by Bbone" first.
+    assert restrictions.next_due(found, here(110), 19000) is None
+    assert restrictions.next_due(found, here(88), 19000) is kilmr
+    # Above the window, a descent is due: KILMR's, which BBONE's window allows, in its place.
+    assert restrictions.next_due(found, here(86), 21000) is kilmr
