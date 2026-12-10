@@ -1,12 +1,12 @@
 import type { RealAtis, RealAtisBroadcast } from '../../shared/protocol'
 
-/** What the controllers take from the real ATIS: the runways landing (with the approach to each), departing, the
+/** What the controllers take from the real ATIS: the runways arriving (with the approach to each), departing, the
  * runway arrivals are told to expect, and the ones closed. */
-function Taken({ real }: { real: RealAtis }) {
+function Taken({ real, className }: { real: RealAtis; className?: string }) {
   const rows: [string, string][] = []
   if (real.landing.length)
     rows.push([
-      'Landing',
+      'Arriving',
       real.landing.map((each) => (each.approach ? `${each.runway} ${each.approach}` : each.runway)).join(' · ')
     ])
   if (real.departing.length) rows.push(['Departing', real.departing.join(' · ')])
@@ -14,7 +14,7 @@ function Taken({ real }: { real: RealAtis }) {
   if (real.closed.length) rows.push(['Closed', real.closed.join(' · ')])
   if (!rows.length) return null
   return (
-    <dl className="atis real-atis-taken">
+    <dl className={`atis real-atis-taken ${className ?? ''}`}>
       {rows.map(([label, value]) => (
         <div key={label}>
           <dt>{label}</dt>
@@ -51,19 +51,25 @@ function Broadcast({ broadcast }: { broadcast: RealAtisBroadcast }) {
   )
 }
 
-/** The line on the airport card: the real ATIS letters and the runways landing, and a button to read it all. */
+/** On the airport card: the real ATIS letters, the runways arriving (with the approach to each) and departing,
+ * and a button to read it all. */
 export function RealAtisLine({ real, onOpen }: { real?: RealAtis; onOpen: () => void }) {
   if (!real || !real.broadcasts.length) return null
-  const letters = real.broadcasts.map((each) => each.letter).join(' / ')
-  const landing = real.landing.map((each) => each.runway).join(' · ')
+  const letters = real.broadcasts.map((each) => `${each.letter} ${each.kind.split(' ')[0].toLowerCase()}`)
   return (
-    <div className="real-atis-line" title="The real airport's digital ATIS, from atis.info">
-      <span className="label">Real ATIS</span>
-      <span className="chip chip-atis">{letters}</span>
-      {landing && <span className="muted">landing {landing}</span>}
-      <button className="ghost" onClick={onOpen}>
-        Read
-      </button>
+    <div className="real-atis-card" title="The real airport's digital ATIS, from atis.info">
+      <div className="real-atis-line">
+        <span className="label">Real ATIS</span>
+        {letters.map((letter) => (
+          <span key={letter} className="chip chip-atis">
+            {letter}
+          </span>
+        ))}
+        <button className="ghost" onClick={onOpen}>
+          Read
+        </button>
+      </div>
+      <Taken real={real} className="compact" />
     </div>
   )
 }

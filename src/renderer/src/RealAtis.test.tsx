@@ -47,11 +47,14 @@ describe('the real ATIS', () => {
     expect(renderToStaticMarkup(<RealAtisLine real={{ ...TAMPA, broadcasts: [] }} onOpen={open} />)).toBe('')
   })
 
-  it('puts its letters and the runways landing on the airport card', () => {
+  it('puts its letters and the runways arriving and departing on the airport card', () => {
     const html = renderToStaticMarkup(<RealAtisLine real={TAMPA} onOpen={open} />)
     expect(html).toContain('Real ATIS')
-    expect(html).toContain('D / Q')
-    expect(html).toContain('landing 1L · 1R')
+    expect(html).toContain('D arrival')
+    expect(html).toContain('Q departure')
+    expect(html).toContain('<dt>Arriving</dt><dd>1L ILS · 1R RNAV (GPS)</dd>')
+    expect(html).toContain('<dt>Departing</dt><dd>1R · 1L</dd>')
+    expect(html).toContain('<dt>Expect</dt><dd>1L (jets)</dd>')
     expect(html).toContain('Read')
   })
 
