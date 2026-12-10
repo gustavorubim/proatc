@@ -333,14 +333,19 @@ def next_due(constraints: list[Constraint], raw: dict, feet: float) -> Constrain
     for at, constraint in reversed(list(enumerate(open_))):
         if not any(due(earlier, raw, feet) for earlier in open_[: at + 1]):
             continue
-        if all(earlier.covered or _allows(earlier, raw, feet) for earlier in ahead[: ahead.index(constraint)]):
+        if all(
+            earlier.covered or _allows(earlier, raw, feet, constraint.altitude_ft) for earlier in ahead[: ahead.index(constraint)]
+        ):
             return constraint
     return None
 
 
-def _allows(constraint: Constraint, raw: dict, feet: float) -> bool:
+def _allows(constraint: Constraint, raw: dict, feet: float, level: float) -> bool:
+    """Whether a descent to `level`, given for a later waypoint, keeps the aircraft above this restriction's floor at
+    its waypoint. A level at or above the floor always does: Baltimore's ANTHM5 asks for FL180 to 15,000 ft by BUBBI
+    and 15,000 at or below by SHEPH, one descent, not "one six thousand five hundred, level by Bubbi" first."""
     floor = constraint.lower_ft
-    return floor is None or floor >= NO_LEVEL_FT or feet - 300 * constraint.miles(raw) >= floor
+    return floor is None or floor >= NO_LEVEL_FT or level >= floor or feet - 300 * constraint.miles(raw) >= floor
 
 
 def late(constraint: Constraint, feet: float) -> bool:

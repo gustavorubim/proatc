@@ -118,3 +118,11 @@ def test_a_window_the_aircraft_is_already_within_asks_for_no_descent():
     assert restrictions.next_due(found, here(88), 19000) is kilmr
     # Above the window, a descent is due: KILMR's, which BBONE's window allows, in its place.
     assert restrictions.next_due(found, here(86), 21000) is kilmr
+
+
+def test_a_window_whose_floor_is_the_later_level_is_not_given_on_its_own():
+    # Baltimore's ANTHM5: FL180 to 15,000 ft by BUBBI, then 15,000 at or below by SHEPH 27 miles on. Cleared to
+    # 15,000, the aircraft cannot be below BUBBI's window, however soon it starts down: SHEPH's descent is the one given.
+    bubbi, sheph = on_a_line(("BUBBI", "B", 16500, 15000, 102), ("SHEPH", "-", 15000, None, 75))
+    bubbi.top_ft = 18000
+    assert restrictions.next_due([bubbi, sheph], here(128), 22000) is sheph  # 13,600 ft at BUBBI at 300 ft a mile
