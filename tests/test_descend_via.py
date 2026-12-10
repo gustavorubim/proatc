@@ -18,7 +18,7 @@ from proatc.navdata import AirportDB, build_index
 from proatc.navfix import NavFix
 from proatc.procedures import parse_cifp
 from proatc.traffic import advisory
-from tests.test_ifr import APT, ATC, CALLSIGN, CIFP_EAST, CIFP_WEST, at
+from tests.test_ifr import APT, ATC, CALLSIGN, CIFP_EAST, CIFP_WEST, ISSUE, at
 
 
 def row(number: int, name: str, fix: str, descr: str = " ", altitude: str = "     ", lower: str = "     ") -> str:
@@ -30,7 +30,7 @@ def row(number: int, name: str, fix: str, descr: str = " ", altitude: str = "   
 
 # Each comes up from the south-west, turns east six miles north of the runway and ends twelve miles out.
 FIXES = {"INBND": [(50.55, 4.80)], "TURNP": [(51.10, 4.85)], "DWEND": [(51.10, 5.70)], "DELTA": [(51.0, 3.5)],
-         "ECHOX": [(51.0, 4.9)]}  # fmt: skip
+         "ECHOX": [(51.0, 4.9)], "FARSE": [(50.30, 6.10)], "SOUTH": [(50.60, 5.85)], "ONFIN": [(50.97, 5.75)]}  # fmt: skip
 ARRIVALS = [
     *CIFP_EAST,
     # Vias one Alfa publishes altitudes: at or above 6,000 ft at the turn, 4,000 ft at its end.
@@ -42,6 +42,10 @@ ARRIVALS = [
     row(0, "WIDE1A", "INBND"), row(1, "WIDE1A", "TURNP", "B", "FL110", "09000"), row(2, "WIDE1A", "DWEND"),
     # Farr one Alfa comes from the west: flight level 150 at Delta, 67 miles out, then at or above 5,000 ft.
     row(0, "FARR1A", "DELTA", " ", "FL150"), row(1, "FARR1A", "ECHOX", "+", "05000"),
+    # Lows one Alfa comes up from the south-east, at or above 5,000 ft at South, and ends beside final.
+    row(0, "LOWS1A", "FARSE"), row(1, "LOWS1A", "SOUTH", "+", "05000"), row(2, "LOWS1A", "ONFIN"),
+    # Mute one Alfa is the same track with no altitude in the data.
+    row(0, "MUTE1A", "FARSE"), row(1, "MUTE1A", "SOUTH"), row(2, "MUTE1A", "ONFIN"),
 ]  # fmt: skip
 CRUISE = at(51.0, 3.0, feet=22000, heading=90)  # 89 miles from Eastfield, with Eastland Control
 
@@ -186,3 +190,19 @@ def test_one_mile_is_not_one_miles():
             "tcas_psi": [90.0, 90.0], "tcas_gs": [100.0, 100.0], "tcas_wow": [0, 0]}  # fmt: skip
     call = advisory(own, {}, 0.0)
     assert call is not None and ", one mile, " in call and "miles" not in call
+
+
+def test_on_its_arrival_beyond_the_sector_circle_the_floor_is_the_arrivals_own_altitude_not_the_terrain_grid(tmp_path):
+    # San Diego on LUCKI1: beyond 25 miles approach held arrivals at the terrain grid's 8,900 ft, where the arrival
+    # allows 8,000 by AZTEK. Level there until inside the circle, they were 1,500 ft above real ones 20 miles out.
+    here = at(50.55, 5.89, feet=10000, heading=330)  # 33 miles from Eastfield, short of South, under a 9,000 ft grid
+    approach_first = {}
+    for name in ("LOWS1A", "MUTE1A"):
+        db, engine, _ = flight(tmp_path / name, name, first="FARSE", mora={(50, 5): 9000, (50, 6): 9000})
+        engine.flight.cleared_ft = 10000
+        approach = db.station(124300, 51.0, 5.0)
+        approach_first[name] = engine.handle(Intent("check_in"), approach, ISSUE, here).expect["altitude"]
+    # Down by the miles it has to fly, to no lower than the 5,000 ft the arrival publishes at South.
+    assert 5000 <= approach_first["LOWS1A"] < 9000
+    # Where the arrival's next waypoint publishes nothing, the terrain below still sets the floor.
+    assert approach_first["MUTE1A"] == 9000

@@ -141,6 +141,25 @@ def bottom_ft(engine, star: Procedure, destination: Airport, runway: str | None,
     return lowest
 
 
+def floor_at_ft(
+    engine, star: Procedure, destination: Airport, runway: str | None, route: list[str] | None, at: tuple[float, float]
+) -> int | None:
+    """The lowest altitude the arrival publishes at the waypoint at this point: an "at", an "at or above", or the lower
+    limit of a "between". None when the waypoint publishes none there, or the legs flown cannot be told apart."""
+    if not engine.navfix:
+        return None
+    flown, ordered = _legs(star, "STAR", runway, route)
+    if not ordered:
+        return None
+    for leg in flown:
+        if not leg.fix or not leg.altitude_ft or leg.alt_descr == "-":
+            continue
+        position = engine.navfix.position(leg.fix, destination.lat, destination.lon, 300)
+        if position and distance_nm(*position, *at) <= 1.0:
+            return leg.altitude2_ft if leg.alt_descr == "B" and leg.altitude2_ft else leg.altitude_ft
+    return None
+
+
 def build_sid(engine, sid: Procedure, airport: Airport, runway: str | None = None, route: list[str] | None = None):
     """The SID's crossing restrictions that can be placed, in the order flown: at or above, at or below, at, between."""
     if not engine.navfix:
