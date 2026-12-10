@@ -69,6 +69,27 @@ def test_too_high_close_in_is_turned_out_for_the_descent(world):  # noqa: F811
     assert "cleared I L S approach runway two seven" in back.text
 
 
+def test_too_high_where_the_joining_altitude_is_above_the_path_is_not_cleared_on_the_turn_back(world):  # noqa: F811
+    # Final joined at 5,000 ft, above the glide path where it is joined (as at Los Angeles 24L from the east): the
+    # path gives no answer to "too high?". A jet at 8,200 ft a mile and a half outside the joining point was turned
+    # out, then turned straight back and cleared for the ILS fourteen miles out, 4,000 ft above the path.
+    engine, approach, _ = arrive(world, out(35, 13000))
+    arrival = engine.flight.arrival
+    arrival.platform_ft = 5000
+    near = out(arrival.final_nm + 1.5, 8200)
+    turned = engine.tick(approach, ISSUE, near)
+    assert "cleared" not in turned.text
+    engine.flight.pending = None  # read back
+    arrival.speed_kt = 180  # slowed already: what follows is about the headings
+    heading = turned.expect.get("heading", 270.0)
+    for miles, feet in ((arrival.final_nm + 2.0, 8100), (arrival.final_nm + 2.5, 7900)):
+        again = engine.tick(approach, ISSUE, out(miles, feet, heading=heading))
+        assert again is None or "cleared" not in again.text, again.text
+    # Down to the joining altitude, with room: cleared.
+    back = engine.tick(approach, ISSUE, out(arrival.final_nm + 8, 5000, heading=heading))
+    assert "cleared I L S approach runway two seven" in back.text
+
+
 def test_never_cleared_from_above_the_floor_beyond_the_sector_altitude_circle(world):  # noqa: F811
     db, engine, _ = world
 
