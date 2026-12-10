@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 
 from proatc.atis import compose, runways_in_use, split_runways
-from proatc.datis import RealAtis, RealRunways, read, runways
+from proatc.datis import RealAtis, RealRunways, notes, read, runways
 from proatc.engine import Engine
 from proatc.intents import Intent
 from proatc.procedures import parse_cifp
@@ -279,3 +279,44 @@ def test_of_two_runways_landing_the_centre_expects_the_plans_as_approach_will_cl
     # A plan's runway the airport is not landing on is not expected: the first one landing is.
     engine.set_plan(FlightPlan("KYYY", "KXXX", [], 24000, arrival_runway="1R", source="simbrief"))
     assert expected_approach(engine, testville, issue(SOUTH), REAL_WEATHER) == "visual approach runway two six left"
+
+
+# ---- the approaches it gives, and the runway arrivals are told to expect ----------------------------------------
+
+# Tampa's real arrival ATIS, the morning the airport turned round from 19L and 19R to 1L and 1R. A jet sent to 1R was
+# given its localiser approach, where the airport was flying the GPS one, and jets were to expect 1L.
+TPA = (
+    "TPA ARR INFO D 1414Z SPECIAL. 25009KT 10SM FEW012 SCT017 BKN046 24/22 A2996 (TWO NINER NINER SIX) RMK AO2 "
+    "T02390222. ILS APCH RY 1L GPS APCH RY 1R IN USE. TURBOJET ARRIVALS EXP RY 1L FOR NOISE ABATEMENT. NOTAMS... TWY E "
+    "BETWEEN TWY J AND AIRBORN SOUTH. RY 19R ALS OTS, RY 19L, 01R, 28 PAPI OTS. ALL ACFT RQRD TO HAVE TPNDR ON WHEN OPNG "
+    "ON TWYS AND RWYS. 19L INNER MARKER OTS CAT 2 NOT AVAILABLE. ...ADVS YOU HAVE INFO D."
+)
+
+
+def test_the_approach_in_use_to_each_runway_and_the_runway_jets_are_to_expect_are_read():
+    assert notes(TPA) == ([("1L", "ILS"), ("1R", "RNAV")], ("1L", True))
+    assert read(TPA, "arr")[0] == ["1L", "1R"]
+    assert notes(LAX)[0] == [("25L", "ILS")]
+    assert notes("ILS OR LOC RWY 27L, RNAV Y RWY 27R. ARRIVALS EXPECT RWY 27R.") == (
+        [("27L", "ILS"), ("27R", "RNAV")], ("27R", False)
+    )  # fmt: skip
+    assert notes("ILS RWY 19R OTS. LANDING RWY 19R.") == ([], None)  # a note on the approach, not the one in use
+    assert notes(LAS) == ([], None)
+
+
+def test_the_approaches_and_the_expected_runway_are_kept_for_the_runways_it_lands_on(tmp_path):
+    db, _ = world(tmp_path)
+    testville = db.airport("KXXX")
+    found = runways(testville, [{"type": "arr", "datis": TPA}])
+    assert found.landing == ("1L", "1R") and found.expected == "1L" and found.jets_expected
+    assert found.approach_to("1L") == "ILS" and found.approach_to("1R") == "RNAV" and found.approach_to("26L") is None
+
+
+def test_a_jet_is_sent_to_the_runway_the_real_atis_tells_jets_to_expect_and_a_light_aircraft_is_not(tmp_path):
+    db, engine, _ = real_world(tmp_path, {"KXXX": [{"type": "arr", "datis": TPA}]})
+    testville = db.airport("KXXX")
+    engine.real_runways(testville, REAL_WEATHER)
+    jet, light = {"aircraft_type": "A320"}, {"aircraft_type": "C172"}
+    assert engine.expected_by_atis(testville, ["1R", "1L"], jet) == "1L"
+    assert engine.expected_by_atis(testville, ["1R", "1L"], light) is None
+    assert engine.expected_by_atis(testville, ["26L"], jet) is None  # only one of those landing

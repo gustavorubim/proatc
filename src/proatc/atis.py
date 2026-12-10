@@ -106,6 +106,20 @@ def really_in_use(ident: str) -> frozenset:
     return seen.in_use if seen and believed else frozenset()
 
 
+def real_approach(ident: str, runway: str) -> str | None:
+    """The family of the approach the airport's real ATIS gives as in use to this runway ('ILS', 'RNAV'), if any."""
+    found = _REAL.get(ident.upper())
+    return found.approach_to(runway) if found else None
+
+
+def real_expected(ident: str, jet: bool) -> str | None:
+    """The runway the airport's real ATIS tells arrivals to expect, if it names one: to jets only, where it says so."""
+    found = _REAL.get(ident.upper())
+    if not found or not found.expected or (found.jets_expected and not jet):
+        return None
+    return found.expected
+
+
 def really_closed(ident: str) -> frozenset:
     """The runways the airport's real ATIS gives as closed."""
     found = _REAL.get(ident.upper())

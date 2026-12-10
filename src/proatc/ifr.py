@@ -39,6 +39,7 @@ from .procedures import (
     choose_sid,
     choose_star,
     circling_approach,
+    given_approach,
     route_fixes,
     spoken_name,
 )
@@ -877,7 +878,7 @@ def _center(engine, intent, station, raw, callsign, hello):
     if intent.intent == "request_approach":
         from . import answers
 
-        return answers.approach_preference(engine, intent, station, raw, callsign, lead)
+        return answers.approach_preference(engine, intent, station, raw, callsign, lead, faa)
     if intent.intent == "request_descent":
         if intent.via_arrival or (flight.via_arrival and not intent.altitude):
             # Asked for by name, or asked again once cleared: the arrival, not a level of the controller's own.
@@ -1022,9 +1023,8 @@ def _setup_arrival(engine, station, issue, raw, intent) -> Arrival | None:
         runway = engine._landing_runway(airport, issue, raw, intent)
     procedures = engine.procedures(airport.ident)
     wanted, fixes = flight.requested_approach, arrival_fixes(engine, airport)
-    approach = (wanted and choose_approach(procedures, runway, wanted, flight.requested_variant, fixes)) or choose_approach(
-        procedures, runway, arrival_fixes=fixes
-    )
+    in_use = atis_text.real_approach(airport.ident, runway)
+    approach = given_approach(procedures, runway, wanted, flight.requested_variant, in_use, fixes)
     flown = runway
     unavailable = False
     if approach is None:
@@ -1845,7 +1845,10 @@ def _arrival(engine, intent, station, issue, raw, variation, callsign, hello):
     if intent.intent == "request_visual" or (intent.intent == "request_approach" and intent.approach == "visual"):
         return _visual(engine, station, issue, raw, callsign, lead)
     if intent.intent == "request_approach":
-        return _other_approach(engine, intent, station, callsign, lead)
+        from . import answers
+
+        other = answers.approach_to_runway(engine, intent, station, issue, raw, callsign, hello, faa, arrival.runway)
+        return other or _other_approach(engine, intent, station, callsign, lead)
     if intent.intent == "request_climb" or (intent.intent == "request_descent" and not hello):
         return _arrival_level(engine, intent, station, raw, callsign, hello, faa)
     if intent.intent == "request_vectors" and not hello:
