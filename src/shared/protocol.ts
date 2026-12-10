@@ -317,6 +317,8 @@ export interface EngineState {
     temperature?: string
     /** The current ATIS, written down: what the recording says, row by row. */
     atis?: { label: string; value: string; alert?: boolean }[]
+    /** The airport's real digital ATIS, where it has one and the setting is on. */
+    real_atis?: RealAtis
   } | null
   flight: {
     phase?: string
@@ -547,4 +549,29 @@ export interface UpdateState {
 export interface Connection {
   port: number
   token: string
+}
+
+/** One real ATIS broadcast, written out: its weather in words, its other sentences with the shorthand spelled out. */
+export interface RealAtisBroadcast {
+  kind: string
+  letter: string
+  time: string
+  special: boolean
+  weather: string
+  notes: string[]
+  /** As broadcast. */
+  text: string
+  /** Issued more than three hours ago. */
+  old: boolean
+}
+
+/** An airport's real digital ATIS, and what the controllers take from it. */
+export interface RealAtis {
+  broadcasts: RealAtisBroadcast[]
+  /** Whether the controllers use it: on the sim's real weather only. */
+  used: boolean
+  landing: { runway: string; approach: string }[]
+  departing: string[]
+  expected: string | null
+  closed: string[]
 }

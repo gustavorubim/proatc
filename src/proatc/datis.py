@@ -299,6 +299,7 @@ class RealAtis:
         self._fetch, self._background, self._clock = fetch, background, clock
         self._lock = threading.Lock()
         self._known: dict[str, RealRunways | None] = {}
+        self._entries: dict[str, list[dict]] = {}  # the broadcasts as the service gave them, for the window
         self._again_at: dict[str, float] = {}
         self._asking: set[str] = set()
 
@@ -318,6 +319,11 @@ class RealAtis:
         with self._lock:
             return self._known.get(ident)
 
+    def entries(self, airport: Airport) -> list[dict]:
+        """The airport's broadcasts as last read (`runways` asks for them): empty when none are known."""
+        with self._lock:
+            return list(self._entries.get(airport.ident, []))
+
     def _look_up(self, airport: Airport) -> None:
         ident = airport.ident
         try:
@@ -328,6 +334,7 @@ class RealAtis:
             with self._lock:
                 if entries is not None:
                     self._known[ident] = found  # a failure keeps what was known
+                    self._entries[ident] = entries
                 self._again_at[ident] = self._clock() + wait
         finally:
             with self._lock:

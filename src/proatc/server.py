@@ -519,6 +519,9 @@ def _airport(state: dict, session: Session, db: AirportDB, raw: dict, khz, stati
                 temperature=f"{round(w.temperature_c)}°C",
                 atis=decoded(airport, w, issue.letter, issue.zulu_seconds, magnetic_variation(raw)),
             )
+        real = session.engine.real_atis_shown(airport, raw)
+        if real:
+            info["real_atis"] = real
         state["airport"] = info
     return airport, issue
 

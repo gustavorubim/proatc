@@ -431,6 +431,20 @@ class Engine:
         self.real_runways(airport, raw)
         return runways_in_use(airport, weather.wind_dir_true, weather.wind_kt)
 
+    def real_atis_shown(self, airport: Airport, raw: dict | None = None) -> dict | None:
+        """The airport's real digital ATIS for the window (`atistext.shown`): its broadcasts written out, what the
+        controllers take from them and whether they do. None where the real ATIS is off or the airport has none."""
+        from . import atistext
+        from .datis import publishes
+
+        if self.real_atis is None or not publishes(airport.ident):
+            return None
+        self.real_runways(airport, raw)  # asks for it when it is missing or old, and notes the sim's weather
+        found = self.real_atis.runways(airport)
+        entries = self.real_atis.entries(airport) if hasattr(self.real_atis, "entries") else []
+        now = time.gmtime()
+        return atistext.shown(entries, found, self._real_weather, now.tm_hour * 60 + now.tm_min)
+
     def real_runways(self, airport: Airport, raw: dict | None = None) -> None:
         """Tell the ATIS what is known of the runways the real airport is using: what its real ATIS says, on real
         weather, where it has one; and what real aircraft are seen doing there, while the traffic feed is on."""

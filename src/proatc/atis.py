@@ -77,9 +77,13 @@ def real_runways(ident: str, found) -> None:
 def real_summary() -> dict:
     """What each airport's real ATIS says of its runways, as the journal keeps it: a replay is given it back."""
     return {
-        ident: {"landing": list(found.landing), "departing": list(found.departing), "closed": sorted(found.closed)}
+        ident: {
+            "landing": list(found.landing), "departing": list(found.departing), "closed": sorted(found.closed),
+            "approaches": [list(each) for each in found.approaches], "expected": found.expected,
+            "jets_expected": found.jets_expected,
+        }
         for ident, found in sorted(_REAL.items())
-    }
+    }  # fmt: skip
 
 
 def observed_runways(ident: str, found, believed: bool = False) -> None:

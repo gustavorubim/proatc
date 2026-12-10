@@ -1665,6 +1665,106 @@ input[type='range'] {
   font-weight: 700;
 }
 
+/* ---- the real airport's ATIS ---- */
+
+.real-atis-card {
+  margin: 0 0 10px;
+}
+
+.real-atis-taken.compact {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+}
+
+.real-atis-line {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.real-atis-line .label {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.real-atis-line .muted,
+.real-atis-dialog .muted {
+  color: var(--muted);
+}
+
+.real-atis-line button {
+  margin-left: auto;
+  padding: 2px 10px;
+}
+
+.dialog.real-atis-dialog {
+  width: 780px;
+  max-width: 92vw;
+  max-height: 86vh;
+  padding: 0;
+  gap: 0;
+}
+
+.real-atis-dialog .settings-head {
+  padding: 16px 20px 12px;
+}
+
+.real-atis-body {
+  padding: 14px 20px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.real-atis-broadcasts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.real-atis-broadcast {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.real-atis-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.real-atis-dialog p.real-atis-weather {
+  margin: 8px 0 0;
+  color: var(--text);
+}
+
+.real-atis-notes {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 3px;
+}
+
+.real-atis-text summary {
+  margin-top: 8px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.real-atis-dialog .real-atis-text p {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
 /* ---- sound check, this computer, problem report ---- */
 
 .sound-check {
