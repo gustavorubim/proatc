@@ -679,7 +679,10 @@ def main() -> int:
     real_check.add_argument("--show", metavar="LABEL", help="print the radio work of the pairs whose label contains this")
     real_check.add_argument("--dump", metavar="FILE", help="write one line a flight (measures, findings)")
     real_check.add_argument(
-        "--descent", type=float, metavar="FPM", help="the model pilot's rate down below 10,000 ft (1500; the sweeps' pilot: 2500)"
+        "--descent",
+        type=float,
+        metavar="FPM",
+        help="the model pilot's rate down below 10,000 ft (default: a real jet's, by height; the sweeps' pilot: 2500)",
     )
     real_check.add_argument("--workers", type=int, metavar="N", help="flights flown at once (default: one a core, less two)")
     verify = sub.add_parser("verify-data", help="run the engine over many real airports of this X-Plane and report problems")

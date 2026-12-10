@@ -2747,8 +2747,10 @@ def tick(engine, station, issue, raw, variation, callsign):
             # restriction once the aircraft is over lower ground.
             floor = safe_floor_ft(engine, raw) - 100
             mine = [c for c in flight.constraints if c.issued or c.altitude_ft >= floor]
-            ahead = restrictions.next_ahead(mine, _feet(raw))
-            if ahead and not ahead.issued and restrictions.due(ahead, raw, _feet(raw)):
+            ahead = restrictions.next_due(mine, raw, _feet(raw))
+            if ahead:
+                for constraint in mine[: mine.index(ahead)]:
+                    constraint.covered = constraint.covered or not (constraint.passed or constraint.issued)
                 ahead.issued = True
                 word = _fix_word(engine, ahead.fix, ahead.lat, ahead.lon)
                 speed = f", speed {say.digits(ahead.speed_kt)} knots or less at {word}" if ahead.speed_kt else ""

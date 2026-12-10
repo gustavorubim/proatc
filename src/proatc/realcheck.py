@@ -22,11 +22,11 @@ flights to fly and, for each, what real flights of that pair did (medians, howev
 Every key of "real" is optional, and so is "real": a pair with none is flown and measured, and compared with nothing.
 The keys are those of `flown.MEASURES`.
 
-The model pilot does what it is told at once, at fixed rates: 290 knots above 10,000 ft and 250 below, no wind
-aloft, 2,500 ft a minute down above 10,000 ft and 1,500 below it, as a jet comes down at 250 knots. The sweeps' own
-pilot keeps 2,500 ft a minute all the way down, twice as steep as a jet flies there: it reaches each level early
-and waits, and beside real flights that would count a level-off at every step. A case may give its own rate
-("descent_fpm"), and `--descent` gives one for all of them.
+The model pilot does what it is told at once: 290 knots above 10,000 ft and 250 below, no wind aloft, and down at a
+real jet's rate for its height (`flights.JET_DESCENT_FPM`, about 250 to 290 ft a track mile all the way). The sweeps'
+own pilot comes down at 2,500 ft a minute all the way, about half as steep again as a jet: it reaches each level early
+and waits, and beside real flights that would count level time a real aircraft spends still coming down. A case may
+give its own rate below 10,000 ft ("descent_fpm"), and `--descent` gives one for all of them.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from functools import partial
 from pathlib import Path
 
 from . import flown
-from .flights import JET_LOW_FPM, GateToGate, in_parallel
+from .flights import GateToGate, in_parallel
 from .navdata import AirportDB
 
 FURTHEST = 3  # the pairs furthest from the real figure, named for each measure
@@ -54,12 +54,12 @@ def load_cases(path: str | Path) -> tuple[str, list[dict]]:
 
 def fly_case(db: AirportDB, shared: dict, case: dict, seed: int, low_fpm: float | None = None) -> tuple[dict, list[str]]:
     """One flight of a case: (its record, the radio work). `low_fpm`: the pilot's rate down below 10,000 ft, when it
-    is not the case's own or a jet's."""
-    low_fpm = low_fpm or case.get("descent_fpm") or JET_LOW_FPM
+    is not the case's own or a real jet's."""
+    low_fpm = low_fpm or case.get("descent_fpm")
     wind = tuple(case["wind"]) if case.get("wind") else None
     flight = GateToGate(
         db, shared, case["origin"], case["dest"], seed, cruise=case.get("cruise"), route=case.get("route"), wind=wind,
-        low_fpm=low_fpm,
+        low_fpm=low_fpm, jet=True,
     )  # fmt: skip
     _, said = flight.run()
     record = flight.record()

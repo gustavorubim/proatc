@@ -331,6 +331,18 @@ DESCENT_FPM = 2500.0  # the model pilot comes down at this rate: at once, and as
 # the steep one, which reaches every level early and so meets the floors first; beside real flights (`realcheck.py`)
 # the pilot flies this one, or it would wait level at every step where a real aircraft is still coming down.
 JET_LOW_FPM = 1500.0
+# The rate a real jet comes down at while it is coming down, by its height above the destination: (from ft, ft a
+# minute). Medians of 740,000 stretches of real US jet arrivals between their level-offs (adsb.lol, five days): about
+# 250 to 290 ft a track mile at every height, more feet a minute up high only because it is faster there. Beside real
+# flights (`realcheck.py`) the pilot comes down at these rates, as a real one reaches a level when a real one would.
+JET_DESCENT_FPM = ((26000, 2150), (18000, 1900), (12000, 1700), (9000, 1300), (6000, 1200), (3000, 1050), (0, 900))
+
+
+def jet_descent_fpm(above_ft: float) -> float:
+    """A real jet's rate down at this height above the destination (`JET_DESCENT_FPM`)."""
+    return next((fpm for floor, fpm in JET_DESCENT_FPM if above_ft >= floor), JET_DESCENT_FPM[-1][1])
+
+
 # `--aircraft mixed`: one of these for each flight, by its city pair, so the rules that read the type (the runway
 # an aircraft needs, its stand) meet a heavy, a new narrowbody, a turboprop, a business jet and a light single. The
 # model aircraft flies the same whatever it says it is: only what the controllers are told changes.
@@ -435,13 +447,15 @@ class GateToGate:
     def __init__(
         self, db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, seed: int = 1, asks: bool = False,
         stream: int = 0, stars: bool = False, aircraft: str = AIRCRAFT, cruise: int | None = None,
-        route: list[str] | None = None, wind: tuple[float, float] | None = None, low_fpm: float = DESCENT_FPM,
+        route: list[str] | None = None, wind: tuple[float, float] | None = None, low_fpm: float | None = None,
+        jet: bool = False,
     ):  # fmt: skip
         """`aircraft`: the ICAO type the flight says it is ("mixed": one of several, by the city pair). `cruise`,
         `route` ([first waypoint, arrival]) and `wind` ((from, knots), the same for the whole flight) fly one given
-        flight instead of the sweep's own: `proatc bench-real`. `low_fpm`: the rate down below 10,000 ft."""
+        flight instead of the sweep's own: `proatc bench-real`. `jet`: the pilot comes down at a real jet's rates
+        (`JET_DESCENT_FPM`), not at `DESCENT_FPM` all the way. `low_fpm`: the rate down below 10,000 ft, either way."""
         self.db = db
-        self.low_fpm = low_fpm
+        self.low_fpm, self.jet = low_fpm, jet
         pair = f"{origin_ident}-{destination_ident}"
         self.aircraft = MIXED_AIRCRAFT[zlib.crc32(pair.encode()) % len(MIXED_AIRCRAFT)] if aircraft == "mixed" else aircraft
         # A flight that files an arrival (STAR) where the destination has one from its side, and flies it as
@@ -1444,9 +1458,16 @@ class GateToGate:
                 self.joined = (position.along_nm, plane.feet)
         target = self._target_feet()
         climbing = 2500.0 if plane.feet < 10000 else 1800.0
-        descending = self.low_fpm if plane.feet < 10000 else DESCENT_FPM
+        if self.low_fpm is not None and plane.feet < 10000:
+            descending = self.low_fpm
+        elif self.jet:
+            descending = jet_descent_fpm(plane.feet - self.destination.elev_ft)
+        else:
+            descending = DESCENT_FPM
         if self.lateral[0] == "final":
             descending = min(descending, 1500.0)  # no more than a stable approach allows
+        if self.jet and (self.lateral[0] == "final" or (self.lateral[0] == "procedure" and self.past_iaf)):
+            descending = 1500.0  # down a glide path, at the speed of the approach: not a jet's rate to a level
         change = max(-descending * step / 60, min(climbing * step / 60, target - plane.feet))
         plane.feet += change
         plane.vs_fpm = change * 60 / step
