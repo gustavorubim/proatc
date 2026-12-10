@@ -89,3 +89,16 @@ def test_a_between_window_is_given_at_its_middle_and_met_anywhere_in_it():
     # Above the level given but within the window it is met: late only above the window's own upper limit.
     assert not restrictions.late(given, 15500)
     assert restrictions.late(given, 15800)
+
+
+def test_a_restriction_passed_over_by_a_later_one_already_given_is_not_given_after_it():
+    # Los Angeles's BIGBR3 at the levels it is given: FL260 by ANJLL, FL210 by KAOSS 15 miles on, 15,500 ft by TOLLA
+    # 13.6 miles after that. With FL260 by ANJLL given and still ahead, 15,500 by TOLLA came in KAOSS's place, and
+    # then "flight level two one zero, level by Kaoss": 5,500 ft above the level just given.
+    anjll, kaoss, tolla = on_a_line(("ANJLL", "B", 26000, 24000, 72.7), ("KAOSS", "B", 21000, 19000, 57.7),
+                                    ("TOLLA", "B", 15500, 14000, 44.1))  # fmt: skip
+    found = [anjll, kaoss, tolla]
+    anjll.issued = True
+    assert restrictions.next_due(found, here(79), 26000) is tolla
+    tolla.issued, kaoss.covered = True, True
+    assert restrictions.next_due(found, here(78), 26000) is None

@@ -313,7 +313,9 @@ def next_due(constraints: list[Constraint], raw: dict, feet: float) -> Constrain
             break  # there is room after the waypoint before it: its turn comes then
         chain.append(later)
     for constraint in reversed(chain):
-        if constraint.issued or constraint.altitude_ft >= feet - 500 or not due(constraint, raw, feet):
+        # One passed over by a descent given to a later waypoint is not given after it: that would send the aircraft
+        # back up (Los Angeles's BIGBR3: 15,500 ft by TOLLA, then "flight level two one zero, level by Kaoss").
+        if constraint.covered or constraint.issued or constraint.altitude_ft >= feet - 500 or not due(constraint, raw, feet):
             continue
         if all(earlier.covered or _allows(earlier, raw, feet) for earlier in ahead[: ahead.index(constraint)]):
             return constraint

@@ -1454,6 +1454,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
         position, arrival.course_true, arrival.platform_ft, _feet(raw), safe, arrival.final_nm, extend, inbound, on_base, vectored
     )
     star = _arrival_ahead(engine, arrival, airport, raw)
+    published = None  # on the arrival: the altitude it publishes at its next waypoint
     if star:
         # On its arrival, which takes it where the vectors would. It leaves it for the base turn off a downwind leg
         # of the arrival, and for final where the arrival brings it onto it; until then no heading is given.
@@ -1464,6 +1465,13 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
             # Down as the miles it still has to fly allow, round the arrival, not as the distance to the airport
             # would: abeam the runway on the arrival's downwind leg it is five miles away and thirty from landing.
             # A level is given the miles it takes to get down to it before it is due, so the aircraft is at it then.
+            # Left on it, the aircraft is kept to the altitudes the arrival publishes, not to the sector altitude, which
+            # the arrival's own may lie below: Las Vegas's RNDRZ4 allows 10,000 ft by RUMLY and 8,000 by SLOTS, under a
+            # sector altitude of 12,800 ft, and real arrivals cross them there. Held at 12,800 ft from 45 miles out,
+            # arrivals came to final 3,000 ft above the glide path.
+            published = _published_floor_ft(engine, airport, raw)
+            if published is not None:
+                safe = min(safe, published)
             to_join = star.to_run_nm - arrival.final_nm - STEP_LEAD_NM
             target = arrival.platform_ft + APPROACH_FT_PER_NM * to_join
             pattern = pattern_ft(arrival.platform_ft, safe)
@@ -1481,7 +1489,6 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     if beyond:
         # Outside the minimum sector altitude's circle, the terrain below sets the floor for any vector; on the arrival,
         # the altitude it publishes at its next waypoint does, as it does for the aircraft flying it.
-        published = _published_floor_ft(engine, airport, raw) if star else None
         ground = published if published is not None else safe_floor_ft(engine, raw)
         floor = int(math.ceil(max(safe, ground) / 100) * 100)
         due = max(vector.due_ft, floor) if vector.due_ft is not None else None
@@ -1706,8 +1713,10 @@ def _initial_fix(engine, airport, arrival, raw, position, floor: float = 0):
             continue  # too close in to be a way in, or already behind the aircraft
         joined = fix in on_arrival
         if not procedural:
+            # Down to the fix on the arrival at no more than the steeper quarter of real jet descents: at 400 ft a mile,
+            # Cleveland's TRYBE4 was cleared from 15,000 ft 44 miles out, and the aircraft came to final 700 ft high.
             down = _feet(raw) - max(altitude or arrival.platform_ft, floor)
-            if not joined or down > distance_nm(raw["lat"], raw["lon"], *where) * IAF_FT_PER_NM:
+            if not joined or down > distance_nm(raw["lat"], raw["lon"], *where) * restrictions.STEEPEST_FT_PER_NM:
                 continue
         if not joined and locate(*where, arrival.threshold, arrival.course_true).along_nm < 3:
             continue  # beyond the runway, with no arrival leading there: the long way round, over the airport
