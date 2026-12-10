@@ -866,7 +866,11 @@ class GateToGate:
         )
         speed = re.search(said, text)
         if speed and not plane.on_ground and "speed restriction" not in text:
-            self.speed_kt = float(_number(next(group for group in speed.groups() if group)))
+            limit = float(_number(next(group for group in speed.groups() if group)))
+            # "Or less" is a ceiling: it never speeds up an aircraft already slowed for a lower limit further on (a
+            # descent given to Lohni at 250 knots, then "cross Busac at two niner zero knots or less" before it).
+            ceiling = "knots or less" in text and self.speed_kt is not None
+            self.speed_kt = min(limit, self.speed_kt) if ceiling else limit
         elif "resume normal speed" in text or "no speed restrictions" in text:
             self.speed_kt = None
         if "heading" in expect and not plane.on_ground:
