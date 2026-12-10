@@ -1,0 +1,77 @@
+"""An arrival's level restrictions are given so that a jet coming down at a real jet's rate can make them.
+
+Found on the wide benchmark (4,526 US city pairs beside 61,000 real arrivals): flown by a pilot who comes down as real
+jets do, about 285 ft a track mile, Dallas's VKTRY2 drew "you were to be level ... expedite descent" at three
+waypoints in a row. Each restriction was given only once the one before it was crossed, and FL190 by LETNN, 30 miles
+after FL300 by BELFR, then asks for 370 ft a mile.
+"""
+
+from __future__ import annotations
+
+import math
+
+from proatc import restrictions
+from proatc.restrictions import Constraint
+
+NM_LAT = 1 / 60  # a mile north, in degrees
+
+
+def on_a_line(*fixes: tuple[str, str, int, int | None, float]) -> list[Constraint]:
+    """Restrictions along a line due south of 33N 97W, as (name, kind, altitude, floor, miles from the airport)."""
+    return [
+        Constraint(name, 33.0 + miles * NM_LAT, -97.0, kind, altitude, floor_ft=floor)
+        for name, kind, altitude, floor, miles in fixes
+    ]
+
+
+VKTRY2 = (  # Dallas's: the windows and the miles from the airport, as the sim's data has them
+    ("BELFR", "B", 30000, 24000, 102),
+    ("LETNN", "B", 19000, 17000, 72),
+    ("ZUBOV", "B", 16000, 13000, 57),
+    ("VKTRY", "B", 11000, 10000, 42),
+)
+
+
+def here(miles: float) -> dict:
+    return {"lat": 33.0 + miles * NM_LAT, "lon": -97.0}
+
+
+def test_a_restriction_too_close_after_the_one_before_is_given_in_its_place_when_its_descent_is_due():
+    belfr, letnn, zubov, vktry = on_a_line(*VKTRY2)
+    found = [belfr, letnn, zubov, vktry]
+    assert restrictions.next_due(found, here(150), 37000) is None  # nothing due yet
+    # FL370 at 141 miles: FL300 by BELFR is not due yet, and FL190 by LETNN is, 69 miles before it.
+    assert restrictions.next_due(found, here(141), 37000) is letnn
+    # From FL190 by LETNN there is room for FL160 by ZUBOV, 3,000 ft in 15 miles: it comes after LETNN, when due.
+    letnn.issued, belfr.covered = True, True
+    assert restrictions.next_due(found, here(90), 25000) is None
+    letnn.passed = True
+    # But 11,000 ft by VKTRY, 15 miles after ZUBOV, is 5,000 ft in 15 miles, 333 ft a mile: given in ZUBOV's place.
+    assert restrictions.next_due(found, here(70), 19000) is vktry
+    vktry.altitude_ft = 12000  # 4,000 ft in 15 miles: ZUBOV first
+    assert restrictions.next_due(found, here(70), 19000) is zubov
+    # Given one at a time from FL300 at BELFR, LETNN would be 11,000 ft in 30 miles.
+    assert (30000 - 19000) / 30 > restrictions.STEEPEST_FT_PER_NM
+
+
+def test_two_restrictions_a_jet_can_fly_one_after_the_other_are_given_one_after_the_other():
+    # 8,000 ft in 26.4 miles, 303 ft a mile: within what jets fly. The first is given, the second after it.
+    first, second = on_a_line(("DELTA", "B", 20000, 16000, 60), ("EJOIN", "-", 12000, None, 33.6))
+    assert restrictions.next_due([first, second], here(80), 36000) is first
+
+
+def test_a_later_restriction_is_not_given_where_the_window_before_it_would_be_left_below():
+    # Starting down now at 300 ft a mile, BELFR would be crossed below its floor, FL240: the first is given instead.
+    belfr, letnn = on_a_line(("BELFR", "B", 30000, 28000, 102), ("LETNN", "B", 19000, 17000, 72))
+    assert restrictions.next_due([belfr, letnn], here(141), 37000) is None  # neither: BELFR is not due yet
+    assert restrictions.next_due([belfr, letnn], here(135), 37000) is belfr
+
+
+def test_a_restriction_passed_over_is_not_held_against_the_pilot_and_its_speed_is_said_on_its_own():
+    belfr, letnn = on_a_line(("BELFR", "B", 30000, 24000, 102), ("LETNN", "B", 19000, 17000, 72))
+    belfr.speed_kt = 290
+    belfr.covered, letnn.issued = True, True
+    assert not restrictions.late(belfr, 33000)  # crossed above FL300: it was never said
+    assert restrictions.speed_ahead([belfr, letnn], 33000) is belfr  # "cross Belfr at 290 knots or less"
+    assert restrictions.next_ahead([belfr, letnn], 33000) is letnn
+    assert math.isclose(belfr.miles(here(112)), 10, abs_tol=0.1)

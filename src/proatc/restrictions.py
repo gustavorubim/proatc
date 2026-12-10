@@ -20,6 +20,10 @@ PASSING_NM = 5  # this close to a waypoint counts as crossing it
 LATE_FT = 700  # how far above the restriction at the waypoint before the controller says so
 EARTH_NM = 3440.065  # the radius of the earth
 RUN_IN_NM = 10  # level this far before the waypoint
+# The steepest a jet is asked to come down between two restrictions: the steeper quarter of real descents (US jet
+# arrivals between their level-offs, adsb.lol, five days: 320 to 330 ft a track mile from 6,000 ft above the field up).
+# Two restrictions that ask for more, one after the other, are given together (`next_due`).
+STEEPEST_FT_PER_NM = 330
 
 
 @dataclass
@@ -35,6 +39,7 @@ class Constraint:
     speed_kt: int | None = None  # a speed limit at the fix
     speed_said: bool = False  # the speed limit was said on its own, at a waypoint that asked for no descent
     notice_nm: float = 0.0  # how far before the waypoint it was said: said too close in, it is not held against the pilot
+    covered: bool = False  # passed over by a descent given to a restriction after it: not said, not held against the pilot
 
     @property
     def upper(self) -> bool:
@@ -227,7 +232,7 @@ def next_ahead(constraints: list[Constraint], feet: float) -> Constraint | None:
     One at or above the aircraft asks for nothing and holds nothing back, whether or not it has a speed limit: that
     is said on its own (`speed_ahead`), and the descent to the restriction after it starts when its own path does."""
     for constraint in constraints:
-        if constraint.passed:
+        if constraint.passed or constraint.covered:
             continue
         if constraint.issued:
             return constraint
@@ -243,7 +248,7 @@ def speed_ahead(constraints: list[Constraint], feet: float) -> Constraint | None
     for constraint in constraints:
         if constraint.passed or constraint.issued or constraint.speed_said or not constraint.speed_kt:
             continue
-        if constraint.altitude_ft >= feet - 500:
+        if constraint.covered or constraint.altitude_ft >= feet - 500:
             return constraint
     return None
 
@@ -251,6 +256,39 @@ def speed_ahead(constraints: list[Constraint], feet: float) -> Constraint | None
 def due(constraint: Constraint, raw: dict, feet: float) -> bool:
     """Time to start down: a three degree path (300 ft a mile) plus a level run-in."""
     return constraint.miles(raw) <= (feet - constraint.altitude_ft) / 300 + RUN_IN_NM
+
+
+def next_due(constraints: list[Constraint], raw: dict, feet: float) -> Constraint | None:
+    """The restriction to give now, or None. The next that asks for a descent (`next_ahead`), when its descent is due
+    (`due`); and a later one instead when waiting for the waypoint before it would ask for more than
+    `STEEPEST_FT_PER_NM` after it, and its own descent is due. Given one at a time, each only once the last is crossed,
+    two close restrictions ask for more than a jet does (Dallas's VKTRY2: FL300 by BELFR, then FL190 by LETNN 30 miles
+    on, 370 ft a mile). Only while every restriction before it allows it: an aircraft starting down now at 300 ft a
+    mile is still above that one's floor at its waypoint. The ones passed over are `covered`."""
+    first = next_ahead(constraints, feet)
+    if first is None:
+        return None
+    ahead = [constraint for constraint in constraints if not constraint.passed]
+    chain = [first]
+    for later in ahead[ahead.index(first) + 1 :]:
+        if later.altitude_ft >= NO_LEVEL_FT:
+            continue  # a speed limit only
+        last = chain[-1]
+        between = distance_nm(last.lat, last.lon, later.lat, later.lon)
+        if last.altitude_ft - later.altitude_ft <= STEEPEST_FT_PER_NM * between:
+            break  # there is room after the waypoint before it: its turn comes then
+        chain.append(later)
+    for constraint in reversed(chain):
+        if constraint.issued or constraint.altitude_ft >= feet - 500 or not due(constraint, raw, feet):
+            continue
+        if all(earlier.covered or _allows(earlier, raw, feet) for earlier in ahead[: ahead.index(constraint)]):
+            return constraint
+    return None
+
+
+def _allows(constraint: Constraint, raw: dict, feet: float) -> bool:
+    floor = constraint.lower_ft
+    return floor is None or floor >= NO_LEVEL_FT or feet - 300 * constraint.miles(raw) >= floor
 
 
 def late(constraint: Constraint, feet: float) -> bool:

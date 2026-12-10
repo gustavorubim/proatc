@@ -1,6 +1,8 @@
 """An airport's real digital ATIS, written out for the window: the Tampa broadcasts of the morning its runways
 turned round, and what the window is given of them."""
 
+import time
+
 from proatc import atistext
 from proatc.datis import RealAtis
 from proatc.engine import Engine
@@ -57,9 +59,11 @@ def test_each_broadcast_is_set_out_with_its_heading_weather_and_notes():
 
 def test_the_window_is_given_the_broadcasts_and_what_the_controllers_take_from_them(tmp_path):
     db, _ = world(tmp_path)
+    # Issued now: an ATIS more than three hours old is not used, and this test runs at any hour of the day.
+    issued = time.strftime("%H%M", time.gmtime())
     entries = [
-        {"type": "arr", "code": "D", "time": "1414", "datis": TPA},
-        {"type": "dep", "code": "Q", "time": "1414", "datis": TPA_DEP},
+        {"type": "arr", "code": "D", "time": issued, "datis": TPA},
+        {"type": "dep", "code": "Q", "time": issued, "datis": TPA_DEP},
     ]
     engine = Engine(
         db, seed=1, procedures=lambda ident: parse_cifp([]), real_atis=RealAtis(lambda ident: entries, background=False)

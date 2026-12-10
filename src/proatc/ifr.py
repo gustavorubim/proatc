@@ -1495,10 +1495,12 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     # is too high, and the approach's own altitude waits inside the circle. At the approach's own altitude it is the
     # approach as published over high ground, flown as it is.
     high = vector.stage == "intercept" and (excess > 0 if excess is not None else raised)
-    if excess is None and arrival.short and vector.stage == "intercept" and not raised:
-        # A short final may be joined inside where the glide path comes down to the joining altitude, and then nothing
-        # above says how high is too high. An aircraft that cannot even be down at that altitude where it would join
-        # final is too high for it: it flies on, and its height decides how long its final is.
+    if excess is None and vector.stage == "intercept" and not raised:
+        # Final joined inside where the glide path comes down to the joining altitude (a short final, or a joining
+        # altitude above the path, as at Los Angeles 24L from the east), and nothing above says how high is too high.
+        # An aircraft that cannot even be down at that altitude where it would join final is too high for it: it flies
+        # on, and its height decides how long its final is. Without this, a jet 4,000 ft above the path, just turned
+        # out for it, was turned straight back and cleared for the ILS.
         to_join = math.hypot(position.along_nm - joins_at(position), position.cross_nm)
         high = feet - vector.altitude_ft > to_join * DESCENT_FT_PER_NM
     # Held at the floor, the aircraft would meet the glide path far out (7,800 ft is on it 24 miles from the runway),
@@ -2747,8 +2749,10 @@ def tick(engine, station, issue, raw, variation, callsign):
             # restriction once the aircraft is over lower ground.
             floor = safe_floor_ft(engine, raw) - 100
             mine = [c for c in flight.constraints if c.issued or c.altitude_ft >= floor]
-            ahead = restrictions.next_ahead(mine, _feet(raw))
-            if ahead and not ahead.issued and restrictions.due(ahead, raw, _feet(raw)):
+            ahead = restrictions.next_due(mine, raw, _feet(raw))
+            if ahead:
+                for constraint in mine[: mine.index(ahead)]:
+                    constraint.covered = constraint.covered or not (constraint.passed or constraint.issued)
                 ahead.issued = True
                 word = _fix_word(engine, ahead.fix, ahead.lat, ahead.lon)
                 speed = f", speed {say.digits(ahead.speed_kt)} knots or less at {word}" if ahead.speed_kt else ""
