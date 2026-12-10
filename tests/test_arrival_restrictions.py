@@ -75,3 +75,17 @@ def test_a_restriction_passed_over_is_not_held_against_the_pilot_and_its_speed_i
     assert restrictions.speed_ahead([belfr, letnn], 33000) is belfr  # "cross Belfr at 290 knots or less"
     assert restrictions.next_ahead([belfr, letnn], 33000) is letnn
     assert math.isclose(belfr.miles(here(112)), 10, abs_tol=0.1)
+
+
+def test_a_between_window_is_given_at_its_middle_and_met_anywhere_in_it():
+    # Real arrivals cross "between" windows at their middle (440 at US airports, a median of 0 ft from it). Given at
+    # its upper limit, Indianapolis's SNKPT2 window at BABNE, 15,000 to 11,500 ft, left aircraft 2,000 ft above real
+    # ones when they reached approach.
+    assert restrictions.window_level_ft(15000, 11500) == 13000  # rounded down to a level that can be said
+    assert restrictions.window_level_ft(9000, 8000) == 8500
+    assert restrictions.window_level_ft(24000, 19000) == 21000  # to a thousand at flight levels
+    assert restrictions.window_level_ft(7000, 6800) == 6800  # never below the window
+    given = restrictions.Constraint("BABNE", 0.0, 0.0, "B", 13000, issued=True, floor_ft=11500, top_ft=15000)
+    # Above the level given but within the window it is met: late only above the window's own upper limit.
+    assert not restrictions.late(given, 15500)
+    assert restrictions.late(given, 15800)

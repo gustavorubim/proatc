@@ -100,14 +100,14 @@ def test_only_the_restrictions_of_the_part_flown_are_used(tmp_path):
     star, east = parse_cifp(STAR).stars["EAST1B"], engine.db.airport("LFXX")
     flown = restrictions.build(engine, star, east, "27", ["DELTA"])
     assert [(c.fix, c.descr, c.altitude_ft, c.floor_ft, c.speed_kt) for c in flown] == [
-        ("DELTA", "B", 20000, 16000, 280),
+        ("DELTA", "B", 18000, 16000, 280),  # between FL200 and FL160: given at its middle
         ("EJOIN", "-", 12000, None, None),
         ("ESLOW", "+", 60000, None, 250),  # a speed limit only
         ("E27", "", 6000, None, None),
     ]
     assert "E09" not in [c.fix for c in flown] and "NORTH" not in [c.fix for c in flown]
     assert [c.fix for c in restrictions.build(engine, star, east, "09", ["NORTH"])] == ["NORTH", "EJOIN", "ESLOW", "E09"]
-    assert flown[0].upper and flown[0].lower_ft == 16000 and not flown[2].upper
+    assert flown[0].upper and flown[0].lower_ft == 16000 and flown[0].top_ft == 20000 and not flown[2].upper
 
     sid, west = parse_cifp(SID).sids["WEST2A"], engine.db.airport("EGXX")
     crossings = restrictions.build_sid(engine, sid, west, "27", ["ALFAX"])
@@ -199,7 +199,7 @@ def test_the_star_is_descended_by_its_own_restrictions_and_speeds(tmp_path):
 
     first = engine.tick(centre, None, cruising(7.9, 36000))  # already within a three degree path of Delta
     assert first.text == (
-        f"{CALLSIGN}, descend flight level two zero zero, level by Delta, speed two eight zero knots or less at Delta, "
+        f"{CALLSIGN}, descend flight level one eight zero, level by Delta, speed two eight zero knots or less at Delta, "
         "East one Bravo arrival"
     )
     assert [c.fix for c in engine.flight.constraints] == ["DELTA", "EJOIN", "ESLOW", "E27"]
@@ -285,11 +285,11 @@ def test_unable_to_a_crossing_restriction_cancels_it_and_leaves_the_hand_off(tmp
     engine, centre = on_the_arrival(tmp_path, 36000)
     cruising = at(51.0, 7.9, feet=36000, heading=270)
     assert "level by Delta" in engine.tick(centre, None, cruising).text
-    engine.handle(Intent("readback", altitude=20000), centre, None, cruising)
+    engine.handle(Intent("readback", altitude=18000), centre, None, cruising)
     engine.flight.next_frequency = "124.300"  # handed on already, not yet tuned
-    answer = engine.handle(Intent("unable", fix="DELTA", altitude=20000), centre, None, cruising)
-    assert answer.text == f"{CALLSIGN}, roger, restriction at Delta cancelled, descend flight level two zero zero"
-    assert answer.expect == {"altitude": 20000} and engine.flight.next_frequency == "124.300"
+    answer = engine.handle(Intent("unable", fix="DELTA", altitude=18000), centre, None, cruising)
+    assert answer.text == f"{CALLSIGN}, roger, restriction at Delta cancelled, descend flight level one eight zero"
+    assert answer.expect == {"altitude": 18000} and engine.flight.next_frequency == "124.300"
     engine.flight.pending = None
     high = engine.tick(centre, None, at(51.0, 7.6, feet=27000, heading=270))  # over Delta, well above the level
     assert high is None or "you were to be level" not in high.text

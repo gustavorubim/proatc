@@ -32,7 +32,7 @@ class Constraint:
     lat: float
     lon: float
     descr: str  # "" at, "-" at or below, "+" at or above, "B" between
-    altitude_ft: int  # for "B", the upper limit
+    altitude_ft: int  # for "B" on an arrival, the level given in its window (`window_level_ft`)
     issued: bool = False
     passed: bool = False
     floor_ft: int | None = None  # for "B", the lower limit
@@ -40,6 +40,7 @@ class Constraint:
     speed_said: bool = False  # the speed limit was said on its own, at a waypoint that asked for no descent
     notice_nm: float = 0.0  # how far before the waypoint it was said: said too close in, it is not held against the pilot
     covered: bool = False  # passed over by a descent given to a restriction after it: not said, not held against the pilot
+    top_ft: int | None = None  # for "B" on an arrival, the window's upper limit: within it, the restriction is met
 
     @property
     def upper(self) -> bool:
@@ -107,14 +108,28 @@ def build(engine, star: Procedure, destination: Airport, runway: str | None = No
         if position:
             # A speed limit with no level, or with only an 'at or above', asks for no descent.
             level = leg.altitude_ft if leg.altitude_ft and leg.alt_descr != "+" else NO_LEVEL_FT
+            window = level < NO_LEVEL_FT and leg.alt_descr == "B" and leg.altitude2_ft
             found[leg.fix] = Constraint(
-                leg.fix, position[0], position[1], leg.alt_descr if level < NO_LEVEL_FT else "+", level,
-                floor_ft=leg.altitude2_ft, speed_kt=leg.speed_kt,
+                leg.fix, position[0], position[1], leg.alt_descr if level < NO_LEVEL_FT else "+",
+                window_level_ft(leg.altitude_ft, leg.altitude2_ft) if window else level,
+                floor_ft=leg.altitude2_ft, speed_kt=leg.speed_kt, top_ft=leg.altitude_ft if window else None,
             )  # fmt: skip
     if ordered:
         return list(found.values())
     # Flown from far to near: the further from the airport, the earlier.
     return sorted(found.values(), key=lambda c: -distance_nm(c.lat, c.lon, destination.lat, destination.lon))
+
+
+def window_level_ft(upper: int, lower: int) -> int:
+    """The level given for a "between" restriction: the middle of its window, rounded down to a level that can be
+    said (to 500 ft, or to a thousand at flight levels), and never below its lower limit. Real arrivals cross these
+    windows at their middle: 440 of them at US airports, crossed by 20 or more tracks each (adsb.lol, five days), at a
+    median of 0 ft from it, the middle half between a tenth and three quarters of the way up. Given at its upper
+    limit, a wide window left the aircraft high: Indianapolis's SNKPT2 asks for 15,000 to 11,500 ft by BABNE, where
+    real flights cross at 12,900, and the aircraft given 15,000 reached approach 2,000 ft above them."""
+    middle = (upper + lower) / 2
+    step = 1000 if middle >= 18000 else 500
+    return int(max(lower, min(upper, math.floor(middle / step) * step)))
 
 
 def bottom_ft(engine, star: Procedure, destination: Airport, runway: str | None, route: list[str] | None, raw: dict):
@@ -311,4 +326,4 @@ def _allows(constraint: Constraint, raw: dict, feet: float) -> bool:
 
 
 def late(constraint: Constraint, feet: float) -> bool:
-    return constraint.issued and constraint.upper and feet > constraint.altitude_ft + LATE_FT
+    return constraint.issued and constraint.upper and feet > (constraint.top_ft or constraint.altitude_ft) + LATE_FT

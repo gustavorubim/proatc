@@ -848,12 +848,13 @@ def _capped_by_arrival(engine, intent, destination, raw, callsign, lead: str, fa
         return None  # not a climb
     _star(engine, destination)
     for limit in flight.constraints or []:
-        if limit.passed or not limit.upper or limit.altitude_ft >= wanted:
+        top = limit.top_ft or limit.altitude_ft  # a window's upper limit: higher than the level given, but allowed
+        if limit.passed or not limit.upper or top >= wanted:
             continue
-        if limit.miles(raw) > (wanted - limit.altitude_ft) / 300 + restrictions.RUN_IN_NM + HIGHER_ROOM_NM:
+        if limit.miles(raw) > (wanted - top) / 300 + restrictions.RUN_IN_NM + HIGHER_ROOM_NM:
             return None  # far enough off for the higher level to be worth having; the ones after it are further
         word = _fix_word(engine, limit.fix, limit.lat, limit.lon)
-        by = f"you need to be at {_level(engine, limit.altitude_ft, destination.ident, faa)} by {word}"
+        by = f"you need to be at {_level(engine, top, destination.ident, faa)} by {word}"
         keep = f"maintain {_level(engine, cleared, destination.ident, faa)}"
         return _reply(engine, f"{callsign}, {lead}unable higher, {by}, {keep}")
     return None
