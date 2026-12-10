@@ -7,6 +7,7 @@ import { ControllerRail, ControllerTimeline } from './Controllers'
 import { FlightStrip } from './FlightStrip'
 import { controllers, formatLevel, KIND_LABEL, type Layout, rememberLayout, savedLayout } from './layout'
 import { PlanCycle, PlanWarning } from './PlanAirac'
+import { RealAtisDialog, RealAtisLine } from './RealAtis'
 import { SettingsDialog } from './Settings'
 import { StartupProgress } from './StartupProgress'
 import { ACTIVITY_LABEL, approachLabel, clearanceItems, xplaneLight } from './status'
@@ -648,6 +649,7 @@ function AirportCard({ engine, send }: CardProps) {
   const radio = engine?.radio
   const airport = engine?.airport
   const canTune = Boolean(engine?.status.can_tune && engine?.status.sim)
+  const [reading, setReading] = useState(false)
   if (!airport) return null
   return (
     <section className="card grow">
@@ -682,6 +684,10 @@ function AirportCard({ engine, send }: CardProps) {
             <span className="chip">{airport.temperature}</span>
           </div>
         )
+      )}
+      <RealAtisLine real={airport.real_atis} onOpen={() => setReading(true)} />
+      {reading && airport.real_atis && (
+        <RealAtisDialog real={airport.real_atis} airport={airport.ident} onClose={() => setReading(false)} />
       )}
       <ul className="freqs">
         {airport.frequencies.map((frequency) => (
