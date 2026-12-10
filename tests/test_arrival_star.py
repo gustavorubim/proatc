@@ -11,16 +11,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from proatc import ifr
+from proatc import atis, ifr
 from proatc.atis import Issue
 from proatc.centers import CenterIndex, parse_atc
+from proatc.datis import RealRunways
 from proatc.engine import Engine
 from proatc.flightplan import FlightPlan
 from proatc.flights import GateToGate
 from proatc.intents import Intent
 from proatc.navdata import AirportDB, build_index
 from proatc.navfix import NavFix
-from proatc.procedures import parse_cifp
+from proatc.procedures import given_approach, parse_cifp
 from proatc.weather import Weather
 from tests.test_ifr import APT, ATC, CALLSIGN, CIFP_EAST, CIFP_WEST, ISSUE, at
 
@@ -383,3 +384,57 @@ def test_an_arrival_handed_over_on_or_above_the_line_comes_down_as_it_did(arriva
     file(engine, "BEND1A", "INBND", cleared=24000)
     check_in(db, engine, at(50.56, 4.80, feet=24000, heading=3))
     assert engine.flight.arrival.low is False  # real arrivals higher up stay above the line: nothing changes for them
+
+
+def test_an_approach_asked_for_to_another_runway_is_a_request_for_that_runway(arrivals):
+    # From a real flight into Tampa: approach changed the runway to 1R when the real ATIS turned the airport round,
+    # with its localiser approach. "Request I L S runway one niner left" was answered "unable, no I L S approach
+    # runway one right": about the runway the pilot had not asked for, and 19L, which has one, was never given.
+    # Here 09 is expected, with no I L S, and the pilot asks for the I L S to 27, which has one.
+    db, engine = arrivals
+    file(engine, "FORK1A", "INBND", runway="09")
+    approach = db.station(124300, 51.0, 5.0)
+    on_arrival = at(50.80, 4.53, feet=13000, heading=320)
+    easterly = Issue("E", Weather(wind_dir_true=90, wind_kt=3, qnh_hpa=1013.2), 12 * 3600)
+    engine.handle(Intent("check_in"), approach, easterly, on_arrival)
+    engine.flight.pending = None
+    assert engine.flight.arrival.runway == "09"
+    reply = engine.handle(Intent("request_approach", runway="27", approach="ILS"), approach, easterly, on_arrival)
+    engine.flight.pending = None
+    assert "runway zero niner" not in reply.text and "no I L S" not in reply.text
+    assert reply.text.endswith("expect I L S approach runway two seven"), reply.text
+    assert engine.flight.arrival.runway == "27" and engine.flight.arrival.procedure.ident == "I27"
+
+    # Refused, it is refused about the runway asked for, with the reason, and the approach expected is unchanged.
+    engine.reset()
+    file(engine, "FORK1A", "INBND", runway="09")
+    gusty = Issue("E", Weather(wind_dir_true=90, wind_kt=25, qnh_hpa=1013.2), 12 * 3600)
+    engine.handle(Intent("check_in"), approach, gusty, on_arrival)
+    engine.flight.pending = None
+    refused = engine.handle(Intent("request_approach", runway="27", approach="ILS"), approach, gusty, on_arrival)
+    assert "unable runway two seven, tailwind" in refused.text, refused.text
+    assert engine.flight.arrival.runway == "09" and engine.flight.requested_approach is None
+
+
+def test_the_approach_the_real_atis_gives_to_the_runway_is_the_one_given(arrivals):
+    # Found at Tampa: its real ATIS gave "ILS APCH RY 1L, GPS APCH RY 1R" and a flight sent to 1R was given the
+    # localiser approach, the most precise published for 1R. Here 27 has an I L S and an R NAV approach, and the
+    # real ATIS gives the R NAV one as in use.
+    db, engine = arrivals
+    file(engine, "FORK1A", "INBND", runway="27")
+    approach = db.station(124300, 51.0, 5.0)
+    on_arrival = at(50.80, 4.53, feet=13000, heading=320)
+    engine.real_atis = SimpleNamespace(runways=lambda airport: RealRunways(("27",), ("27",), approaches=(("27", "RNAV"),)))
+    engine._real_weather = True
+    try:
+        first = engine.handle(Intent("check_in"), approach, ISSUE, on_arrival)
+        assert "expect R NAV approach runway two seven" in first.text, first.text
+        assert engine.flight.arrival.procedure.ident == "R27"
+        # The pilot's own choice still comes first.
+        engine.flight.pending = None
+        asked = engine.handle(Intent("request_approach", approach="ILS"), approach, ISSUE, on_arrival)
+        assert asked.text.endswith("expect I L S approach runway two seven"), asked.text
+    finally:
+        atis.forget_runways()
+    # With no real ATIS, the most precise.
+    assert given_approach(engine.procedures("LFXX"), "27", None, None, None).ident == "I27"

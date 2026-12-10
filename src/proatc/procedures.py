@@ -354,6 +354,18 @@ def choose_approach(
     return min(options, key=lambda a: (order.index(a.kind), not a.starts_at(arrival_fixes), a.ident), default=None)
 
 
+def given_approach(
+    procedures: Procedures, runway: str, wanted: str | None, variant: str | None, in_use: str | None, arrival_fixes=()
+) -> Approach | None:
+    """The approach a controller gives to this runway: of the family the pilot asked for (`wanted`), when one is
+    published; else of the one the airport's real ATIS gives as in use to it (`in_use`); else the most precise.
+    Found at Tampa: its real ATIS gave "ILS APCH RY 1L, GPS APCH RY 1R", and a flight sent to 1R was given its
+    localiser approach, the most precise published there, where the airport was flying the GPS one."""
+    asked = wanted and choose_approach(procedures, runway, wanted, variant, arrival_fixes)
+    said = in_use and choose_approach(procedures, runway, in_use, arrival_fixes=arrival_fixes)
+    return asked or said or choose_approach(procedures, runway, arrival_fixes=arrival_fixes)
+
+
 def circling_approach(procedures: Procedures, runways: list[str]) -> Approach | None:
     """An approach to another runway of the airport, to circle from: the most precise one."""
     order = list(APPROACH_TYPES)

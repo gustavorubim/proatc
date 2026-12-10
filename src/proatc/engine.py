@@ -26,6 +26,7 @@ from .atis import (
     forget_runways,
     observed_runways,
     plan_runways,
+    real_expected,
     real_runways,
     runways_in_use,
     split_runways,
@@ -1705,6 +1706,16 @@ class Engine:
         back = bearing(raw["lat"], raw["lon"], airport.lat, airport.lon)
         return abs((raw["heading_true"] - back + 180) % 360 - 180) > 90
 
+    def expected_by_atis(self, airport: Airport, landing: list[str], raw: dict | None = None) -> str | None:
+        """The runway the airport's real ATIS tells arrivals to expect, when it is one of those landing: "TURBOJET
+        ARRIVALS EXP RY 1L" at Tampa, said to jets only. Not the nearest threshold, which sent a jet to 1R."""
+        from .taxi import aircraft_category
+
+        raw = raw if raw is not None else self.last_raw
+        jet = aircraft_category(raw.get("aircraft_type"), self._airline() is not None) in ("jets", "heavy")
+        told = real_expected(airport.ident, jet)
+        return told if told in landing else None
+
     def _landing_runway(self, airport: Airport, issue: Issue | None, raw: dict, intent: Intent) -> str | None:
         """The runway the pilot asked for; the one the approach brought the flight to; the one already given or named;
         the plan's when it is in use; else the landing runway whose threshold is nearest, of those long enough."""
@@ -1730,6 +1741,9 @@ class Engine:
         if planned in (split_runways(active)[0] if isinstance(active, RunwaysInUse) else active):
             return planned
         landing = self._long_enough(airport, split_runways(active)[0], raw)
+        told = self.expected_by_atis(airport, landing, raw)
+        if told:
+            return told
         if "lat" not in raw:
             return landing[0]
         return min(landing, key=lambda ident: distance_nm(raw["lat"], raw["lon"], *self._threshold(airport, ident)))

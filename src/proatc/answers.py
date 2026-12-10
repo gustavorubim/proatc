@@ -20,6 +20,7 @@ from .atis import (
     RUNWAY_CROSSWIND_KT,
     RUNWAY_TAILWIND_KT,
     RunwaysInUse,
+    real_approach,
     really_closed,
     really_in_use,
     split_runways,
@@ -28,7 +29,7 @@ from .atis import (
 )
 from .intents import Intent
 from .navdata import distance_nm
-from .procedures import choose_approach
+from .procedures import choose_approach, given_approach
 from .weather import from_snapshot
 
 # What each request is called in "unable ..." and "contact ... for ...".
@@ -303,7 +304,7 @@ def landing_runway(engine, airport, active: list[str], weather) -> str:
     planned = engine._planned_runway(airport, "arrival")
     if planned in (landing if isinstance(active, RunwaysInUse) else active):
         return planned
-    return landing[0]
+    return engine.expected_by_atis(airport, landing) or landing[0]
 
 
 def expected_approach(engine, airport, issue, raw: dict) -> str | None:
@@ -318,10 +319,8 @@ def expected_approach(engine, airport, issue, raw: dict) -> str | None:
     runway = landing_runway(engine, airport, active, weather)
     procedures = engine.procedures(airport.ident)
     fixes = ifr.arrival_fixes(engine, airport)
-    wanted = flight.requested_approach and choose_approach(
-        procedures, runway, flight.requested_approach, flight.requested_variant, fixes
-    )
-    found = wanted or choose_approach(procedures, runway, arrival_fixes=fixes)
+    in_use = real_approach(airport.ident, runway)
+    found = given_approach(procedures, runway, flight.requested_approach, flight.requested_variant, in_use, fixes)
     named = f"{found.spoken} {say.PHONETIC[found.variant]}" if found and found.variant else found.spoken if found else "visual"
     return f"{named} approach runway {say.runway(runway)}"
 
@@ -823,7 +822,27 @@ def runway_request(engine, intent, station, issue, raw, callsign, hello, faa: bo
     return _reply(engine, f"{callsign}, {hello}roger, expect runway {spoken}")
 
 
-def approach_preference(engine, intent, station, raw, callsign, hello):
+def approach_to_runway(engine, intent, station, issue, raw, callsign, hello, faa: bool, expected: str | None):
+    """'Request the I L S runway one niner left' while another runway is expected: a request for that runway, with
+    that approach to it, answered about the runway asked for. It was answered about the expected one instead ("unable,
+    no I L S approach runway one right"), and the runway asked for was never given. None when no other runway is named.
+    """
+    from .engine import _end
+
+    if not intent.runway or (expected and _end(intent.runway) == _end(expected)):
+        return None
+    flight = engine.flight
+    before = flight.requested_approach, flight.requested_variant
+    if intent.approach in ifr.FAMILY_WORDS:
+        flight.requested_approach, flight.requested_variant = intent.approach, intent.variant
+    answer = runway_request(engine, intent, station, issue, raw, callsign, hello, faa)
+    granted = flight.requested_runway and _end(flight.requested_runway[1]) == _end(intent.runway)
+    if not granted:
+        flight.requested_approach, flight.requested_variant = before
+    return answer
+
+
+def approach_preference(engine, intent, station, raw, callsign, hello, faa: bool = True):
     """'Request the R NAV approach', to a centre: kept for approach, when the destination publishes one."""
     family = intent.approach
     airport = destination(engine)
@@ -831,6 +850,10 @@ def approach_preference(engine, intent, station, raw, callsign, hello):
         return None
     words = ifr.FAMILY_WORDS[family]
     active = runways_at(engine, airport, None, raw)
+    expected = landing_runway(engine, airport, active, weather_at(engine, airport, raw)) if active else None
+    other = approach_to_runway(engine, intent, station, None, raw, callsign, hello, faa, expected)
+    if other:
+        return other
     if not active:
         engine.flight.requested_approach, engine.flight.requested_variant = family, intent.variant
         return _reply(engine, f"{callsign}, {hello}roger, {words} approach requested, approach will advise")

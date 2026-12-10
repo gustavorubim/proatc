@@ -65,6 +65,19 @@ PLACE = re.compile(r"\b(TWY|TAXIWAY|BTN|BTWN|BETWEEN|OF|TO|FROM|NORTH|SOUTH|EAST
 IN_USE = re.compile(r"\b(IN USE|ACTIVE)\b")
 JOINED = re.compile(r"\s*(?:AND|&|/)\s*")  # "LNDG AND DEPG": the two words are about the same runways
 WORD = re.compile(f"{LANDING.pattern}|{DEPARTING.pattern}|{STOP.pattern}|{RUNWAY.pattern}")
+# "ILS APCH RY 1L", "GPS APCH RY 1R", "RNAV Y RWY 19R", "ILS OR LOC RWY 1L": the approach in use to a runway, by the
+# family the engine's procedures go by. A visual approach is not one of them: the published one is given.
+FAMILY_SAID = {"ILS": "ILS", "LOC": "LOC", "LOCALIZER": "LOC", "LOCALISER": "LOC", "LDA": "LOC", "RNAV": "RNAV",
+               "RNP": "RNAV", "GPS": "RNAV", "VOR": "VOR", "NDB": "NDB"}  # fmt: skip
+APPROACH_TO = re.compile(
+    r"\b(" + "|".join(FAMILY_SAID) + r")\b(?:\s+OR\s+(?:LOC|LOCALIZER))?(?:\s+[XYZ]\b)?(?:\s+(?:APCHS?|APPROACH(?:ES)?))?"
+    r"\s+(?:TO\s+)?(?:RWYS?|RYS?|RUNWAYS?)\s+(" + RUNWAY_LIST + r")"
+)
+# "TURBOJET ARRIVALS EXP RY 1L FOR NOISE ABATEMENT", "ARRIVALS EXPECT RWY 19R": the runway arrivals are told to expect,
+# jets only where it says so.
+EXPECTED = re.compile(
+    r"\b(?:(TURBOJETS?|TURBO JETS?|JETS?)\s+)?(?:ARRIVALS?|ARRS?|ARVLS?)\s+(?:EXP|EXPECT)\s+(?:RWY|RY|RUNWAY)\s+(\d{1,2}[LRC]?)\b"
+)
 
 
 @dataclass(frozen=True)
@@ -72,6 +85,13 @@ class RealRunways:
     landing: tuple[str, ...] = ()
     departing: tuple[str, ...] = ()
     closed: frozenset = frozenset()
+    approaches: tuple[tuple[str, str], ...] = ()  # (runway, family): the approach the ATIS gives as in use to it
+    expected: str | None = None  # the runway arrivals are told to expect
+    jets_expected: bool = False  # and only jets are told so
+
+    def approach_to(self, runway: str) -> str | None:
+        """The family of the approach the ATIS gives as in use to this runway ('ILS', 'RNAV'), if it names one."""
+        return next((family for end, family in self.approaches if end == runway), None)
 
     @property
     def in_use(self) -> frozenset:
@@ -160,6 +180,26 @@ def read(text: str, kind: str = "combined") -> tuple[list[str], list[str], list[
     return _unique(landing), _unique(departing), _unique(closed)
 
 
+def notes(text: str) -> tuple[list[tuple[str, str]], tuple[str, bool] | None]:
+    """What an ATIS says of how arrivals land: ([(runway, approach family)], (runway expected, jets only) or None),
+    runways without a leading zero. 'ILS APCH RY 1L GPS APCH RY 1R IN USE. TURBOJET ARRIVALS EXP RY 1L' gives
+    ([('1L', 'ILS'), ('1R', 'RNAV')], ('1L', True))."""
+    plain = _plain(text[:MAX_TEXT])
+    approaches = []
+    for sentence in re.split(r"\.(?:\s+|$)", plain):
+        if NOT_IN_USE.search(sentence):
+            continue  # "19L INNER MARKER OTS", "ILS RWY 19R OTS": a note on a runway, not the approach in use
+        for found in APPROACH_TO.finditer(sentence):
+            family = FAMILY_SAID[found.group(1)]
+            approaches += [(name, family) for name in _named(found.group(2))]
+    first: dict[str, str] = {}
+    for name, family in approaches:
+        first.setdefault(name, family)  # the first said for a runway
+    expected = EXPECTED.search(plain)
+    said = (_named(expected.group(2))[0], bool(expected.group(1))) if expected else None
+    return list(first.items()), said
+
+
 def _unique(names: list[str]) -> list[str]:
     return list(dict.fromkeys(names))
 
@@ -172,6 +212,8 @@ def runways(airport: Airport, entries: list[dict], now_minutes: int | None = Non
     landing: list[str] = []
     departing: list[str] = []
     closed: list[str] = []
+    approaches: list[tuple[str, str]] = []
+    expected: tuple[str, bool] | None = None
     for entry in entries:
         text, kind = str(entry.get("datis") or "")[:MAX_TEXT], str(entry.get("type") or "combined")
         if not text or _old(str(entry.get("time") or ""), now_minutes):
@@ -180,6 +222,10 @@ def runways(airport: Airport, entries: list[dict], now_minutes: int | None = Non
         landing += lands
         departing += departs
         closed += shut
+        if kind != "dep":
+            said, told = notes(text)
+            approaches += said
+            expected = expected or told
     closed_ends = {own[name] for name in closed if name in own}
     closed_ends |= {opposite[end] for end in closed_ends}  # a closed runway is closed from both ends
 
@@ -195,7 +241,18 @@ def runways(airport: Airport, entries: list[dict], now_minutes: int | None = Non
 
     landing_ends, departing_ends = known(landing), known(departing)
     # An ATIS that gives only approaches is of an airport that departs the same runways, and the other way round.
-    found = RealRunways(landing_ends or departing_ends, departing_ends or landing_ends, frozenset(closed_ends))
+    lands_at = landing_ends or departing_ends
+    # What it says of the approaches is kept for the runways it lands on, in the airport's own names.
+    on: dict[str, str] = {}
+    for name, family in approaches:
+        if name in own and own[name] in lands_at:
+            on.setdefault(own[name], family)
+    told = own.get(expected[0]) if expected else None
+    told = told if told in lands_at else None
+    found = RealRunways(
+        lands_at, departing_ends or landing_ends, frozenset(closed_ends), tuple(on.items()), told,
+        bool(told and expected[1]),
+    )  # fmt: skip
     return found if found.in_use or found.closed else None
 
 
