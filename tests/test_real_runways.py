@@ -341,7 +341,7 @@ def test_the_journal_notes_the_runways_the_real_atis_gives_and_a_replay_turns_ro
     (tmp_path / "other").mkdir()
     db, _, _ = real_world(tmp_path / "other", {})
     endtown = db.airport("KYYY")
-    gives = {"KYYY": RealRunways(("6",), ("6",))}
+    gives = {"KYYY": RealRunways(("6",), ("6",), frozenset(), (("6", "RNAV"),), "6", True)}
 
     class Atis:
         def runways(self, airport):
@@ -354,14 +354,18 @@ def test_the_journal_notes_the_runways_the_real_atis_gives_and_a_replay_turns_ro
     session.trace()
     notes = [line for line in lines(session.log.journal) if line["type"] == "runways"]
     assert len(notes) == 1  # written when it changes, not every twenty seconds
-    assert notes[0]["atis"]["KYYY"] == {"landing": ["6"], "departing": ["6"], "closed": []}
+    assert notes[0]["atis"]["KYYY"] == {
+        "landing": ["6"], "departing": ["6"], "closed": [], "approaches": [["6", "RNAV"]], "expected": "6",
+        "jets_expected": True,
+    }  # fmt: skip
 
     atis.forget_runways()
     assert runways_in_use(endtown, 240, 12) == ["24"]  # the wind's choice
     stand_in = replay.JournalAtis()
     replay.seen_runways(notes[0], stand_in)
     assert runways_in_use(endtown, 240, 12) == ["6"]  # what the real ATIS gave
-    assert stand_in.runways(endtown) == RealRunways(("6",), ("6",))  # and the replay's engine reads it from there
+    # and the replay's engine reads it from there, with the approach the ATIS named and the runway jets expect
+    assert stand_in.runways(endtown) == gives["KYYY"]
     gives["KYYY"] = RealRunways(("24",), ("24",))  # the airport turns round
     engine.real_runways(endtown, {"wx_source": 1})
     session.trace()

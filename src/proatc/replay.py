@@ -172,8 +172,10 @@ def seen_runways(event: dict, journal_atis: JournalAtis | None = None) -> None:
     for ident, gave in atis.items():
         try:
             known[str(ident).upper()] = RealRunways(
-                tuple(gave["landing"]), tuple(gave["departing"]), frozenset(gave.get("closed", ()))
-            )
+                tuple(gave["landing"]), tuple(gave["departing"]), frozenset(gave.get("closed", ())),
+                tuple((str(runway), str(family)) for runway, family in gave.get("approaches", ())),
+                gave.get("expected"), bool(gave.get("jets_expected")),
+            )  # fmt: skip
         except (KeyError, TypeError, ValueError):
             continue  # not what the journal writes: left out
     if journal_atis is not None:
