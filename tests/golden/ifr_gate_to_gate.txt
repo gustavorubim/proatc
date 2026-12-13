@@ -33,9 +33,9 @@ PILOT -> Westland Control: check_in altitude=14000
 PILOT -> Eastland Control: check_in altitude=36000
   ATC      Speedbird one two three, Eastland Control, identified
            [phase=airborne  cleared_level=FL360]
-  ATC*     Speedbird one two three, descend flight level two zero zero, level by Delta, speed two eight zero knots or less at Delta, East one Bravo arrival
-           [phase=airborne  cleared_level=FL200]
-  ATC*     Speedbird one two three, descend flight level one two zero, level by Ejoin
+  ATC*     Speedbird one two three, descend flight level one two zero, level by Ejoin, East one Bravo arrival
+           [phase=airborne  cleared_level=FL120]
+  ATC*     Speedbird one two three, cross Delta at two eight zero knots or less
            [phase=airborne  cleared_level=FL120]
   ATC*     Speedbird one two three, cross Eslow at two five zero knots or less
            [phase=airborne  cleared_level=FL120]

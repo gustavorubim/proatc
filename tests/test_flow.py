@@ -272,9 +272,10 @@ def test_an_ils_the_arrival_leads_to_is_joined_from_the_arrival_not_vectored(tmp
     # final. Approach took the flight off the arrival with headings and cleared the I L S 26 miles out. Here the
     # arrival ends at Echox, which the I L S to runway 27 is published to start from.
     db, engine, _, _ = make(tmp_path, navfix=NAVFIX, holding="never")
-    engine.flight.cleared_ft = 13000
+    engine.flight.cleared_ft = 11000
     approach = db.station(124300, 51.0, 5.0)
-    joined = engine.handle(Intent("check_in"), approach, ISSUE, at(51.02, 4.3, feet=13000, heading=90))
+    # 22 miles before Echox, 6,800 ft above where the I L S starts: down to it at 310 ft a mile, as jets come down.
+    joined = engine.handle(Intent("check_in"), approach, ISSUE, at(51.02, 4.3, feet=11000, heading=90))
     assert joined.text == (
         f"{CALLSIGN}, Eastfield Approach, identified, continue on the Delta one Echo arrival, "
         "descend altitude four thousand two hundred feet, Q N H one zero one three, "
@@ -286,8 +287,13 @@ def test_an_ils_the_arrival_leads_to_is_joined_from_the_arrival_not_vectored(tmp
     vectors = engine.handle(Intent("request_vectors"), approach, ISSUE, at(51.02, 4.4, feet=12000, heading=90))
     assert "via Echox" not in vectors.text and arrival.via is None and arrival.vectored
 
-    # Off the arrival's track, or too high to be down at the fix: vectored, as before.
-    for position in (at(51.12, 4.3, feet=13000, heading=90), at(51.02, 4.7, feet=13000, heading=90)):
+    # Off the arrival's track, or too high to be down at the fix: vectored, as before. 13,000 ft at the same place is
+    # 8,800 ft to lose in 22 miles, 400 ft a mile: steeper than the steeper quarter of real jet descents.
+    for position in (
+        at(51.12, 4.3, feet=13000, heading=90),
+        at(51.02, 4.7, feet=13000, heading=90),
+        at(51.02, 4.3, feet=13000, heading=90),
+    ):
         db, engine, _, _ = make(tmp_path, navfix=NAVFIX, holding="never")
         engine.flight.cleared_ft = 13000
         first = engine.handle(Intent("check_in"), db.station(124300, 51.0, 5.0), ISSUE, position)

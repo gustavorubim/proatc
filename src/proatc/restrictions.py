@@ -32,7 +32,7 @@ class Constraint:
     lat: float
     lon: float
     descr: str  # "" at, "-" at or below, "+" at or above, "B" between
-    altitude_ft: int  # for "B", the upper limit
+    altitude_ft: int  # for "B" on an arrival, the level given in its window (`window_level_ft`)
     issued: bool = False
     passed: bool = False
     floor_ft: int | None = None  # for "B", the lower limit
@@ -40,6 +40,13 @@ class Constraint:
     speed_said: bool = False  # the speed limit was said on its own, at a waypoint that asked for no descent
     notice_nm: float = 0.0  # how far before the waypoint it was said: said too close in, it is not held against the pilot
     covered: bool = False  # passed over by a descent given to a restriction after it: not said, not held against the pilot
+    top_ft: int | None = None  # for "B" on an arrival, the window's upper limit: within it, the restriction is met
+
+    def met_at(self, feet: float) -> bool:
+        """A window the aircraft is already within: it asks for no descent. Dulles's GIBBZ6 asks for FL220 to 17,000 ft
+        by GYSLO and FL190 to 15,000 by BBONE; given FL190 by GYSLO, an aircraft is within BBONE's window already, and
+        "one seven thousand, level by Bbone" was a step of its own that real controllers do not give."""
+        return self.top_ft is not None and self.floor_ft is not None and self.floor_ft - 100 <= feet <= self.top_ft + 100
 
     @property
     def upper(self) -> bool:
@@ -107,14 +114,28 @@ def build(engine, star: Procedure, destination: Airport, runway: str | None = No
         if position:
             # A speed limit with no level, or with only an 'at or above', asks for no descent.
             level = leg.altitude_ft if leg.altitude_ft and leg.alt_descr != "+" else NO_LEVEL_FT
+            window = level < NO_LEVEL_FT and leg.alt_descr == "B" and leg.altitude2_ft
             found[leg.fix] = Constraint(
-                leg.fix, position[0], position[1], leg.alt_descr if level < NO_LEVEL_FT else "+", level,
-                floor_ft=leg.altitude2_ft, speed_kt=leg.speed_kt,
+                leg.fix, position[0], position[1], leg.alt_descr if level < NO_LEVEL_FT else "+",
+                window_level_ft(leg.altitude_ft, leg.altitude2_ft) if window else level,
+                floor_ft=leg.altitude2_ft, speed_kt=leg.speed_kt, top_ft=leg.altitude_ft if window else None,
             )  # fmt: skip
     if ordered:
         return list(found.values())
     # Flown from far to near: the further from the airport, the earlier.
     return sorted(found.values(), key=lambda c: -distance_nm(c.lat, c.lon, destination.lat, destination.lon))
+
+
+def window_level_ft(upper: int, lower: int) -> int:
+    """The level given for a "between" restriction: the middle of its window, rounded down to a level that can be
+    said (to 500 ft, or to a thousand at flight levels), and never below its lower limit. Real arrivals cross these
+    windows at their middle: 440 of them at US airports, crossed by 20 or more tracks each (adsb.lol, five days), at a
+    median of 0 ft from it, the middle half between a tenth and three quarters of the way up. Given at its upper
+    limit, a wide window left the aircraft high: Indianapolis's SNKPT2 asks for 15,000 to 11,500 ft by BABNE, where
+    real flights cross at 12,900, and the aircraft given 15,000 reached approach 2,000 ft above them."""
+    middle = (upper + lower) / 2
+    step = 1000 if middle >= 18000 else 500
+    return int(max(lower, min(upper, math.floor(middle / step) * step)))
 
 
 def bottom_ft(engine, star: Procedure, destination: Airport, runway: str | None, route: list[str] | None, raw: dict):
@@ -255,7 +276,7 @@ def next_ahead(constraints: list[Constraint], feet: float) -> Constraint | None:
             continue
         if constraint.issued:
             return constraint
-        if constraint.altitude_ft >= feet - 500:
+        if constraint.altitude_ft >= feet - 500 or constraint.met_at(feet):
             continue
         return constraint
     return None
@@ -267,7 +288,7 @@ def speed_ahead(constraints: list[Constraint], feet: float) -> Constraint | None
     for constraint in constraints:
         if constraint.passed or constraint.issued or constraint.speed_said or not constraint.speed_kt:
             continue
-        if constraint.covered or constraint.altitude_ft >= feet - 500:
+        if constraint.covered or constraint.altitude_ft >= feet - 500 or constraint.met_at(feet):
             return constraint
     return None
 
@@ -294,21 +315,38 @@ def next_due(constraints: list[Constraint], raw: dict, feet: float) -> Constrain
             continue  # a speed limit only
         last = chain[-1]
         between = distance_nm(last.lat, last.lon, later.lat, later.lon)
-        if last.altitude_ft - later.altitude_ft <= STEEPEST_FT_PER_NM * between:
+        if last.top_ft is None and last.altitude_ft - later.altitude_ft <= STEEPEST_FT_PER_NM * between:
             break  # there is room after the waypoint before it: its turn comes then
+        # A window before it can be crossed anywhere within it: the later one may be given in its place, when due and
+        # when the window allows it (`_allows`). Given window by window at their middles, Washington National's
+        # CAPSS4 was five descents of 2,500 to 4,000 ft where real controllers give two or three.
         chain.append(later)
-    for constraint in reversed(chain):
-        if constraint.issued or constraint.altitude_ft >= feet - 500 or not due(constraint, raw, feet):
+    # One passed over by a descent given to a later waypoint is not given after it: that would send the aircraft back
+    # up (Los Angeles's BIGBR3: 15,500 ft by TOLLA, then "flight level two one zero, level by Kaoss").
+    open_ = [
+        constraint
+        for constraint in chain
+        if not (constraint.covered or constraint.issued or constraint.altitude_ft >= feet - 500 or constraint.met_at(feet))
+    ]
+    # The lowest that every restriction before it allows, once its own descent or one before it is due: real
+    # controllers give few descents and large ones.
+    for at, constraint in reversed(list(enumerate(open_))):
+        if not any(due(earlier, raw, feet) for earlier in open_[: at + 1]):
             continue
-        if all(earlier.covered or _allows(earlier, raw, feet) for earlier in ahead[: ahead.index(constraint)]):
+        if all(
+            earlier.covered or _allows(earlier, raw, feet, constraint.altitude_ft) for earlier in ahead[: ahead.index(constraint)]
+        ):
             return constraint
     return None
 
 
-def _allows(constraint: Constraint, raw: dict, feet: float) -> bool:
+def _allows(constraint: Constraint, raw: dict, feet: float, level: float) -> bool:
+    """Whether a descent to `level`, given for a later waypoint, keeps the aircraft above this restriction's floor at
+    its waypoint. A level at or above the floor always does: Baltimore's ANTHM5 asks for FL180 to 15,000 ft by BUBBI
+    and 15,000 at or below by SHEPH, one descent, not "one six thousand five hundred, level by Bubbi" first."""
     floor = constraint.lower_ft
-    return floor is None or floor >= NO_LEVEL_FT or feet - 300 * constraint.miles(raw) >= floor
+    return floor is None or floor >= NO_LEVEL_FT or level >= floor or feet - 300 * constraint.miles(raw) >= floor
 
 
 def late(constraint: Constraint, feet: float) -> bool:
-    return constraint.issued and constraint.upper and feet > constraint.altitude_ft + LATE_FT
+    return constraint.issued and constraint.upper and feet > (constraint.top_ft or constraint.altitude_ft) + LATE_FT
