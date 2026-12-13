@@ -1,0 +1,94 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import type { EngineMessage, EngineState } from '../../shared/protocol'
+import { barText } from './bar'
+import { RadioBar } from './RadioBar'
+import { initialStore, reduce, type Store } from './store'
+
+const READY = {
+  type: 'state',
+  ready: true,
+  status: { sim: true, has_key: true, can_tune: true, ptt_key: 'ctrl_r' },
+  radio: { mhz: '118.505', station: { callsign: 'Heathrow Tower', kind: 'tower' } },
+  suggestions: [
+    { label: 'Ready for departure', text: 'ready', intent: {}, primary: true },
+    { label: 'Radio check', text: 'check', intent: {} }
+  ]
+}
+const state = (over: Record<string, unknown> = {}): EngineMessage =>
+  ({ ...READY, ...over }) as unknown as EngineState as EngineMessage
+const heard = (...messages: unknown[]): Store =>
+  [state(), ...(messages as EngineMessage[])].reduce<Store>(
+    (store, message) => reduce(store, { type: 'message', message }),
+    {
+      ...initialStore,
+      link: 'open'
+    }
+  )
+const atc = (text: string): unknown => ({ type: 'atc', station: 'Heathrow Tower', text })
+const pilot = { type: 'pilot', text: 'Holding short 27R', source: 'voice' }
+const draw = (store: Store): string =>
+  renderToStaticMarkup(
+    <RadioBar store={store} send={() => {}} viewKey="Ctrl+Shift+B" onFull={() => {}} onKeyboard={() => {}} />
+  )
+
+describe('what the radio bar says', () => {
+  it('is the last thing said to the pilot, kept while they answer it', () => {
+    expect(barText(heard(atc('Hold short 27R')))).toMatchObject({ text: 'Hold short 27R', tone: 'atc' })
+    expect(barText(heard(atc('Hold short 27R'), pilot)).text).toBe('Hold short 27R')
+  })
+
+  it('says below it what came of the last call, and only of that one', () => {
+    const silent = { type: 'silent', text: 'Readback correct.' }
+    expect(barText(heard(atc('Hold short 27R'), pilot, silent)).note).toBe('Readback correct.')
+    expect(barText(heard(atc('Hold short 27R'), pilot, silent, pilot)).note).toBeUndefined()
+  })
+
+  it('is not another aircraft’s call', () => {
+    const chatter = {
+      type: 'chatter',
+      station: 'Heathrow Tower',
+      said: 'BAW1, go around',
+      callsign: 'BAW1',
+      answered: 'x'
+    }
+    expect(barText(heard(atc('Hold short 27R'), chatter)).text).toBe('Hold short 27R')
+  })
+
+  it('starts again with a new flight', () => {
+    expect(barText(heard(atc('Hold short 27R'), { type: 'info', text: 'New flight: N123AB' })).tone).toBe('quiet')
+  })
+
+  it('says first what stops the radio: the bar has no other place for it', () => {
+    const said = heard(atc('Hold short 27R'))
+    expect(barText({ ...said, fatal: 'The engine stopped.' })).toEqual({ text: 'The engine stopped.', tone: 'problem' })
+    expect(barText({ ...said, link: 'connecting' }).text).toBe('Reconnecting to the engine…')
+    expect(barText(initialStore).text).toBe('Engine starting…')
+    const lost = { sim: false, xplane: { problem: { kind: 'lost', text: 'The connection to X-Plane was lost.' } } }
+    expect(barText(heard(atc('Hold short 27R'), state({ status: lost })))).toEqual({
+      text: 'The connection to X-Plane was lost.',
+      tone: 'problem'
+    })
+  })
+})
+
+describe('the radio bar', () => {
+  it('has the frequency, a button for every call offered, and the way back', () => {
+    const shown = draw(heard(atc('Hold short 27R')))
+    for (const text of ['118.505', 'Heathrow Tower', 'Hold to talk', 'Ready for departure', 'Radio check']) {
+      expect(shown).toContain(text)
+    }
+    expect(shown).toContain('Back to the full window (Ctrl+Shift+B)')
+    expect(shown).not.toContain('Tune ')
+    expect(shown).not.toContain('OpenRouter')
+  })
+
+  it('tunes the frequency the pilot was given, where the radio can be tuned from here', () => {
+    expect(draw(heard(state({ flight: { next_frequency: '121.705' } })))).toContain('Tune 121.705')
+  })
+
+  it('says that the key is missing', () => {
+    expect(draw(heard(state({ status: { sim: true, has_key: false } })))).toContain('Add OpenRouter key')
+    expect(draw(heard(state({ status: { sim: true, has_key: false, provider: 'local' } })))).not.toContain('OpenRouter')
+  })
+})

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { Connection, UpdateState } from '../shared/protocol'
+import type { Connection, UpdateState, View } from '../shared/protocol'
 
 // The only things the page can reach outside itself.
 const api = {
@@ -19,7 +19,15 @@ const api = {
   openReleases: (): Promise<void> => ipcRenderer.invoke('update-open'),
   onUpdateState: (listener: (state: UpdateState) => void): void => {
     ipcRenderer.on('update-state', (_event, state: UpdateState) => listener(state))
-  }
+  },
+  /** Change between the full window and the radio bar. */
+  showView: (view: View): Promise<void> => ipcRenderer.invoke('view', view),
+  /** The key that does the same from anywhere; null when another program has it. */
+  viewKey: (): Promise<string | null> => ipcRenderer.invoke('view-key'),
+  /** The height the bar's contents need. */
+  barHeight: (height: number): Promise<void> => ipcRenderer.invoke('bar-height', height),
+  /** Whether the bar has something to type into: it leaves the keyboard with the sim otherwise. */
+  barKeyboard: (wanted: boolean): Promise<void> => ipcRenderer.invoke('bar-keyboard', wanted)
 }
 
 contextBridge.exposeInMainWorld('proatc', api)
