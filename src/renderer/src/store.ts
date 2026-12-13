@@ -187,7 +187,7 @@ const SOURCE_LABEL = {
 } as const
 
 /** How the engine says that the flight was started again (server.py, new_flight): the controllers so far go. */
-const NEW_FLIGHT = 'New flight:'
+export const NEW_FLIGHT = 'New flight:'
 
 /** How the lines of a failed start begin, in the engine's output. */
 const START_FAILED = ['error: ', 'Pro ATC could not start: ']

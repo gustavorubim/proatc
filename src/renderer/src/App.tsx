@@ -1,5 +1,5 @@
-import { type FormEvent, type UIEvent, useCallback, useEffect, useReducer, useRef, useState } from 'react'
-import type { Command, Debrief, EngineMessage, EngineState, Suggestion, UpdateState } from '../../shared/protocol'
+import { type FormEvent, type UIEvent, useEffect, useRef, useState } from 'react'
+import type { Command, Debrief, EngineState, Suggestion, UpdateState } from '../../shared/protocol'
 import { ReviewDialog } from './ReviewDialog'
 import { AirportMap } from './AirportMap'
 import logo from './assets/logo.svg'
@@ -11,31 +11,11 @@ import { RealAtisDialog, RealAtisLine } from './RealAtis'
 import { SettingsDialog } from './Settings'
 import { StartupProgress } from './StartupProgress'
 import { ACTIVITY_LABEL, approachLabel, clearanceItems, xplaneLight } from './status'
-import { type Activity, fillDestination, initialStore, type Line, reduce, stillOffered } from './store'
+import { type Activity, fillDestination, type Line, stillOffered } from './store'
 import { TrafficMap } from './TrafficMap'
 import { updateView } from './updates'
-
-const CODE_KEY = 'proatc-pairing-code'
-
-/** In a browser on another device there is no app around the page: it pairs with a code instead. */
-const inApp = Boolean(window.proatc)
-
-function savedCode(): string {
-  try {
-    return localStorage.getItem(CODE_KEY) ?? ''
-  } catch {
-    return ''
-  }
-}
-
-/** The device's own token, given by the computer once the pairing code was accepted. Kept as it is: it is not typed. */
-function rememberCode(token: string): void {
-  try {
-    localStorage.setItem(CODE_KEY, token)
-  } catch {
-    // Without storage the device pairs again on its next visit.
-  }
-}
+import { inApp, useEngine } from './useEngine'
+import { useViewKey } from './viewKey'
 
 const AIRSPACE_LABEL: Record<string, string> = {
   CTR: 'CTR',
@@ -45,110 +25,6 @@ const AIRSPACE_LABEL: Record<string, string> = {
   R: 'RESTRICTED',
   P: 'PROHIBITED',
   Q: 'DANGER'
-}
-
-function useEngine() {
-  const [store, dispatch] = useReducer(reduce, initialStore)
-  const socket = useRef<WebSocket | null>(null)
-  const [attempt, setAttempt] = useState(0)
-
-  useEffect(() => {
-    let closed = false
-    let retry: ReturnType<typeof setTimeout> | undefined
-
-    const open = async (): Promise<void> => {
-      let address: string
-      if (inApp) {
-        const connection = await window.proatc?.connection()
-        if (closed) return
-        if (!connection) {
-          dispatch({ type: 'fatal', text: 'The engine has not been started.' })
-          return
-        }
-        address = `ws://127.0.0.1:${connection.port}/?token=${connection.token}`
-      } else {
-        const code = savedCode()
-        if (!code) {
-          dispatch({ type: 'pair', pairing: 'ask' })
-          return
-        }
-        address = `ws://${window.location.host}/?token=${encodeURIComponent(code)}`
-      }
-      const ws = new WebSocket(address)
-      socket.current = ws
-      ws.onopen = () => dispatch({ type: 'link', link: 'open' })
-      ws.onmessage = (event) => {
-        try {
-          const message = JSON.parse(String(event.data)) as EngineMessage | { type: 'paired'; device: string }
-          if (message.type === 'paired') {
-            // Paired with a code: this device's own token from now on, kept instead of the code.
-            if (typeof message.device === 'string') rememberCode(message.device)
-            return
-          }
-          dispatch({ type: 'message', message })
-        } catch {
-          // A malformed message is dropped; the next state message repairs the view.
-        }
-      }
-      ws.onclose = (event) => {
-        if (closed) return
-        dispatch({ type: 'link', link: 'connecting' })
-        if (!inApp && event.code === 1008) {
-          dispatch({ type: 'pair', pairing: 'wrong' }) // the code was refused: ask again instead of retrying
-          return
-        }
-        retry = setTimeout(() => void open(), 1000) // the engine takes a moment to start listening
-      }
-    }
-    void open()
-    // Until the engine is listening, its console output is the only sign of progress (the first run installs
-    // Python and the speech libraries): the loading bar measures the downloads in it.
-    window.proatc?.onEngineLog((line) => dispatch({ type: 'engine_log', line }))
-    window.proatc?.onEngineExit((text) => dispatch({ type: 'fatal', text }))
-    void window.proatc?.engineLog().then(({ lines, failure }) => {
-      if (closed) return
-      for (const line of lines) dispatch({ type: 'engine_log', line })
-      if (failure) dispatch({ type: 'fatal', text: failure })
-    })
-    return () => {
-      closed = true
-      clearTimeout(retry)
-      socket.current?.close()
-    }
-  }, [attempt])
-
-  const pair = useCallback((code: string) => {
-    try {
-      localStorage.setItem(CODE_KEY, code.trim().toUpperCase())
-    } catch {
-      // Without storage the code is asked for again on the next visit.
-    }
-    dispatch({ type: 'pair', pairing: 'no' })
-    setAttempt((count) => count + 1)
-  }, [])
-
-  const send = useCallback((command: Command) => {
-    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(command))
-  }, [])
-
-  const answerSoundCheck = useCallback(
-    (heard: boolean | null) => {
-      dispatch({ type: 'sound_check_answered' })
-      send({ cmd: 'sound_check_answer', heard })
-    },
-    [send]
-  )
-
-  return {
-    store,
-    send,
-    pair,
-    answerSoundCheck,
-    closeDebrief: () => dispatch({ type: 'close_debrief' }),
-    closeSoundCheck: () => dispatch({ type: 'close_sound_check' }),
-    closeReport: () => dispatch({ type: 'close_report' }),
-    closeReview: () => dispatch({ type: 'close_review' })
-  }
 }
 
 /** "Report a problem": one file to attach to an issue, optionally without the callsign and positions. */
@@ -819,6 +695,7 @@ export function App() {
     setLayout(next)
     rememberLayout(next)
   }
+  const viewKey = useViewKey()
   const [wording, setWording] = useState(false)
   // The proper call the engine worded: sent with its intent while the box still holds it unchanged.
   const [worded, setWorded] = useState<{ text: string; intent: Record<string, unknown> | null } | null>(null)
@@ -991,6 +868,15 @@ export function App() {
                 onClick={toggleMap}
               >
                 {mapOpen ? 'Hide map' : 'Map'}
+              </button>
+            )}
+            {inApp && (
+              <button
+                className="quiet"
+                title={`Only the radio and its buttons, in a small window above the sim${viewKey ? ` (${viewKey})` : ''}`}
+                onClick={() => void window.proatc?.showView('bar')}
+              >
+                Radio bar
               </button>
             )}
             {inApp && (

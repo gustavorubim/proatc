@@ -17,6 +17,7 @@ These links always give the newest version. [All releases](https://github.com/gu
 ## What you get
 
 - **Two layouts.** "Panels", above, or "Flight strip": your flight as a controller's strip across the top and your controllers down the side. Choose in Settings. [See it](#two-layouts).
+- **A radio bar.** A small window above the sim with only the radio and a button for each call. Ctrl+Shift+B changes between it and the full window. [See it](#the-radio-bar).
 
 - **Real ATC, not a script.** Controllers use the sim's real frequencies, taxiways, SIDs, STARs, approaches and airspace. Nothing is made up.
 - **Arrivals paced like real ones.** Approach slows you down where real airliners slow down, measured on 48,400 real arrivals: nothing below 250 knots while you are still high, 220 or 210 on the way round, 180 near final. No two arrivals are slowed at exactly the same mile. Your final is as long as the traffic makes it: about 9 miles when nobody else is landing, 12 behind three others, measured on 20,370 real arrivals. Approach leaves you on the arrival you filed for as long as it takes you where it would. You can ask for normal speed or for a short approach, and a centre may give you a shortcut. [How it works](docs/how-it-works.md).
@@ -45,6 +46,20 @@ Windows is the system Pro ATC is developed and flown on. The Mac and Linux versi
 ![The Flight strip layout: the flight across the top, the conversation in the middle, the controllers on the right](docs/layout-strip.png)
 
 The window comes in two layouts, and both show the same things. "Panels" is the picture at the top of this page: the tuned frequency, your flight, the plan and the airport on the left, the conversation beside them, and the controllers of your flight across the top. "Flight strip", here, shows the flight as a controller's strip, with the runway to hold short of or an emergency at its head, and the controllers you have spoken to, the one you are with and the one you were told to call next down the right. Choose under Settings > Window. The choice is kept on each device, so a tablet beside you can use one and the computer the other.
+
+## The radio bar
+
+![The radio bar: the tuned frequency, the last thing the controller said, and a button for each call](docs/radio-bar.png)
+
+A cut-down window for flying: the tuned frequency, the last thing the controller said, the talk button, and a button for each call that can be made now. It has no title bar, stays above other windows, and is only as high as what it shows. Drag it by any part that is not a button, and drag its sides to make it wider or narrower.
+
+**Ctrl+Shift+B** (Cmd+Shift+B on a Mac) changes between the bar and the full window, from inside the sim too. So do "Radio bar" at the top of the full window and the arrows at the right end of the bar. It is the same flight in both: nothing is lost by changing. On Windows, clicking the bar leaves the keyboard with X-Plane. The window shown last, and the place of the bar, are kept for the next start.
+
+Made narrow, it puts the frequency above the text:
+
+![The radio bar made narrow](docs/radio-bar-narrow.png)
+
+The bar has not been tried yet over X-Plane in full screen. If the sim covers it there, run the sim in a window.
 
 ## Real-world traffic
 

@@ -1,5 +1,8 @@
 // Messages between the Python engine (src/proatc/server.py) and the app. Keep in step with events.py.
 
+/** The app's windows: the full one, or the radio bar, a small one that stays above the sim. */
+export type View = 'full' | 'bar'
+
 export interface Suggestion {
   label: string
   text: string

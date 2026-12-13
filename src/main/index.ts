@@ -1,12 +1,13 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, BrowserWindow, ipcMain, session, shell } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, session, shell } from 'electron'
 import type { Connection } from '../shared/protocol'
 import { type Engine, engineEnv, enginePaths, engineSteps, freePort, startEngine } from './engine'
 import { externalLink } from './links'
 import { logsRoot, mayReveal } from './reveal'
 import { checkForUpdates, getUpdateState, installUpdate, openReleases, startUpdates } from './updates'
+import { createViews, type Views } from './views'
 
 // Test hooks (PROATC_USER_DATA here, PROATC_SHOT and PROATC_SELFTEST below): the packaged-app
 // smoke test needs them. Tests point the app at a throwaway data folder so they never touch the real one.
@@ -16,7 +17,9 @@ if (process.env.PROATC_USER_DATA) app.setPath('userData', process.env.PROATC_USE
 // The microphone and speakers are used by the engine, not the page.
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write'])
 
+/** The full window. The radio bar beside it is kept by `views`. */
 let window: BrowserWindow | null = null
+let views: Views | null = null
 let engine: Engine | null = null
 let connection: Connection | null = null
 /** The engine's logs folder: the only place the window may ask to show a file from. */
@@ -25,12 +28,11 @@ let engineFailure: string | null = null
 const engineLog: string[] = []
 const lineListeners: Array<(line: string) => void> = []
 
-function createWindow(): void {
-  window = new BrowserWindow({
-    width: 1180,
-    height: 780,
-    minWidth: 900,
-    minHeight: 600,
+/** A window on the app's page: the full one, or the radio bar (`view`), with what every window here must have. */
+function openWindow(options: Electron.BrowserWindowConstructorOptions, view?: 'bar'): BrowserWindow {
+  const window = new BrowserWindow({
+    ...options,
+    show: false,
     backgroundColor: '#1b1e26',
     title: 'Pro ATC',
     // The installed app takes its icon from the executable; this is for running from source.
@@ -53,13 +55,20 @@ function createWindow(): void {
 
   // The development server's page, from `electron-vite dev`. The installed app ignores it.
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
-    void window.loadURL(process.env.ELECTRON_RENDERER_URL)
+    void window.loadURL(`${process.env.ELECTRON_RENDERER_URL}${view ? `?view=${view}` : ''}`)
   } else {
-    void window.loadFile(join(__dirname, '../renderer/index.html'))
+    void window.loadFile(join(__dirname, '../renderer/index.html'), view ? { query: { view } } : {})
   }
+  return window
+}
+
+function createWindow(): void {
+  window = openWindow({ width: 1180, height: 780, minWidth: 900, minHeight: 600 })
   window.on('closed', () => {
     window = null
   })
+  const testing = Boolean(process.env.PROATC_SELFTEST || process.env.PROATC_SHOT)
+  views = createViews(window, (options) => openWindow(options, 'bar'), app.getPath('userData'), !testing)
 }
 
 async function launchEngine(): Promise<void> {
@@ -76,12 +85,12 @@ async function launchEngine(): Promise<void> {
     (line) => {
       engineLog.push(line)
       if (engineLog.length > 500) engineLog.shift()
-      window?.webContents.send('engine-log', line)
+      views?.send('engine-log', line)
       for (const listener of lineListeners) listener(line)
     },
     (message) => {
       engineFailure = message
-      window?.webContents.send('engine-exit', message)
+      views?.send('engine-exit', message)
       for (const listener of lineListeners) listener(message)
     }
   )
@@ -159,8 +168,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', () => {
-    if (window?.isMinimized()) window.restore()
-    window?.focus()
+    const shown = views?.shown()
+    if (shown?.isMinimized()) shown.restore()
+    shown?.show()
+    shown?.focus()
   })
 
   ipcMain.handle('connection', () => connection)
@@ -190,11 +201,12 @@ if (!app.requestSingleInstanceLock()) {
     scheduleScreenshot()
     // Tests run offline and must not start a download.
     if (!process.env.PROATC_SELFTEST && !process.env.PROATC_SHOT) {
-      startUpdates((state) => window?.webContents.send('update-state', state))
+      startUpdates((state) => views?.send('update-state', state))
     }
   })
 
   app.on('before-quit', () => engine?.stop())
+  app.on('will-quit', () => globalShortcut.unregisterAll())
   app.on('quit', () => engine?.stop())
   app.on('window-all-closed', () => app.quit())
 }
