@@ -18,7 +18,7 @@ import httpx
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
-from .phraseology import spoken_callsign
+from .phraseology import filed_callsign, spoken_callsign
 
 # key -> dataref name. All verified against X-Plane 12.4.4.
 DATAREFS = {
@@ -200,9 +200,10 @@ def decode_value(value_type: str, raw):
 def describe(state: dict) -> dict:
     """Convert raw sim units into the units pilots and controllers use."""
     out: dict = {}
-    if state.get("tail_number"):
-        out["callsign"] = state["tail_number"]
-        out["callsign_spoken"] = spoken_callsign(state["tail_number"])
+    given = filed_callsign(state.get("callsign"))
+    if given or state.get("tail_number"):
+        out["callsign"] = state["callsign"] if given else state["tail_number"]
+        out["callsign_spoken"] = given or spoken_callsign(state["tail_number"])
     if "aircraft_type" in state:
         out["aircraft_type"] = state["aircraft_type"]
     if "lat" in state and "lon" in state:
@@ -251,6 +252,8 @@ class XPBridge:
         # What is added to every snapshot that does not come from the sim: the real aircraft around it, when
         # the user has switched them on (realtraffic.RealTraffic.observe). The bridge still only reads the sim.
         self.overlay = None
+        # The callsign the pilot gave in the app: the sim's state carries it beside the aircraft's registration.
+        self.callsign = ""
 
     # ---- REST -------------------------------------------------------------
 
@@ -355,6 +358,8 @@ class XPBridge:
     def snapshot(self) -> dict:
         with self._lock:
             state = dict(self._state)
+        if state and self.callsign:
+            state["callsign"] = self.callsign
         overlay = self.overlay
         return overlay(state) if overlay is not None and state else state
 

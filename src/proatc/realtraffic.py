@@ -549,7 +549,8 @@ class RealTraffic:
                 self._regime = regime
         own = tuple(self.own_callsigns())
         asked = (
-            raw["lat"], raw["lon"], raw.get("on_ground"), raw.get("elevation_m"), raw.get("tail_number"), raw.get("wx_qnh_pas"),
+            raw["lat"], raw["lon"], raw.get("on_ground"), raw.get("elevation_m"), raw.get("tail_number"), raw.get("callsign"),
+            raw.get("wx_qnh_pas"),
             tuple(raw["tcas_lat"]) if isinstance(raw.get("tcas_lat"), list) else None,
             tuple(raw["tcas_lon"]) if isinstance(raw.get("tcas_lon"), list) else None,
             own,
@@ -704,7 +705,7 @@ def screen(entries: list[dict], raw: dict, own_callsigns=()) -> list[dict]:
     """Mark the aircraft a controller must not act on, with the reason: the user's own flight as it is flown for
     real, a ground target on the user's stand or one whose position jumps, and one the sim already shows. They
     stay in the list, for the map; `traffic.targets` leaves them out."""
-    own = {plain(name) for name in (raw.get("tail_number"), *own_callsigns)} - {""}
+    own = {plain(name) for name in (raw.get("tail_number"), raw.get("callsign"), *own_callsigns)} - {""}
     here = (raw["lat"], raw["lon"]) if "lat" in raw and "lon" in raw else None
     on_ground = bool(raw.get("on_ground", True))
     own_ft = raw.get("elevation_m", 0.0) / 0.3048

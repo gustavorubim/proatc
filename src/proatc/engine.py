@@ -510,17 +510,22 @@ class Engine:
             self._networks[airport.ident] = use_airport_runway_names(parse_taxi(self.db.record_lines(airport)), ends)
         return self._networks[airport.ident]
 
-    def filed_callsign(self) -> str | None:
-        """The plan's callsign as written ('BAW123', 'N512SR'), when it has one that can be said."""
+    def filed_callsign(self, raw: dict | None = None) -> str | None:
+        """The callsign the flight goes by as written ('BAW123', 'N512SR'): the one the pilot gave in the app, else the
+        plan's, when it has one that can be said. `raw`: the sim's state, from a caller that has it."""
         plan = self.flight.plan
-        filed = plan.callsign.strip().upper() if plan and plan.callsign else ""
-        return filed if say.filed_callsign(filed) else None
+        given = (self.last_raw if raw is None else raw).get("callsign") or ""
+        for written in (given, plan.callsign if plan and plan.callsign else ""):
+            filed = written.strip().upper()
+            if say.filed_callsign(filed):
+                return filed
+        return None
 
     def _callsign(self, raw: dict, intent: Intent | None = None) -> str:
-        """The callsign filed in the plan, an airline's flight number or not; with none filed, the aircraft's
-        registration. The plan comes first: it is what the pilot chose to fly under, and the registration is
-        whatever the aircraft file in the sim carries."""
-        filed = say.filed_callsign(self.filed_callsign())
+        """The callsign given in the app or filed in the plan, an airline's flight number or not; with neither, the
+        aircraft's registration. Those come first: they are what the pilot chose to fly under, and the registration
+        is whatever the aircraft file in the sim carries."""
+        filed = say.filed_callsign(self.filed_callsign(raw))
         if filed:
             return filed
         if raw.get("tail_number"):
@@ -1312,9 +1317,8 @@ class Engine:
         return None
 
     def _airline(self) -> str | None:
-        """The filed airline's ICAO code ('BAW' of BAW123), or None for a registration."""
-        plan = self.flight.plan
-        filed = plan.callsign.upper() if plan and plan.callsign else ""
+        """The airline's ICAO code ('BAW' of BAW123) in the callsign given or filed, or None for a registration."""
+        filed = self.filed_callsign() or ""
         return filed[:3] if say.airline_callsign(filed) else None
 
     def _airport_names(self, airport: Airport, route, exclude: str | None = None, start=None):
@@ -1848,7 +1852,7 @@ class Engine:
         with self.lock:
             self._observe(raw)
             flight, airport = self.flight, station.airport
-            if not raw.get("tail_number"):
+            if not raw.get("tail_number") and not raw.get("callsign"):
                 return None
             from .xpbridge import magnetic_variation
 

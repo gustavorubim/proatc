@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { Connection, UpdateState, View } from '../shared/protocol'
+import type { Connection, Side, UpdateState, View } from '../shared/protocol'
 
 // The only things the page can reach outside itself.
 const api = {
@@ -26,6 +26,8 @@ const api = {
   viewKey: (): Promise<string | null> => ipcRenderer.invoke('view-key'),
   /** The height the bar's contents need. */
   barHeight: (height: number): Promise<void> => ipcRenderer.invoke('bar-height', height),
+  /** A side of the bar pulled this far since it was taken hold of; null when it is let go. */
+  barSide: (side: Side, by: number | null): Promise<void> => ipcRenderer.invoke('bar-side', side, by),
   /** Whether the bar has something to type into: it leaves the keyboard with the sim otherwise. */
   barKeyboard: (wanted: boolean): Promise<void> => ipcRenderer.invoke('bar-keyboard', wanted)
 }

@@ -1,0 +1,50 @@
+// What the controllers call the flight, typed by the pilot. With none typed it is the flight plan's callsign, and with
+// no plan the registration in the aircraft's file.
+
+import { type FormEvent, useState } from 'react'
+import type { Command, EngineState } from '../../shared/protocol'
+
+interface CallsignFormProps {
+  engine: EngineState | null
+  send: (command: Command) => void
+  onClose: () => void
+}
+
+export function CallsignForm({ engine, send, onClose }: CallsignFormProps) {
+  const set = engine?.callsign_set ?? ''
+  const [callsign, setCallsign] = useState(set)
+  const give = (next: string): void => {
+    send({ cmd: 'callsign', callsign: next })
+    onClose()
+  }
+  const submit = (event: FormEvent): void => {
+    event.preventDefault()
+    if (callsign.trim()) give(callsign.trim())
+  }
+  return (
+    <form className="plan-form callsign-form" onSubmit={submit}>
+      <input
+        autoFocus
+        aria-label="Callsign"
+        placeholder="Callsign, e.g. BAW123 or N512SR"
+        maxLength={10}
+        value={callsign}
+        onChange={(event) => setCallsign(event.target.value)}
+      />
+      <div className="row">
+        {set ? (
+          <button type="button" className="link" onClick={() => give('')}>
+            use the plan’s or the aircraft’s
+          </button>
+        ) : (
+          <button type="button" className="link" onClick={onClose}>
+            cancel
+          </button>
+        )}
+        <button type="submit" className="primary" disabled={!callsign.trim()}>
+          Set
+        </button>
+      </div>
+    </form>
+  )
+}

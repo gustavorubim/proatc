@@ -6,7 +6,17 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BrowserWindow, globalShortcut, ipcMain, screen } from 'electron'
 import type { View } from '../shared/protocol'
-import { type Area, BAR_MIN_WIDTH, barPlace, isView, type Kept, readKept, withHeight } from './placement'
+import {
+  type Area,
+  BAR_MIN_WIDTH,
+  barPlace,
+  isSide,
+  isView,
+  type Kept,
+  readKept,
+  withHeight,
+  withSide
+} from './placement'
 
 /** Changes between the windows from anywhere, the sim included. Not one of X-Plane's own keys. */
 const VIEW_KEY = 'CommandOrControl+Shift+B'
@@ -42,6 +52,8 @@ export function createViews(
   }
   let bar: BrowserWindow | null = null
   let view: View = 'full'
+  /** Where the bar was when the side being pulled was taken hold of. */
+  let pulled: Area | null = null
 
   const keep = (): void => {
     if (!remember) return
@@ -117,6 +129,21 @@ export function createViews(
     const now = bar.getBounds()
     const next = withHeight(now, Math.ceil(height), areaNear(now))
     if (next.height !== now.height) place(bar, next)
+  })
+  // The bar's own sides. Windows puts the edge it resizes a window by outside what is drawn of one with no frame, and
+  // everything inside it moves the bar.
+  ipcMain.handle('bar-side', (event, side: unknown, by: unknown) => {
+    if (!bar || event.sender !== bar.webContents || !isSide(side)) return
+    if (typeof by !== 'number' || !Number.isFinite(by)) {
+      pulled = null
+      keep()
+      return
+    }
+    pulled ??= bar.getBounds()
+    const { x, width } = withSide(pulled, side, by, areaNear(pulled))
+    const now = bar.getBounds()
+    // The height is the contents' own, and can change on the way as the words wrap.
+    if (x !== now.x || width !== now.width) place(bar, { ...now, x, width })
   })
   ipcMain.handle('bar-keyboard', (event, wanted: unknown) => {
     if (process.platform !== 'win32' || !bar || event.sender !== bar.webContents) return

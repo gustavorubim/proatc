@@ -129,13 +129,19 @@ def cruise_level(said: str | int | None) -> int | None:
     return cruise
 
 
+def callsign_text(written: str) -> str:
+    """A callsign typed in the app, as it is kept: 'baw 123' -> 'BAW123'. Empty when none was typed."""
+    callsign = "".join(written.split()).upper()
+    if callsign and not (2 <= len(callsign) <= 8 and callsign.replace("-", "").isalnum() and any(c.isalpha() for c in callsign)):
+        raise PlanError("The callsign must be letters and digits, such as BAW123 or N512SR.")
+    return callsign
+
+
 def manual(
     destination: str, cruise_fl: str | int | None = None, route: str = "", origin: str | None = None, callsign: str = ""
 ) -> FlightPlan:
     destination = destination.strip().upper()
-    callsign = "".join(callsign.split()).upper()
-    if callsign and not (2 <= len(callsign) <= 8 and callsign.replace("-", "").isalnum() and any(c.isalpha() for c in callsign)):
-        raise PlanError("The callsign must be letters and digits, such as BAW123 or N512SR.")
+    callsign = callsign_text(callsign)
     if not (3 <= len(destination) <= 4 and destination.isalnum()):
         raise PlanError("The destination must be an airport code such as LFPG.")
     cruise = cruise_level(cruise_fl)

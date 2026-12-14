@@ -4,6 +4,7 @@ import { ReviewDialog } from './ReviewDialog'
 import { AirportMap } from './AirportMap'
 import logo from './assets/logo.svg'
 import { ControllerRail, ControllerTimeline } from './Controllers'
+import { CallsignForm } from './CallsignForm'
 import { FlightStrip } from './FlightStrip'
 import { controllers, formatLevel, KIND_LABEL, type Layout, rememberLayout, savedLayout } from './layout'
 import { PlanCycle, PlanWarning } from './PlanAirac'
@@ -227,7 +228,6 @@ function PlanCard({ engine, send }: { engine: EngineState | null; send: (command
   const [destination, setDestination] = useState('')
   const [cruise, setCruise] = useState('')
   const [route, setRoute] = useState('')
-  const [callsign, setCallsign] = useState('')
   const [manual, setManual] = useState(false)
   const saved = engine?.simbrief_user ?? ''
   const ready = Boolean(engine?.ready)
@@ -261,7 +261,7 @@ function PlanCard({ engine, send }: { engine: EngineState | null; send: (command
           className="plan-form"
           onSubmit={(event) => {
             event.preventDefault()
-            if (destination.trim()) send({ cmd: 'plan', destination, cruise, route, callsign })
+            if (destination.trim()) send({ cmd: 'plan', destination, cruise, route })
           }}
         >
           <input
@@ -274,11 +274,6 @@ function PlanCard({ engine, send }: { engine: EngineState | null; send: (command
             placeholder="Route, e.g. ALFAX UL9 BRAVO (optional)"
             value={route}
             onChange={(e) => setRoute(e.target.value)}
-          />
-          <input
-            placeholder="Callsign, e.g. BAW123 (optional)"
-            value={callsign}
-            onChange={(e) => setCallsign(e.target.value)}
           />
           <div className="row">
             <button type="button" className="link" onClick={() => setManual(false)}>
@@ -420,6 +415,7 @@ function ClearanceBar({ engine }: { engine: EngineState | null }) {
 /** The flight's clearances. `brief`: without what the strip across the top already has. */
 function FlightCard({ engine, send, brief }: CardProps & { brief?: boolean }) {
   const flight = engine?.flight
+  const [naming, setNaming] = useState(false)
   return (
     <section className="card">
       <div className="eyebrow">
@@ -433,12 +429,22 @@ function FlightCard({ engine, send, brief }: CardProps & { brief?: boolean }) {
             new flight
           </button>
         )}
+        <button
+          className="link"
+          title="What the controllers call you, with a flight plan or without"
+          disabled={!engine?.ready}
+          aria-expanded={naming}
+          onClick={() => setNaming(!naming)}
+        >
+          change callsign
+        </button>
       </div>
+      {naming && <CallsignForm engine={engine} send={send} onClose={() => setNaming(false)} />}
       {!brief && (
         <div className="strip">
           <div>
             <label>Callsign</label>
-            <span>{engine?.aircraft?.callsign ?? '—'}</span>
+            <span>{engine?.aircraft?.callsign || engine?.callsign_set || '—'}</span>
           </div>
           <div>
             <label>Type</label>

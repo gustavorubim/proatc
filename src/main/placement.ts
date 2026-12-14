@@ -1,7 +1,7 @@
 // Where the radio bar goes on the screen, and what is kept of the windows between runs: worked out here, apart from
 // the windows, so that it can be tested.
 
-import type { View } from '../shared/protocol'
+import type { Side, View } from '../shared/protocol'
 
 export interface Area {
   x: number
@@ -27,6 +27,10 @@ const isNumber = (value: unknown): value is number => typeof value === 'number' 
 
 export function isView(value: unknown): value is View {
   return value === 'full' || value === 'bar'
+}
+
+export function isSide(value: unknown): value is Side {
+  return value === 'left' || value === 'right'
 }
 
 /** What was kept, from the text of its file: the full window when there is none, or it cannot be read. */
@@ -61,6 +65,16 @@ export function barPlace(kept: Area | undefined, areaNear: (bar: Area) => Area, 
   if (kept) return inside(kept, areaNear(kept))
   const x = main.x + (main.width - BAR_WIDTH) / 2
   return inside({ x, y: main.y + BAR_MARGIN, width: BAR_WIDTH, height: BAR_HEIGHT }, main)
+}
+
+/** The bar with a side pulled `by` pixels to the right (to the left when negative): the other side stays where it is,
+ * and this one stops at the least width and at the edge of the screen. */
+export function withSide(bar: Area, side: Side, by: number, area: Area): Area {
+  if (side === 'right')
+    return { ...bar, width: Math.round(clamp(bar.width + by, BAR_MIN_WIDTH, area.x + area.width - bar.x)) }
+  const right = bar.x + bar.width
+  const width = Math.round(clamp(bar.width - by, BAR_MIN_WIDTH, right - area.x))
+  return { ...bar, x: right - width, width }
 }
 
 /** The bar with the height its contents need. It grows down from where it is; in the lower half of the screen it

@@ -45,7 +45,7 @@ from .airspace import CONTROLLED
 from .atis import decoded, pressure_shown, runways_in_use, uses_faa_style
 from .config import PROJECT_DIR, Config, editable_values, load_settings, private, save_settings
 from .events import failure
-from .flightplan import PlanError, fetch_simbrief, manual
+from .flightplan import PlanError, callsign_text, fetch_simbrief, manual
 from .intents import Intent
 from .mapdata import MapData, MapWorker, line_jobs, tile_jobs
 from .navdata import AirportDB, distance_nm
@@ -73,7 +73,8 @@ CLOSE_WAIT_S = 5  # a connection being cut off that does not close by then is dr
 # What a paired device may do. Everything else is the computer's: the microphone, the settings that are not
 # about ATC or voices, the key and the model, files, the sound check.
 REMOTE_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief", "tune", "chart", "simbrief",
-                             "plan", "clear_plan", "new_flight", "settings", "map_tiles", "map_lines", "map_route"))  # fmt: skip
+                             "plan", "callsign", "clear_plan", "new_flight", "settings", "map_tiles", "map_lines",
+                             "map_route"))  # fmt: skip
 REMOTE_SETTINGS = frozenset(("atc", "tts", "radio"))
 # Calls that may cost the user's OpenRouter credit: a paired device makes no more than this many a minute.
 PAID_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief"))
@@ -81,7 +82,7 @@ REMOTE_PAID_PER_MINUTE = 10  # for each paired device, however often it reconnec
 REMOTE_PAID_PER_HOUR = 120  # for all paired devices together: what they can spend of the key's credit
 # Free to the user but work for the computer (a download, a chart, a settings write): a budget for each device,
 # and the downloads and charts one at a time for all of them.
-REMOTE_BUSY_COMMANDS = frozenset(("chart", "simbrief", "tune", "settings", "plan"))
+REMOTE_BUSY_COMMANDS = frozenset(("chart", "simbrief", "tune", "settings", "plan", "callsign"))
 REMOTE_BUSY_PER_MINUTE = 30
 REMOTE_SLOW_COMMANDS = frozenset(("chart", "simbrief"))
 # Events for the computer's own window only: they name files on it.
@@ -423,6 +424,7 @@ def build_state(session: Session, db: AirportDB, failed: list | None = None) -> 
         "flight": None,
         "plan": None,
         "simbrief_user": _part(failed, "SimBrief name", lambda: load_settings().get("simbrief_user", ""), ""),
+        "callsign_set": str(getattr(getattr(session, "bridge", None), "callsign", "") or ""),
         "suggestions": [],
         "airspace": [],
         "centre": None,
@@ -465,9 +467,9 @@ def _radio(state: dict, session: Session, db: AirportDB, raw: dict):
     """The aircraft and its radios. Returns the tuned frequency and the station on it."""
     config = session.config
     state["aircraft"] = describe(raw)
-    filed = session.engine.filed_callsign() if session.ready and "callsign" in state["aircraft"] else None
+    filed = session.engine.filed_callsign(raw) if session.ready and "callsign" in state["aircraft"] else None
     if filed:
-        state["aircraft"]["callsign"] = filed  # what the controllers call it: the plan's, when it has one
+        state["aircraft"]["callsign"] = filed  # what the controllers call it
     khz, station = current_station(db, raw)
     state["radio"] = {
         "mhz": f"{khz / 1000:.3f}" if khz else None,
@@ -1007,7 +1009,7 @@ class AppServer:
             user = str(command.get("user", "")).strip()
             plan = fetch_simbrief(user)
             save_settings({"simbrief_user": user})
-            session.engine.set_plan(plan)
+            session.set_plan(plan)
             self.emit({"type": "info", "text": f"Flight plan loaded from SimBrief: {plan.origin} to {plan.destination}."})
             warning = plan_warning(session, plan)
             if warning:
@@ -1015,8 +1017,10 @@ class AppServer:
         elif name == "plan":
             plan = manual(str(command.get("destination", "")), command.get("cruise"), str(command.get("route", "")),
                           callsign=str(command.get("callsign", ""))[:12])  # fmt: skip
-            session.engine.set_plan(plan)
+            session.set_plan(plan)
             self.emit({"type": "info", "text": f"Flight plan set: destination {plan.destination}."})
+        elif name == "callsign":
+            session.set_callsign(callsign_text(str(command.get("callsign") or "")[:12]))
         elif name == "clear_plan":
             session.engine.set_plan(None)
         elif name == "new_flight":

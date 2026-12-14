@@ -11,7 +11,7 @@ export function stripCells(engine: EngineState | null): { label: string; value: 
     ? (flight.cleared_level ?? formatLevel(flight.cleared_altitude_ft))
     : undefined
   const cells: [string, string | undefined, boolean][] = [
-    ['Callsign', engine?.aircraft?.callsign, true],
+    ['Callsign', engine?.aircraft?.callsign || engine?.callsign_set, true],
     ['Type', engine?.aircraft?.aircraft_type, true],
     ['From', plan?.origin, false],
     ['To', destination, false],
