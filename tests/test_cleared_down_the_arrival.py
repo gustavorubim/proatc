@@ -29,6 +29,9 @@ ARRIVALS = [
     row(0, "DOWN1A", "STRTT"), row(1, "DOWN1A", "MIDDL", "+", "06000"), row(2, "DOWN1A", "ECHOX", " ", "04000"),
     # The same track, with no altitude in the data at the waypoint on the way.
     row(0, "HOLE1A", "STRTT"), row(1, "HOLE1A", "MIDDL"), row(2, "HOLE1A", "ECHOX", " ", "04000"),
+    # Round by a waypoint eighteen miles to the south: fifty miles to Echox where straight there is twenty-five.
+    row(0, "LOOP1A", "STRTT"), row(1, "LOOP1A", "MIDDL", "+", "06000"), row(2, "LOOP1A", "OTHER", "+", "06000"),
+    row(3, "LOOP1A", "ECHOX", " ", "04000"),
 ]  # fmt: skip
 GRID = {(51, 4): 9000, (51, 3): 9000}  # the terrain's floor, for the whole of each cell
 HERE = at(51.0, 4.25, feet=9800, heading=90)  # 25 miles before Echox, 42 from the runway
@@ -78,6 +81,22 @@ def test_with_an_altitude_missing_on_the_way_the_terrains_floor_holds(tmp_path, 
 
 def test_an_aircraft_already_below_a_waypoints_altitude_is_not_cleared_via_it(tmp_path, faa):
     _, _, reply = arrive(tmp_path, raw=at(51.0, 4.25, feet=5500, heading=90))
+    assert "descend via" not in reply.text
+
+
+def test_not_where_the_way_down_is_steeper_than_a_jet_descends(tmp_path, faa):
+    # Grenoble: cleared down the arrival to 7,000 ft by Riptu, from 15,000 ft and less than a mile before it.
+    engine, _, _ = arrive(tmp_path)
+    airport, arrival = engine.db.airport("LFXX"), engine.flight.arrival
+    published = lambda raw: ifr._published_to(engine, airport, arrival, raw, FIXES["ECHOX"][0])  # noqa: E731
+    assert published(at(51.0, 4.25, feet=12000, heading=90)) == 4000  # 8,000 ft in 25 miles
+    assert published(at(51.0, 4.25, feet=12600, heading=90)) is None
+    assert published(at(51.0, 4.8, feet=6000, heading=90)) is None  # 2,000 ft in four
+
+
+def test_not_the_long_way_round(tmp_path, faa):
+    # Guadalajara's arrival goes round the arc of a point merge: 155 miles to the fix, where it is 64 straight there.
+    _, _, reply = arrive(tmp_path, "LOOP1A")
     assert "descend via" not in reply.text
 
 
@@ -161,3 +180,19 @@ def test_the_model_pilot_comes_down_the_published_altitudes():
     # 7,000 ft 17 miles from the runway, two thousand feet above the glide path there. Here the top alone would allow
     # 11,700 ft 29 miles out.
     assert 7900 < feet(4.6, 12000, upper=9000) < 9000
+
+
+def test_the_level_of_a_descend_via_is_checked_at_the_fix_it_is_for():
+    # "Descend via the arrival, altitude four thousand feet" ten miles before a waypoint at 10,000 ft or above: the
+    # 4,000 ft is for the fix at the end, and was reported as below the minimum where the aircraft is.
+    def check(feet: float) -> tuple[list, list]:
+        found = []
+        pilot = SimpleNamespace(windows=[((51.0, 4.6), 10000, None), ((51.0, 4.9), 4000, None)],
+                                problem=lambda kind, detail: found.append(kind))  # fmt: skip
+        flights.GateToGate._check_level_at_fix(pilot, feet, "")
+        return found, pilot.windows
+
+    assert check(4000)[0] == []
+    assert check(3000)[0] == ["cleared below the minimum safe altitude"]
+    # A level above the chart's (the approach's own altitude at the fix) is the one flown to.
+    assert check(5000) == ([], [((51.0, 4.6), 10000, None), ((51.0, 4.9), 5000, None)])

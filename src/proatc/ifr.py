@@ -127,6 +127,10 @@ PROFILE_CROSS_NM = 1.5  # this near the centreline, inside the joining point, is
 LONG_FINAL_NM = 25  # on the centreline and on the glide path this far out, the aircraft is on its final approach
 REPORTED_CROSS_NM = 2.0  # a pilot who reports established this near the centreline, flying in along it, is believed
 PROFILE_MARGIN_FT = 300  # below a three degree path by more than this is low, cleared for the approach or not
+# Down the arrival to the approach's first fix at most this much further than straight there. The arrivals that lead on
+# to it add 8 miles or less; those that go round a trombone or a point merge (Milan, Venice, Guadalajara) add 30 to 90,
+# and a controller takes the aircraft off those.
+ROUNDABOUT_NM = 15
 IAF_FT_PER_NM = 400  # a little over three degrees: the steepest an approach from its initial fix is given
 MSA_RADIUS_NM = 25  # a minimum sector altitude covers this far from the airport
 WAY_IN_EVERY_NM = 2.5  # the ways an aircraft may be taken to the runway are looked at this often along them
@@ -1773,8 +1777,9 @@ def _initial_fix(engine, airport, arrival, raw, position, floor: float = 0):
 
 def _published_to(engine, airport: Airport, arrival: Arrival, raw: dict, where: tuple[float, float]) -> int | None:
     """The altitude the arrival publishes at `where`, an initial fix on it, for an aircraft flying the arrival that can
-    come down its published altitudes all the way there: one at every waypoint ahead, none of them above the aircraft.
-    Else None, and the aircraft is kept to the floor of the terrain below.
+    come down its published altitudes all the way there: one at every waypoint ahead, none of them above the aircraft,
+    no steeper than a jet descends, and not the long way round (`ROUNDABOUT_NM`). Else None, and the aircraft is kept
+    to the floor of the terrain below.
 
     That floor is the highest ground of a whole grid cell, and the arrival is drawn between the mountains. Reno's
     TARVR2 allows 11,000 ft by SPOON, where the I L S begins; the grid there gives 13,300, and arrivals held at it to
@@ -1789,12 +1794,16 @@ def _published_to(engine, airport: Airport, arrival: Arrival, raw: dict, where: 
     at_fix = next((index for index, point in enumerate(ahead[1]) if distance_nm(*point, *where) < 1.0), None) if ahead else None
     if at_fix is None:
         return None
-    lowest = None
+    lowest, miles, last = None, 0.0, (raw["lat"], raw["lon"])
     for point in ahead[1][: at_fix + 1]:
+        miles += distance_nm(*last, *point)
+        last = point
         lowest = restrictions.floor_at_ft(engine, star, airport, _star_runway(engine), route_fixes(plan.route), point)
         if lowest is None or lowest > _feet(raw) + 200:
             return None
-    return lowest
+    if miles > distance_nm(raw["lat"], raw["lon"], *where) + ROUNDABOUT_NM:
+        return None
+    return lowest if _feet(raw) - lowest <= miles * restrictions.STEEPEST_FT_PER_NM else None
 
 
 def _floor_to_fix(engine, airport: Airport, raw: dict, safe: float) -> float:

@@ -857,7 +857,10 @@ class GateToGate:
         if not plane.on_ground:
             self._approach_words(station, text)
         if "altitude" in expect:
-            self._check_altitude(float(expect["altitude"]), text)
+            if self.windows and "descend via the" in text:
+                self._check_level_at_fix(float(expect["altitude"]), text)
+            else:
+                self._check_altitude(float(expect["altitude"]), text)
             given, held = float(expect["altitude"]), self.cleared if self.cleared is not None else plane.feet
             if not plane.on_ground and self.engine.flight.has_been_airborne and given < min(held, plane.feet) - 100:
                 self.descents.append((station.kind, plane.feet, given, held, self.t))
@@ -1022,6 +1025,14 @@ class GateToGate:
                 floor = min(floor, published) if published is not None else floor
         if feet < floor - 100:
             self.problem("cleared below the minimum safe altitude", f"{feet:,.0f} ft where the minimum is {floor:,.0f}: {text}")
+
+    def _check_level_at_fix(self, feet: float, text: str) -> None:
+        """The level said with "descend via the arrival" is for the fix the approach begins at: not below what the chart
+        has there. The altitudes before it hold until then, and are checked as each waypoint is passed."""
+        point, lower, upper = self.windows[-1]
+        if lower is not None and feet < lower - 100:
+            self.problem("cleared below the minimum safe altitude", f"{feet:,.0f} ft where the chart has {lower:,.0f}: {text}")
+        self.windows[-1] = (point, max(lower or 0.0, feet), None if upper is None else max(upper, feet))
 
     def _check_intercept(self, heading: float) -> None:
         """An intercept must join final with room to settle, and not far above the glide path."""
@@ -1404,7 +1415,11 @@ class GateToGate:
                 passed = value.pop(0)
                 self.past_iaf = self.past_iaf or (mode == "procedure" and (not self.windows or passed == self.iaf))
                 if self.windows and passed == self.windows[0][0]:
-                    _, _, upper = self.windows.pop(0)
+                    _, lower, upper = self.windows.pop(0)
+                    if lower is not None and plane.feet < lower - 300:
+                        self.problem(
+                            "too low for the arrival's altitudes", f"{plane.feet:,.0f} ft where it asks for {lower:,.0f}"
+                        )
                     if (
                         upper is not None and plane.feet > upper + restrictions.LATE_FT + WAYPOINT_NM * 300
                     ):  # passed that far before it
