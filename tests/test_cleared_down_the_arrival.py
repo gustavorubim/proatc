@@ -144,10 +144,20 @@ def test_the_level_not_said_in_a_descend_via_is_not_held_against_the_controller(
 
 
 def test_the_model_pilot_comes_down_the_published_altitudes():
-    pilot = SimpleNamespace(windows=[((51.0, 4.6), 6000, None), ((51.0, 4.9), 4000, 4000)])
-    feet = lambda lon, now: flights.GateToGate._published_feet(  # noqa: E731
-        SimpleNamespace(windows=pilot.windows, plane=SimpleNamespace(lat=51.0, lon=lon, feet=now))
-    )
+    def feet(lon: float, now: float, upper: int | None = 4000) -> float:
+        fix = (51.0, 4.9)
+        return flights.GateToGate._published_feet(
+            SimpleNamespace(
+                windows=[((51.0, 4.6), 6000, None), (fix, 4000, upper)], jet=False, destination=SimpleNamespace(elev_ft=100),
+                lateral=("procedure", [(51.0, 4.6), fix]), _final=lambda: ((51.0, 5.37), 90.0),
+                plane=SimpleNamespace(lat=51.0, lon=lon, feet=now, knots=250.0),
+            )
+        )  # fmt: skip
+
     assert feet(4.25, 9800) == 9800  # 25 miles before Echox: the path down to it has not begun
-    assert 6300 < feet(4.58, 9000) == feet(4.58, 8000) < 7300  # on a path of 300 ft a mile to 4,000 ft at Echox
+    assert 6300 < feet(4.55, 9000) == feet(4.55, 8000) < 8000  # on a path of 300 ft a mile to 4,000 ft at Echox
     assert feet(4.59, 6100) == 6100 and feet(4.59, 5800) == 5800  # and not below what the waypoint before asks for
+    # A window is crossed where the path back from the runway meets it, not at its top: San Jose's arrivals allow
+    # 7,000 ft 17 miles from the runway, two thousand feet above the glide path there. Here the top alone would allow
+    # 11,700 ft 29 miles out.
+    assert 7900 < feet(4.6, 12000, upper=9000) < 9000

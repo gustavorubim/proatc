@@ -971,16 +971,24 @@ class GateToGate:
         return before
 
     def _published_feet(self) -> float:
-        """Coming down the arrival at its own altitudes: as high as each waypoint ahead allows on a path of 300 ft a
-        mile, and never below what one ahead asks for."""
+        """Coming down the arrival at its own altitudes: on a path worked out back from the runway, as a flight
+        management computer does, no higher than each waypoint ahead allows and no lower than one asks for."""
         plane, miles, last = self.plane, 0.0, (self.plane.lat, self.plane.lon)
+        above = plane.feet - self.destination.elev_ft
+        rate = jet_descent_fpm(above) if self.jet else DESCENT_FPM
+        # What the aircraft comes down at with its speed, a little in hand, and no steeper than a glide path.
+        slope = min(300.0, 0.9 * rate / max(plane.knots / 60, 1.0))
         highest, floor = plane.feet, 0.0
         for point, lower, upper in self.windows:
             miles += distance_nm(*last, *point)
             last = point
             floor = max(floor, lower or 0.0)
             if upper is not None:
-                highest = min(highest, upper + max(miles - WAYPOINT_NM, 0.0) * 300)
+                highest = min(highest, upper + max(miles - WAYPOINT_NM, 0.0) * slope)
+        after = [*self.lateral[1], self._final()[0]]
+        after = after[after.index(last) :] if last in after else after
+        to_run = miles + sum(distance_nm(*a, *b) for a, b in zip(after, after[1:]))
+        highest = min(highest, self.destination.elev_ft + 50 + to_run * slope)
         return max(highest, min(floor, plane.feet))
 
     def _check_altitude(self, feet: float, text: str) -> None:
