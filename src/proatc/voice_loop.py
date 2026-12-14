@@ -27,7 +27,7 @@ from .atis import AtisBook, forget_observed, real_summary
 from .audio_io import MIC_RATE, Player, Recorder
 from .centers import CenterIndex
 from .clock import REAL, Clock
-from .config import PROJECT_DIR, Config, _apply, env_value, openrouter_key, save_overrides, validate
+from .config import PROJECT_DIR, Config, _apply, env_value, load_settings, openrouter_key, save_overrides, save_settings, validate
 from .datalink import Datalink
 from .datalink import Service as DatalinkService
 from .datis import RealAtis
@@ -42,6 +42,7 @@ from .llm import Controller, LlmError
 from .metar import MetarStore
 from .navdata import AirportDB
 from .navfix import open_navfix
+from .phraseology import filed_callsign
 from .procedures import NavaidNames, route_fixes
 from .ptt import PushToTalk
 from .radio import AtisBroadcaster, SecondRadio, SimClock, briefing, current_station, observe, station_voice, transmit
@@ -286,6 +287,7 @@ class Session:
             emit({"type": "status", "text": "No OPENROUTER_API_KEY found: echo mode, the controller will read your words back."})
 
         self.bridge = XPBridge(config.sim.host, config.sim.port)
+        self.bridge.callsign = str(load_settings().get("callsign") or "")
         self.bridge.start()
         if self.bridge.wait_for_data(4):
             emit({"type": "status", "text": f"Connected to X-Plane. Aircraft: {describe(self.bridge.snapshot())}"})
@@ -532,6 +534,19 @@ class Session:
         """The flight number the user flies under: the real flight of that number is not other traffic."""
         plan = self.engine.flight.plan if getattr(self, "engine", None) else None
         return (plan.callsign,) if plan is not None and getattr(plan, "callsign", None) else ()
+
+    def set_callsign(self, callsign: str) -> None:
+        """Fly under this callsign from now on, in this flight and the next ones, with a plan or without. Empty: the
+        plan's, or the aircraft's registration."""
+        self.bridge.callsign = callsign
+        save_settings({"callsign": callsign})
+
+    def set_plan(self, plan) -> None:
+        """A plan given in the app. Its callsign, when it has one, takes the place of one typed before: the last one
+        given counts."""
+        self.engine.set_plan(plan)
+        if filed_callsign(plan.callsign) and getattr(self.bridge, "callsign", ""):
+            self.set_callsign("")
 
     def _use_voice_engine(self, name: str) -> None:
         """Change the voice engine now. If the new one cannot be loaded, the one in use stays."""
@@ -1160,8 +1175,8 @@ def _respond(transcript, source, intent, started, config, bridge, db, book, tts,
     raw = bridge.snapshot() if bridge.connected else {}
     context = dict(describe(raw))
     if engine is not None and "callsign_spoken" in context:
-        # The language model is given the callsign the controllers use: the plan's when it has one.
-        context["callsign"] = engine.filed_callsign() or context["callsign"]
+        # The language model is given the callsign the controllers use: the one given in the app, or the plan's.
+        context["callsign"] = engine.filed_callsign(raw) or context["callsign"]
         context["callsign_spoken"] = engine._callsign(raw)
     station_key = "free"
     station = issue = None

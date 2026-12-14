@@ -615,6 +615,10 @@ input:focus {
   float: right;
 }
 
+.eyebrow .link + .link {
+  margin-right: 12px;
+}
+
 button.link {
   background: none;
   border: 0;
@@ -683,6 +687,10 @@ button.link:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.callsign-form {
+  margin-bottom: 10px;
 }
 
 .plan-form .row {
@@ -2343,6 +2351,48 @@ a.button {
 .bar button,
 .bar input {
   -webkit-app-region: no-drag;
+}
+
+/* The bar is pulled wider or narrower by its sides. They lie in its padding and cover no button. */
+.bar-side {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: ew-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.bar-side-left {
+  left: 0;
+}
+
+.bar-side-right {
+  right: 0;
+}
+
+.bar-side::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 10px);
+  left: 2px;
+  width: 3px;
+  height: 20px;
+  border-radius: 2px;
+  background: var(--muted);
+  opacity: 0.6;
+}
+
+.bar-side-right::after {
+  left: auto;
+  right: 2px;
+}
+
+.bar-side:hover::after,
+.bar-side:active::after {
+  background: var(--accent);
+  opacity: 1;
 }
 
 .bar-radio {

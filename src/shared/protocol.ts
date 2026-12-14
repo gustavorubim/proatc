@@ -3,6 +3,9 @@
 /** The app's windows: the full one, or the radio bar, a small one that stays above the sim. */
 export type View = 'full' | 'bar'
 
+/** A side of the radio bar, pulled to change its width. */
+export type Side = 'left' | 'right'
+
 export interface Suggestion {
   label: string
   text: string
@@ -370,6 +373,8 @@ export interface EngineState {
   /** With real-world traffic on: the aircraft around, for the traffic map. */
   traffic?: TrafficView | null
   simbrief_user: string
+  /** The callsign given in the app, when it is the one in use; empty otherwise. */
+  callsign_set?: string
   settings: {
     values: {
       audio: { input_device: number | null; output_device: number | null }
@@ -509,6 +514,8 @@ export type Command =
   | { cmd: 'simbrief'; user: string }
   /** `callsign`: what the controllers call the flight; empty for the aircraft's registration. */
   | { cmd: 'plan'; destination: string; cruise: string; route: string; callsign?: string }
+  /** What the controllers call the flight from now on, with a plan or without; empty for the plan's or the aircraft's. */
+  | { cmd: 'callsign'; callsign: string }
   | { cmd: 'clear_plan' }
   | { cmd: 'tune'; mhz: string; radio?: 'other' }
   | { cmd: 'settings'; changes: Record<string, Record<string, unknown>> }

@@ -248,7 +248,7 @@ def callsigns(events: list[dict]) -> list[str]:
     for event in events:
         raw = (event.get("context") or {}).get("raw") or {}
         plan = event.get("plan") if event.get("type") == "plan" else None
-        for written in (raw.get("tail_number"), (plan or {}).get("callsign")):
+        for written in (raw.get("tail_number"), raw.get("callsign"), (plan or {}).get("callsign")):
             if not written or not str(written).strip():
                 continue
             written = str(written).strip()

@@ -47,11 +47,17 @@ Windows is the system Pro ATC is developed and flown on. The Mac and Linux versi
 
 The window comes in two layouts, and both show the same things. "Panels" is the picture at the top of this page: the tuned frequency, your flight, the plan and the airport on the left, the conversation beside them, and the controllers of your flight across the top. "Flight strip", here, shows the flight as a controller's strip, with the runway to hold short of or an emergency at its head, and the controllers you have spoken to, the one you are with and the one you were told to call next down the right. Choose under Settings > Window. The choice is kept on each device, so a tablet beside you can use one and the computer the other.
 
+## The callsign
+
+![The Flight card with the callsign being typed, and after it is set](docs/callsign.png)
+
+The controllers use the callsign of the flight plan and, with none filed, the registration in the aircraft's file. To fly under another one, press "change callsign" on the Flight card and type it: an airline's flight number (BAW123 is spoken "Speedbird one two three") or a registration (N512SR). It needs no flight plan and no change to the aircraft's files, and it is kept for the next flights. "Use the plan's or the aircraft's", in the same place, goes back, and so does loading a flight plan that has a callsign of its own.
+
 ## The radio bar
 
 ![The radio bar: the tuned frequency, the last thing the controller said, and a button for each call](docs/radio-bar.png)
 
-A cut-down window for flying: the tuned frequency, the last thing the controller said, the talk button, and a button for each call that can be made now. It has no title bar, stays above other windows, and is only as high as what it shows. Drag it by any part that is not a button, and drag its sides to make it wider or narrower.
+A cut-down window for flying: the tuned frequency, the last thing the controller said, the talk button, and a button for each call that can be made now. It has no title bar, stays above other windows, and is only as high as what it shows. Drag it by any part that is not a button, and pull the grip at its left or right side to make it wider or narrower.
 
 **Ctrl+Shift+B** (Cmd+Shift+B on a Mac) changes between the bar and the full window, from inside the sim too. So do "Radio bar" at the top of the full window and the arrows at the right end of the bar. It is the same flight in both: nothing is lost by changing. On Windows, clicking the bar leaves the keyboard with X-Plane. The window shown last, and the place of the bar, are kept for the next start.
 
@@ -59,7 +65,7 @@ Made narrow, it puts the frequency above the text:
 
 ![The radio bar made narrow](docs/radio-bar-narrow.png)
 
-The bar has not been tried yet over X-Plane in full screen. If the sim covers it there, run the sim in a window.
+Over X-Plane in full screen, the bar has been reported to open but to take the sim back to a window. If that happens, run the sim in a window.
 
 ## Real-world traffic
 
