@@ -952,6 +952,10 @@ class GateToGate:
         star = engine.flight.star_procedure
         if self.lateral[0] == "route":
             self._arrival_to_the_runway()  # the runway may have been given with this very clearance
+            if not any(distance_nm(*point, *fix) < 1.0 for point in self.lateral[1]):
+                # Told the runway before the arrival's first waypoint, when its new part could not be laid yet.
+                self.star_seen = None
+                self._arrival_to_the_runway()
         route = list(self.lateral[1]) if self.lateral[0] == "route" else []
         at_fix = next((index for index, point in enumerate(route) if distance_nm(*point, *fix) < 1.0), None)
         legs = star.chain("STAR", self.approach_runway, plan.route or []) if star and plan else []
