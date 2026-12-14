@@ -62,7 +62,8 @@ class ReplyWatch:
         now = self.engine.flight
         if now.squawk != squawk:
             self._changed("the squawk changed without being said", squawk, now.squawk, text, [say.digits(now.squawk or "")])
-        if now.cleared_ft != level:
+        # "Descend via the arrival" says no level under the FAA: the altitudes are the arrival's own.
+        if now.cleared_ft != level and not (now.via_arrival and "descend via the" in text):
             self._changed(
                 "the cleared level changed without being said", level, now.cleared_ft, text, self._levels(now.cleared_ft)
             )
