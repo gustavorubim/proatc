@@ -127,6 +127,10 @@ PROFILE_CROSS_NM = 1.5  # this near the centreline, inside the joining point, is
 LONG_FINAL_NM = 25  # on the centreline and on the glide path this far out, the aircraft is on its final approach
 REPORTED_CROSS_NM = 2.0  # a pilot who reports established this near the centreline, flying in along it, is believed
 PROFILE_MARGIN_FT = 300  # below a three degree path by more than this is low, cleared for the approach or not
+# Down the arrival to the approach's first fix at most this much further than straight there. The arrivals that lead on
+# to it add 8 miles or less; those that go round a trombone or a point merge (Milan, Venice, Guadalajara) add 30 to 90,
+# and a controller takes the aircraft off those.
+ROUNDABOUT_NM = 15
 IAF_FT_PER_NM = 400  # a little over three degrees: the steepest an approach from its initial fix is given
 MSA_RADIUS_NM = 25  # a minimum sector altitude covers this far from the airport
 WAY_IN_EVERY_NM = 2.5  # the ways an aircraft may be taken to the runway are looked at this often along them
@@ -1268,7 +1272,7 @@ def _published_floor_ft(engine, airport: Airport, raw: dict) -> int | None:
     found = points_ahead(engine.flight.star_path, raw["lat"], raw["lon"]) if "lat" in raw and plan and star else None
     if not found or not found[1]:
         return None
-    return restrictions.floor_at_ft(engine, star, airport, plan.arrival_runway, route_fixes(plan.route), found[1][0])
+    return restrictions.floor_at_ft(engine, star, airport, _star_runway(engine), route_fixes(plan.route), found[1][0])
 
 
 def _arrival_ahead(engine, arrival: Arrival, airport: Airport, raw: dict) -> ArrivalAhead | None:
@@ -1346,7 +1350,7 @@ def _plan(
     if stage in (None, "descend"):
         found = _initial_fix(engine, airport, arrival, raw, position, _floor_to_fix(engine, airport, raw, safe))
         if found:
-            direct = arrival.procedure.kind in PROCEDURAL_KINDS or not _star(engine, airport)
+            direct = (arrival.procedure.kind in PROCEDURAL_KINDS and not found[3]) or not _star(engine, airport)
             return _plan_via(engine, arrival, airport, raw, found[0], found[2], direct)
     if star is not None:
         plan = star.plan
@@ -1371,6 +1375,14 @@ def _plan_via(engine, arrival: Arrival, airport: Airport, raw: dict, fix: str, w
         published = published[1:]  # the fix itself: the route ends there
     plan = arrivalplan.via_fix(arrival.flown, route, published, arrival.threshold, arrival.final_nm, direct)
     return replace(plan, made_at=engine.now())
+
+
+def _star_runway(engine) -> str | None:
+    """The runway the arrival is flown to: the one approach gave, once it has, else the flight plan's. An arrival's
+    altitudes are published for each runway's part of it: read for a plan that names no runway, Denver's LONGZ4 to
+    16R was looked up on its part for runway 7, whose waypoints are elsewhere."""
+    plan = engine.flight.plan
+    return engine.flight.star_runway or (plan.arrival_runway if plan else None)
 
 
 def _star_to_runway(engine, airport: Airport, runway: str) -> None:
@@ -1434,8 +1446,9 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
         return _reply(engine, f"{callsign}, {lead}{text}", event="no_approach")
     _refit_final(engine, arrival, airport, raw)
     safe = _safe_ft(engine, airport, raw, arrival.threshold, arrival.course_true)
+    held = _off_the_descend_via(engine, airport, raw, safe)
     if arrival.stage in (None, "descend") and position.distance_nm <= PROCEDURE_WITHIN_NM:
-        procedural = _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe, faa)
+        procedural = _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe, faa, held)
         if procedural:
             return procedural
     # Another aircraft on final where this one would turn in: the downwind leg runs on.
@@ -1602,6 +1615,9 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
             text += f", {engine._pressure(issue, faa)[0]}"
         parts.append(text)
         expect["altitude"] = vector.altitude_ft
+    elif held is not None:
+        parts.append(_hold_level(engine, airport, feet, held, faa))
+        expect["altitude"] = held
     to_run = on_star if on_star is not None else miles_to_run(position, arrival.final_nm, vector.stage)
     speed = _speed(arrival, vector.stage, raw, faa, to_run, feet - airport.elev_ft)
     if vector.stage == "intercept":
@@ -1626,6 +1642,29 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     if not parts:
         return None
     return _reply(engine, f"{callsign}, {lead}{', '.join(parts)}", expect)
+
+
+def _off_the_descend_via(engine, airport: Airport, raw: dict, safe: float) -> int | None:
+    """The level to keep for an aircraft that was coming down its arrival's own altitudes to the approach and is taken
+    off it (vectors asked for, another approach, another runway); None for any other. The level it was cleared down
+    to is good on the arrival's track only: off it, the terrain's floor counts again, and the aircraft keeps its
+    altitude, or climbs to that floor."""
+    flight = engine.flight
+    if flight.via_to_ft is None:
+        return None
+    ended, flight.via_to_ft = flight.cleared_ft == flight.via_to_ft, None  # any other level was given since
+    if not ended:
+        return None
+    held = int(math.ceil(max(_feet(raw), _floor_to_fix(engine, airport, raw, safe)) / 100) * 100)
+    flight.cleared_ft, flight.via_arrival, flight.descent_discretion, flight.arrival.stage = held, False, False, None
+    return held
+
+
+def _hold_level(engine, airport: Airport, feet: float, level_ft: int, faa: bool) -> str:
+    level = say.level(level_ft, _transition_ft(engine, airport.ident, faa), faa)
+    if level_ft <= feet + 300:
+        return f"maintain {level}"
+    return f"climb and maintain {level}" if faa else f"climb {level}"
 
 
 def _on_arrival(engine, raw) -> bool:
@@ -1684,10 +1723,12 @@ def _track_nm(points: list[tuple[float, float]], threshold: tuple[float, float])
 
 
 def _initial_fix(engine, airport, arrival, raw, position, floor: float = 0):
-    """(fix, crossing altitude, position) of the published initial approach fix that suits where the aircraft is:
-    one it can get down from to the runway, given the floor it must be held at until the fix. The one the flight's
-    arrival leads to comes first, as a controller clears it: the arrival and the approach's transitions are
-    published to meet there. That one may lie beyond the runway: its published legs curve round onto final."""
+    """(fix, crossing altitude, position, whether down the arrival) of the published initial approach fix that suits
+    where the aircraft is: one it can get down from to the runway, given the floor it must be held at until the fix.
+    The one the flight's arrival leads to comes first, as a controller clears it: the arrival and the approach's
+    transitions are published to meet there. That one may lie beyond the runway: its published legs curve round onto
+    final. Where the floor is above the fix's own altitude and the arrival publishes the altitudes all the way to it,
+    the aircraft comes down those instead (`_published_to`)."""
     approach = arrival.procedure
     if not approach or not engine.navfix:
         return None
@@ -1712,21 +1753,57 @@ def _initial_fix(engine, airport, arrival, raw, position, floor: float = 0):
         if out < 5 or position.distance_nm < out - 3:
             continue  # too close in to be a way in, or already behind the aircraft
         joined = fix in on_arrival
+        held, crossing = floor, altitude
+        if joined and floor > (altitude or arrival.platform_ft):
+            published = _published_to(engine, airport, arrival, raw, where)
+            if published is not None:
+                held, crossing = 0, max(altitude or arrival.platform_ft, published)
         if not procedural:
             # Down to the fix on the arrival at no more than the steeper quarter of real jet descents: at 400 ft a mile,
             # Cleveland's TRYBE4 was cleared from 15,000 ft 44 miles out, and the aircraft came to final 700 ft high.
-            down = _feet(raw) - max(altitude or arrival.platform_ft, floor)
+            down = _feet(raw) - max(crossing or arrival.platform_ft, held)
             if not joined or down > distance_nm(raw["lat"], raw["lon"], *where) * restrictions.STEEPEST_FT_PER_NM:
                 continue
         if not joined and locate(*where, arrival.threshold, arrival.course_true).along_nm < 3:
             continue  # beyond the runway, with no arrival leading there: the long way round, over the airport
         track = _track_nm(procedure_points(engine, approach, fix, airport), arrival.threshold) if joined else out
-        if max(altitude or arrival.platform_ft, floor) - airport.elev_ft > max(out, track) * IAF_FT_PER_NM:
+        if max(crossing or arrival.platform_ft, held) - airport.elev_ft > max(out, track) * IAF_FT_PER_NM:
             continue  # held at the sector altitude to the fix, the flight could not get down from it in time
         miles = distance_nm(raw["lat"], raw["lon"], *where)
         if best is None or (not joined, miles) < best[0]:
-            best = ((not joined, miles), fix, altitude, where)
+            best = ((not joined, miles), fix, crossing, where, held != floor)
     return best[1:] if best else None
+
+
+def _published_to(engine, airport: Airport, arrival: Arrival, raw: dict, where: tuple[float, float]) -> int | None:
+    """The altitude the arrival publishes at `where`, an initial fix on it, for an aircraft flying the arrival that can
+    come down its published altitudes all the way there: one at every waypoint ahead, none of them above the aircraft,
+    no steeper than a jet descends, and not the long way round (`ROUNDABOUT_NM`). Else None, and the aircraft is kept
+    to the floor of the terrain below.
+
+    That floor is the highest ground of a whole grid cell, and the arrival is drawn between the mountains. Reno's
+    TARVR2 allows 11,000 ft by SPOON, where the I L S begins; the grid there gives 13,300, and arrivals held at it to
+    the fix came to final well above the glide path. Real ones cross SPOON at 11,000. A waypoint with no altitude in
+    the data may have one on the chart, so it ends the search."""
+    flight, plan, star = engine.flight, engine.flight.plan, _star(engine, airport)
+    if not star or not plan or arrival.vectored or arrival.go_arounds or arrival.heading is not None:
+        return None
+    if flight.heading_assigned or flight.deviating or flight.emergency:
+        return None
+    ahead = points_ahead(flight.star_path, raw["lat"], raw["lon"])
+    at_fix = next((index for index, point in enumerate(ahead[1]) if distance_nm(*point, *where) < 1.0), None) if ahead else None
+    if at_fix is None:
+        return None
+    lowest, miles, last = None, 0.0, (raw["lat"], raw["lon"])
+    for point in ahead[1][: at_fix + 1]:
+        miles += distance_nm(*last, *point)
+        last = point
+        lowest = restrictions.floor_at_ft(engine, star, airport, _star_runway(engine), route_fixes(plan.route), point)
+        if lowest is None or lowest > _feet(raw) + 200:
+            return None
+    if miles > distance_nm(raw["lat"], raw["lon"], *where) + ROUNDABOUT_NM:
+        return None
+    return lowest if _feet(raw) - lowest <= miles * restrictions.STEEPEST_FT_PER_NM else None
 
 
 def _floor_to_fix(engine, airport: Airport, raw: dict, safe: float) -> float:
@@ -1740,20 +1817,24 @@ def _floor_to_fix(engine, airport: Airport, raw: dict, safe: float) -> float:
     )
 
 
-def _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe, faa):
-    """An R NAV approach is not vectored: direct to its initial approach fix, and cleared for the procedure."""
+def _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe, faa, held: int | None = None):
+    """An R NAV approach is not vectored: direct to its initial approach fix, and cleared for the procedure. `held`:
+    the level an aircraft taken off a "descend via" has to be told (`_off_the_descend_via`)."""
     flight, arrival, airport = engine.flight, engine.flight.arrival, station.airport
     floor = _floor_to_fix(engine, airport, raw, safe)
     found = _initial_fix(engine, airport, arrival, raw, position, floor)
     if not found:
         return None
-    fix, crossing_ft, where = found
+    fix, crossing_ft, where, down_star = found
     word = _fix_word(engine, fix, *where)
-    # An I L S joined from the arrival: the flight stays on the arrival, which ends at the fix. Any other is direct.
-    star = _star(engine, airport) if arrival.procedure.kind not in PROCEDURAL_KINDS else None
+    # An I L S joined from the arrival: the flight stays on the arrival, which ends at the fix. So does any approach
+    # reached down the arrival's own altitudes. Any other is direct.
+    star = _star(engine, airport) if down_star or arrival.procedure.kind not in PROCEDURAL_KINDS else None
     arrival.stage, arrival.via, arrival.heading, flight.direct_to = "procedure", fix, None, None if star else fix
     flight.heading_assigned = None
     arrival.plan = _plan_via(engine, arrival, airport, raw, fix, where, direct=not star)
+    if down_star:
+        return _down_the_arrival(engine, issue, raw, callsign, lead, star, crossing_ft, word, faa)
     altitude = max(crossing_ft or arrival.platform_ft, int(math.ceil(floor / 100) * 100))
     if star:
         parts = [f"continue on the {spoken_name(star, engine.navaids, airport.lat, airport.lon)} arrival"]
@@ -1770,8 +1851,32 @@ def _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe
             text += f", {engine._pressure(issue, faa)[0]}"
         parts.append(text)
         expect["altitude"] = altitude
+    elif held is not None:
+        parts.append(_hold_level(engine, airport, _feet(raw), held, faa))
+        expect["altitude"] = held
     parts.append(f"cleared {arrival.words()} via {word}")
     parts.append("report established")
+    if not arrival.approach_runway:
+        expect["runway"] = arrival.runway
+    return _reply(engine, f"{callsign}, {lead}{', '.join(parts)}", expect)
+
+
+def _down_the_arrival(engine, issue, raw, callsign, lead, star, bottom_ft: int, word: str, faa: bool):
+    """'Descend via the Tarvr two arrival, cleared I L S approach runway three five left via Spoon': down the
+    arrival's published altitudes to the fix the approach begins at, and the approach from there. The altitudes on
+    the way are the pilot's to meet. As in `_descend_via`, the level is said too elsewhere than under the FAA."""
+    flight, arrival = engine.flight, engine.flight.arrival
+    airport = engine.db.airport(arrival.airport)
+    flight.cleared_ft, flight.descent_given, flight.descent_discretion, flight.via_arrival = bottom_ft, True, True, True
+    flight.star, flight.via_to_ft = star.name, bottom_ft
+    transition = _transition_ft(engine, airport.ident, faa)
+    text = f"descend via the {spoken_name(star, engine.navaids, airport.lat, airport.lon)} arrival"
+    expect: dict = {"via": star.name} if faa else {"altitude": bottom_ft}
+    parts = [text if faa else f"{text}, {say.level(bottom_ft, transition, faa)}"]
+    if bottom_ft <= transition and not arrival.qnh_given and issue:
+        arrival.qnh_given = True
+        parts.append(engine._pressure(issue, faa)[0])
+    parts += [f"cleared {arrival.words()} via {word}", "report established"]
     if not arrival.approach_runway:
         expect["runway"] = arrival.runway
     return _reply(engine, f"{callsign}, {lead}{', '.join(parts)}", expect)
@@ -2571,6 +2676,16 @@ def _flying_procedure(engine, arrival: Arrival, raw: dict) -> bool:
     return arrival.via_reached
 
 
+def _published_to_run_nm(engine, arrival: Arrival, airport: Airport, raw: dict) -> float:
+    """The miles still to fly along the published legs of an approach flown from its initial fix; 0 for any other, and
+    off those legs. Where they curve round onto final, the runway is nearer than it is along them: on Palm Springs's
+    R NAV Y to 31L an aircraft is eight miles out at 5,000 ft, as published, with twelve to fly."""
+    if arrival.stage != "procedure" or not arrival.via:
+        return 0.0
+    ahead = points_ahead(procedure_points(engine, arrival.procedure, arrival.via, airport), raw["lat"], raw["lon"])
+    return _track_nm([(raw["lat"], raw["lon"]), *ahead[1]], arrival.threshold) if ahead else 0.0
+
+
 def _before_initial_fix(engine, arrival: Arrival, raw: dict) -> bool:
     """Cleared via an initial fix and not there yet. On the way to it the aircraft is not on final, even where its
     track crosses final: the procedure begins at the fix."""
@@ -2811,7 +2926,8 @@ def tick(engine, station, issue, raw, variation, callsign):
     if arrival.stage in ON_APPROACH:
         position = None if _before_initial_fix(engine, arrival, raw) else _on_final(arrival, raw)
         if position is not None:
-            above = _feet(raw) - (station.airport.elev_ft + position.along_nm * GLIDE_FT_PER_NM)
+            to_run = max(position.along_nm, _published_to_run_nm(engine, arrival, station.airport, raw))
+            above = _feet(raw) - (station.airport.elev_ft + to_run * GLIDE_FT_PER_NM)
             if above > HIGH_ON_FINAL_FT and position.along_nm > HIGH_TOLD_BEYOND_NM:
                 # Well above the glide path: said once, and the tower waits until the pilot answers ("established",
                 # or "request vectors") or the aircraft comes down to the path.

@@ -506,6 +506,9 @@ class GateToGate:
         self.landing_cleared: str | None = None
         self.turned_out = False  # flying its own approach, it has gone out to turn back in
         self.past_iaf = False  # cleared via an initial approach fix, and past it: down the procedure's profile
+        self.iaf: tuple[float, float] | None = None  # that fix
+        # "Descend via the arrival": (waypoint, lowest, highest) as the arrival publishes them, to the initial fix.
+        self.windows: list[tuple[tuple[float, float], float | None, float | None]] = []
         self.side: str | None = None  # side of the final approach course while intercepting it
         self.silent_nm = 0.0
         # Miles flown in the climb, cruise or descent (above UNWORKED_ABOVE_FT) with nobody answering on the radio:
@@ -854,7 +857,10 @@ class GateToGate:
         if not plane.on_ground:
             self._approach_words(station, text)
         if "altitude" in expect:
-            self._check_altitude(float(expect["altitude"]), text)
+            if self.windows and "descend via the" in text:
+                self._check_level_at_fix(float(expect["altitude"]), text)
+            else:
+                self._check_altitude(float(expect["altitude"]), text)
             given, held = float(expect["altitude"]), self.cleared if self.cleared is not None else plane.feet
             if not plane.on_ground and self.engine.flight.has_been_airborne and given < min(held, plane.feet) - 100:
                 self.descents.append((station.kind, plane.feet, given, held, self.t))
@@ -933,8 +939,64 @@ class GateToGate:
             return
         threshold, course = engine._threshold(airport, runway), _runway_course(airport, runway)
         legs = ifr.procedure_points(engine, found[0], found[1], airport)
-        self.lateral = ("procedure", legs if legs and legs[0] == where else [where, _on_centreline(threshold, course, JOIN_NM)])
-        self.past_iaf = False
+        legs = legs if legs and legs[0] == where else [where, _on_centreline(threshold, course, JOIN_NM)]
+        self.past_iaf, self.iaf, self.windows = False, where, []
+        if "descend via the" in text:
+            legs = [*self._down_the_arrival(where), *legs]
+        self.lateral = ("procedure", legs)
+
+    def _down_the_arrival(self, fix: tuple[float, float]) -> list[tuple[float, float]]:
+        """Cleared to "descend via the arrival": on along it to the fix the approach begins at, at the altitudes the
+        chart has at its waypoints. Returns the waypoints still to fly before the fix."""
+        engine, plane, plan = self.engine, self.plane, self.engine.flight.plan
+        star = engine.flight.star_procedure
+        if self.lateral[0] == "route":
+            self._arrival_to_the_runway()  # the runway may have been given with this very clearance
+            if not any(distance_nm(*point, *fix) < 1.0 for point in self.lateral[1]):
+                # Told the runway before the arrival's first waypoint, when its new part could not be laid yet.
+                self.star_seen = None
+                self._arrival_to_the_runway()
+        route = list(self.lateral[1]) if self.lateral[0] == "route" else []
+        at_fix = next((index for index, point in enumerate(route) if distance_nm(*point, *fix) < 1.0), None)
+        legs = star.chain("STAR", self.approach_runway, plan.route or []) if star and plan else []
+        before = route[:at_fix] if at_fix is not None else []
+        for point in [*before, fix]:
+            for leg in legs:
+                where = engine.navfix.position(leg.fix, self.destination.lat, self.destination.lon, 300) if leg.fix else None
+                if not where or not leg.altitude_ft or distance_nm(*where, *point) > 1.0:
+                    continue
+                lowest = {"-": None, "B": leg.altitude2_ft}.get(leg.alt_descr, leg.altitude_ft)
+                self.windows.append((point, lowest, None if leg.alt_descr == "+" else leg.altitude_ft))
+                break
+        if at_fix is None or not self.windows or self.windows[-1][0] != fix or self.windows[-1][1] is None:
+            self.problem("nothing to descend via", "the arrival has no way down to the approach's first fix on the chart")
+            self.windows = []
+            return before
+        given, held = float(self.windows[-1][1]), self.cleared if self.cleared is not None else plane.feet
+        self.descents.append(("approach", plane.feet, given, held, self.t))
+        self.cleared = given
+        return before
+
+    def _published_feet(self) -> float:
+        """Coming down the arrival at its own altitudes: on a path worked out back from the runway, as a flight
+        management computer does, no higher than each waypoint ahead allows and no lower than one asks for."""
+        plane, miles, last = self.plane, 0.0, (self.plane.lat, self.plane.lon)
+        above = plane.feet - self.destination.elev_ft
+        rate = jet_descent_fpm(above) if self.jet else DESCENT_FPM
+        # What the aircraft comes down at with its speed, a little in hand, and no steeper than a glide path.
+        slope = min(300.0, 0.9 * rate / max(plane.knots / 60, 1.0))
+        highest, floor = plane.feet, 0.0
+        for point, lower, upper in self.windows:
+            miles += distance_nm(*last, *point)
+            last = point
+            floor = max(floor, lower or 0.0)
+            if upper is not None:
+                highest = min(highest, upper + max(miles - WAYPOINT_NM, 0.0) * slope)
+        after = [*self.lateral[1], self._final()[0]]
+        after = after[after.index(last) :] if last in after else after
+        to_run = miles + sum(distance_nm(*a, *b) for a, b in zip(after, after[1:]))
+        highest = min(highest, self.destination.elev_ft + 50 + to_run * slope)
+        return max(highest, min(floor, plane.feet))
 
     def _check_altitude(self, feet: float, text: str) -> None:
         """No descent below the minimum safe altitude where the aircraft is: the sector altitude near an airport
@@ -967,6 +1029,14 @@ class GateToGate:
                 floor = min(floor, published) if published is not None else floor
         if feet < floor - 100:
             self.problem("cleared below the minimum safe altitude", f"{feet:,.0f} ft where the minimum is {floor:,.0f}: {text}")
+
+    def _check_level_at_fix(self, feet: float, text: str) -> None:
+        """The level said with "descend via the arrival" is for the fix the approach begins at: not below what the chart
+        has there. The altitudes before it hold until then, and are checked as each waypoint is passed."""
+        point, lower, upper = self.windows[-1]
+        if lower is not None and feet < lower - 100:
+            self.problem("cleared below the minimum safe altitude", f"{feet:,.0f} ft where the chart has {lower:,.0f}: {text}")
+        self.windows[-1] = (point, max(lower or 0.0, feet), None if upper is None else max(upper, feet))
 
     def _check_intercept(self, heading: float) -> None:
         """An intercept must join final with room to settle, and not far above the glide path."""
@@ -1346,8 +1416,20 @@ class GateToGate:
         plane, (mode, value) = self.plane, self.lateral
         if mode in ("route", "procedure"):
             while value and distance_nm(plane.lat, plane.lon, *value[0]) < WAYPOINT_NM:
-                value.pop(0)
-                self.past_iaf = self.past_iaf or mode == "procedure"
+                passed = value.pop(0)
+                self.past_iaf = self.past_iaf or (mode == "procedure" and (not self.windows or passed == self.iaf))
+                if self.windows and passed == self.windows[0][0]:
+                    _, lower, upper = self.windows.pop(0)
+                    if lower is not None and plane.feet < lower - 300:
+                        self.problem(
+                            "too low for the arrival's altitudes", f"{plane.feet:,.0f} ft where it asks for {lower:,.0f}"
+                        )
+                    if (
+                        upper is not None and plane.feet > upper + restrictions.LATE_FT + WAYPOINT_NM * 300
+                    ):  # passed that far before it
+                        self.problem(
+                            "too high for the arrival's altitudes", f"{plane.feet:,.0f} ft where it asks for {upper:,.0f}"
+                        )
             # Not before the initial fix: the way to it can cross final, and the procedure begins at the fix.
             if mode == "procedure" and ((self.past_iaf and self._joins_final()) or not value):
                 self.lateral = ("final", None)
@@ -1423,6 +1505,8 @@ class GateToGate:
         elevation = self.destination.elev_ft
         if not self.in_contact and not plane.on_ground and self.engine.flight.has_been_airborne:
             target = min(target, self._own_descent(plane, elevation))
+        if self.windows and self.lateral[0] == "procedure":
+            return self._published_feet()
         if self.lateral[0] == "own":
             target = min(target, elevation + 3000)
         elif self.lateral[0] == "procedure" and self.past_iaf:
@@ -1477,6 +1561,9 @@ class GateToGate:
             descending = min(descending, 1500.0)  # no more than a stable approach allows
         if self.jet and (self.lateral[0] == "final" or (self.lateral[0] == "procedure" and self.past_iaf)):
             descending = 1500.0  # down a glide path, at the speed of the approach: not a jet's rate to a level
+            if self.lateral[0] == "procedure":
+                # Faster than that on the way round to final: what a path of 3.4 degrees takes at the speed flown.
+                descending = max(descending, plane.knots * 6.0)
         change = max(-descending * step / 60, min(climbing * step / 60, target - plane.feet))
         plane.feet += change
         plane.vs_fpm = change * 60 / step
