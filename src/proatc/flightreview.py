@@ -450,7 +450,8 @@ def _without_traffic(value):
 def anonymous(events: list, hidden: list[str]) -> list[str]:
     """The journal's lines with the callsign replaced by a stand-in, everywhere and however it is written, and
     every secret removed. Positions and words are kept."""
-    from .report import callsigns, scrub
+    from .callsigns import Partial
+    from .report import OWN_WORDS, callsigns, scrub
 
     # The pilot's own callsign only: the real aircraft around have callsigns too, and keep them.
     names = callsigns([_without_traffic(event) for event in events if isinstance(event, dict)])
@@ -463,14 +464,20 @@ def anonymous(events: list, hidden: list[str]) -> list[str]:
         swaps.append((re.compile(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", re.I),
                       say.spoken_callsign(STAND_IN) if said else STAND_IN))  # fmt: skip
 
-    def swap(value):
+    parts = Partial(names)
+
+    def swap(value, partial=None):
         if isinstance(value, dict):
-            return {key: swap(inner) for key, inner in value.items()}
+            partial = parts if value.get("type") in OWN_WORDS else None if "type" in value else partial
+            return {key: swap(inner, partial) for key, inner in value.items()}
         if isinstance(value, list):
-            return [swap(inner) for inner in value]
+            return [swap(inner, partial) for inner in value]
         if isinstance(value, str):
-            for pattern, stand_in in swaps:
-                value = pattern.sub(stand_in, value)
+            # Marked first and named after: the stand-in's own letters must not be taken for a part of the callsign.
+            for number, (pattern, _) in enumerate(swaps):
+                value = pattern.sub(f"\x00{number}\x01", value)
+            value = partial.sub(STAND_IN, value) if partial else value
+            value = re.sub("\x00(\\d+)\x01", lambda found: swaps[int(found.group(1))][1], value)
         return value
 
     return [scrub(json.dumps(swap(event), ensure_ascii=False), hidden) for event in events if isinstance(event, dict)]

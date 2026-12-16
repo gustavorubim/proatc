@@ -48,11 +48,23 @@ def test_every_record_is_on_disk_as_soon_as_it_is_made(tmp_path):
     assert [entry["type"] for entry in log.records] == ["info", "pilot"]  # notes are for the journal only
 
 
+def test_runs_with_no_flight_do_not_push_the_flights_out(tmp_path):
+    for number in range(50):
+        said = '{"type": "pilot", "text": "Radio check"}' if number < 10 else '{"type": "status", "text": "ready"}'
+        (tmp_path / f"session-20000101-0000{number:02d}.jsonl").write_text(said + "\n", encoding="utf-8")
+    FlightLog().keep_journal(tmp_path)
+    kept = sorted(path.name for path in tmp_path.glob("session-2000*.jsonl"))
+    assert kept[:10] == [f"session-20000101-0000{number:02d}.jsonl" for number in range(10)]  # every flight
+    assert kept[10:] == [f"session-20000101-0000{number:02d}.jsonl" for number in range(45, 50)]  # and the newest starts
+
+
 def test_old_journals_are_deleted_and_a_folder_that_cannot_be_used_stops_nothing(tmp_path, monkeypatch):
     folder = tmp_path / "journal"
     folder.mkdir()
     for number in range(60):
-        (folder / f"session-200001{number // 30 + 1:02d}-0000{number % 30:02d}.jsonl").write_text("{}\n", encoding="utf-8")
+        (folder / f"session-200001{number // 30 + 1:02d}-0000{number % 30:02d}.jsonl").write_text(
+            '{"type": "pilot"}\n', encoding="utf-8"
+        )
     (folder / "notes.txt").write_text("not a journal", encoding="utf-8")
     log = FlightLog()
     log.keep_journal(folder)

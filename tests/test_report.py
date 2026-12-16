@@ -2,11 +2,13 @@
 this computer say the right thing on systems this suite does not run on (they are stood in for)."""
 
 import json
+import re
 import zipfile
 from datetime import datetime
 
 from proatc import config as config_module
 from proatc import report, soundcheck, system_check
+from proatc.callsigns import Partial
 from proatc.config import Config
 from proatc.server import AppServer
 
@@ -94,11 +96,71 @@ def test_hiding_masks_the_callsign_and_rounds_positions_in_the_copy_only(tmp_pat
     assert journal.read_text(encoding="utf-8") == before  # the journal on disk is untouched
 
 
+def numbers(value):
+    """Every number in a journal entry, also those inside its texts."""
+    if isinstance(value, dict):
+        for inner in value.values():
+            yield from numbers(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from numbers(inner)
+    elif isinstance(value, float):
+        yield value
+    elif isinstance(value, str):
+        yield from (float(found) for found in re.findall(r"-?\d+\.\d+", value))
+
+
+def test_hiding_leaves_no_number_that_tells_where_the_aircraft_was(tmp_path, monkeypatch):
+    # The way in of an arrival is kept as plain lists of numbers, which went out exact: to about ten metres.
+    home = data_folder(tmp_path, monkeypatch)
+    here = (51.4712, -0.4543)
+    entries = [
+        {"t": 1000.25, "type": "trace", "aircraft": {"lat": here[0], "lon": here[1], "callsign": "BAW123"},
+         "arrival_plan": {"legs": [["final", 8.1, *here]], "miles": 8.1}},
+        {"t": 1001.25, "type": "error", "text": f"no taxi route from {here[0]}, {here[1]}"},
+        {"t": 1002.25, "type": "new_kind", "somewhere": [list(here), {"x": here[0]}]},
+    ]  # fmt: skip
+    journal = home / "logs" / "journal" / "session-20261117-110000.jsonl"
+    journal.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+    copy = [json.loads(line) for line in report.journal_copy(journal, True, []).splitlines()]
+    near = [n for entry in copy for n in numbers(entry) if any(0 < abs(n - x) < 0.02 for x in here) or n in here]
+    assert near == [] and [entry["t"] for entry in copy] == [1000.25, 1001.25, 1002.25]
+    assert copy[0]["arrival_plan"]["legs"] == [["final", 8.1, 51.5, -0.5]] and "51.5, -0.5" in copy[1]["text"]
+    assert list(here) == json.loads(report.journal_copy(journal, False, []).splitlines()[2])["somewhere"][0]
+
+
+def test_a_callsign_said_in_part_is_hidden_too():
+    airline, own = Partial(["BAW123", "Speedbird one two three"]), Partial(["G-ABCD"])
+    for said, left in (
+        ("One two three, ready", "#, ready"),
+        ("Speed bird 1 2 3 ready; Speedbird 123 ready", "# ready; # ready"),
+        ("Speedbird one twenty-three, descending", "#, descending"),
+        ("one two three decimal four, Speedbird one two three", "one two three decimal four, #"),
+        ("climb one two thousand, runway two three", "climb one two thousand, runway two three"),
+        ("Speedbird ready", "# ready"),
+    ):
+        assert airline.sub("#", said) == left
+    for said, left in (
+        ("Golf Charlie Delta, downwind", "Golf #, downwind"),
+        ("Golf alpha bravo charlie delta", "#"),
+        ("taxi via Charlie, Delta, runway two seven", "taxi via Charlie, Delta, runway two seven"),
+    ):
+        assert own.sub("#", said) == left
+    assert Partial([]).sub("#", "one two three") == "one two three"
+
+
+def test_a_run_with_no_flight_in_it_does_not_take_the_flights_place(tmp_path):
+    for name, said in (("session-20261117-090000", "pilot"), ("session-20261117-100000", "status")):
+        (tmp_path / f"{name}.jsonl").write_text(json.dumps({"type": said}) + "\n", encoding="utf-8")
+    names = [path.stem for path in report.journals(tmp_path, datetime(2026, 11, 17, 12, 0, 0))]
+    assert names == ["session-20261117-090000", "session-20261117-100000"]
+
+
 def test_the_run_before_is_included_when_the_newest_has_just_started(tmp_path):
     folder = tmp_path / "journal"
     folder.mkdir()
     for name in ("session-20261117-090000", "session-20261117-100000", "session-20261117-115950"):
-        (folder / f"{name}.jsonl").write_text("{}\n", encoding="utf-8")
+        (folder / f"{name}.jsonl").write_text('{"type": "pilot"}\n', encoding="utf-8")
     names = [path.stem for path in report.journals(folder, datetime(2026, 11, 17, 12, 0, 0))]
     assert names == ["session-20261117-100000", "session-20261117-115950"]
     names = [path.stem for path in report.journals(folder, datetime(2026, 11, 17, 12, 5, 0))]

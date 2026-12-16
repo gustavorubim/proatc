@@ -83,7 +83,7 @@ Under the aircraft the map shows your route, the terrain, the water, borders, ai
 - **Nothing is drawn in the sim.** The aircraft are on the map and in what the controllers say, not out of the window.
 - **Off unless you switch it on.** The data is open, from [adsb.lol](https://adsb.lol) (ODbL). To ask for it, your sim position rounded to about six miles is sent every 15 to 60 seconds. With a flight plan loaded, the position of your destination airport is sent too, from 200 miles out, to read its runways before you get there. Nothing else is sent. No account or key is needed.
 
-This is new. It has been run against recorded traffic, and not yet flown for a whole flight: [tell us how it went](https://github.com/gustavorubim/proatc/issues/new/choose). [How the controllers fit you in](docs/how-it-works.md).
+It has been flown gate to gate on flights in Florida, and at few other airports so far: [tell us how it went](https://github.com/gustavorubim/proatc/issues/new/choose). [How the controllers fit you in](docs/how-it-works.md).
 
 ## Good to know
 

@@ -9,6 +9,7 @@ import json
 import os
 import re
 import threading
+import time
 import tomllib
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
@@ -205,6 +206,19 @@ def validate(changes: dict) -> dict:
     return cleaned
 
 
+def still_valid(remembered) -> dict:
+    """The remembered changes this version knows and allows. One it does not, from another version or written by
+    hand, is left out by itself: it used to take every other one with it."""
+    kept: dict = {}
+    for section, values in remembered.items() if isinstance(remembered, dict) else ():
+        for key, value in values.items() if isinstance(values, dict) else ():
+            try:
+                kept.setdefault(section, {}).update(validate({section: {key: value}})[section])
+            except (ValueError, TypeError):
+                continue
+    return {section: values for section, values in kept.items() if values}
+
+
 def push_to_talk_key(name: str) -> bool:
     """Whether a push-to-talk key name is one the keyboard listener knows: one character, or a key's name such
     as ctrl_r or f13. A name it does not know would stop the engine from starting, every time."""
@@ -276,13 +290,74 @@ def settings_path() -> Path:
     return PROJECT_DIR / "settings.json"
 
 
+def write_whole(path: Path, text: str) -> None:
+    """Write a file so that it is either the old one or the new one, whole, whenever the app is closed or killed:
+    the text goes to a file beside it, which then takes its place."""
+    new = path.with_name(path.name + ".new")
+    with open(new, "w", encoding="utf-8") as file:
+        private(new)  # before anything is in it
+        file.write(text)
+        file.flush()
+        os.fsync(file.fileno())
+    for left in range(BUSY_TRIES - 1, -1, -1):
+        try:
+            os.replace(new, path)
+            return
+        except PermissionError:  # Windows: another program (a virus scanner, a backup) has the file open
+            if not left:
+                raise
+            time.sleep(BUSY_WAIT_S)
+
+
+BUSY_TRIES, BUSY_WAIT_S = 10, 0.05
+# A copy of settings.json is kept beside it, for when the file itself is damaged. The devices paired with this
+# computer are not taken from a copy: one forgotten since must not be let in again.
+NOT_FROM_COPY = ("remote_devices", "remote_code")
+
+
+def settings_copy_path() -> Path:
+    return settings_path().with_name("settings.copy.json")
+
+
+def _parsed(path: Path) -> dict:
+    """The settings in a file. Raises FileNotFoundError, another OSError when it cannot be read, ValueError when
+    what is in it is not settings."""
+    for left in range(BUSY_TRIES - 1, -1, -1):
+        try:
+            found = json.loads(path.read_text(encoding="utf-8"))
+            break
+        except FileNotFoundError:
+            raise
+        except OSError:  # held by another program for a moment
+            if not left:
+                raise
+            time.sleep(BUSY_WAIT_S)
+    if not isinstance(found, dict):
+        raise ValueError("not settings")
+    return found
+
+
+def _stored_settings() -> dict:
+    """The settings as they are on disk; from the copy when the file is damaged. Raises OSError when there is a
+    file that cannot be read: what is in it must not be taken for nothing, and then be written over."""
+    try:
+        return _parsed(settings_path())
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        pass
+    try:
+        return {key: value for key, value in _parsed(settings_copy_path()).items() if key not in NOT_FROM_COPY}
+    except (OSError, ValueError):
+        return {}
+
+
 def load_settings() -> dict:
     """What the app remembers between runs (not secrets): setting changes and the SimBrief username."""
-    path = settings_path()
-    with SETTINGS_LOCK:  # never half of a file being written
+    with SETTINGS_LOCK:
         try:
-            settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        except (OSError, ValueError):
+            settings = _stored_settings()
+        except OSError:
             settings = {}
     # SIMBRIEF_USER in .env is the default until another account is used in the app.
     if not settings.get("simbrief_user") and env_value("SIMBRIEF_USER"):
@@ -291,14 +366,15 @@ def load_settings() -> dict:
 
 
 def save_settings(changes: dict) -> None:
-    path = settings_path()
+    """Change what the app remembers; everything else in it stays. Raises OSError, with the file as it was, when
+    it cannot be read or written."""
     with SETTINGS_LOCK:
+        text = json.dumps({**_stored_settings(), **changes}, indent=2)
+        write_whole(settings_path(), text)
         try:
-            stored = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        except (OSError, ValueError):
-            stored = {}
-        path.write_text(json.dumps({**stored, **changes}, indent=2), encoding="utf-8")
-        private(path)  # the SimBrief ID, the paired devices
+            write_whole(settings_copy_path(), text)
+        except OSError:
+            pass  # the settings themselves are saved
 
 
 # Settings a released version of the app does not know yet. A version that finds one key it does not know among
@@ -310,7 +386,7 @@ NEWER: dict[str, tuple[str, ...]] = {"atc": ("real_traffic", "datalink")}
 def save_overrides(changes: dict) -> None:
     """Remember setting changes made in the app, on top of earlier ones."""
     with SETTINGS_LOCK:
-        settings = load_settings()
+        settings = _stored_settings()
         stored, newer = settings.get("config", {}), settings.get("config_newer", {})
         for section, values in changes.items():
             for key, value in values.items():
@@ -326,10 +402,7 @@ def load_config(path: Path | None = None) -> Config:
         _apply(config, tomllib.loads(path.read_text(encoding="utf-8")))
     settings = load_settings()
     for remembered in ("config", "config_newer"):
-        try:
-            _apply(config, validate(settings.get(remembered, {})))
-        except (ValueError, AttributeError):
-            pass  # a settings file from another version: ignore what no longer fits
+        _apply(config, still_valid(settings.get(remembered, {})))
     # For trying real-world traffic from source on the data folder of an installed app, without writing a key
     # into its config.toml that the installed app would not know: a saved feed to play, and the switch itself.
     if os.environ.get("PROATC_REAL_TRAFFIC_FILE"):

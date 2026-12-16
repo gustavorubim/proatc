@@ -376,27 +376,17 @@ def test_a_settings_save_running_alongside_forget_all_does_not_bring_the_devices
     # A save reads the file, adds its change and writes it all back: if "Forget all" wrote in between, the save
     # put the forgotten devices back. Saves now take turns.
     pair(app)
-    real = config_module.settings_path()
+    real = config_module._stored_settings
     read, go = threading.Event(), threading.Event()
 
-    class Slow:
-        def exists(self):
-            return real.exists()
+    def slow():
+        found = real()
+        if threading.current_thread().name == "saver":
+            read.set()
+            go.wait(2)  # "Forget all" comes now
+        return found
 
-        def read_text(self, **kwargs):
-            text = real.read_text(**kwargs)
-            if threading.current_thread().name == "saver":
-                read.set()
-                go.wait(2)  # "Forget all" comes now
-            return text
-
-        def write_text(self, *args, **kwargs):
-            return real.write_text(*args, **kwargs)
-
-        def chmod(self, mode):
-            pass
-
-    monkeypatch.setattr(config_module, "settings_path", lambda: Slow())
+    monkeypatch.setattr(config_module, "_stored_settings", slow)
     saver = threading.Thread(target=config_module.save_settings, args=({"simbrief_user": "someone"},), name="saver")
     saver.start()
     assert read.wait(2)
