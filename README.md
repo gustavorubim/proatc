@@ -28,6 +28,7 @@ These links always give the newest version. [All releases](https://github.com/gu
 - **Datalink (CPDLC), on trial.** Clearances, levels and hand-offs by text on the aircraft's own screens, for the Zibo 737 and the ToLiss Airbuses. All on your computer, with no network account. [How to use it](docs/cpdlc.md).
 - **Plan and sim on the same data.** Pro ATC shows which navigation data cycle (AIRAC) your sim has and whether it is the current one, and tells you when a SimBrief plan was made on another one, naming a filed departure or arrival the sim does not have.
 - **When the plan changes.** Declare an emergency and the controller offers the nearest airport the aircraft can land at. Divert, hold at a waypoint, go direct to one off your route, or ask for a new route. [How it works](docs/how-it-works.md).
+- **Small airfields and circuits.** An IFR clearance and release from a field with no tower, an approach worked by the centre into one, IFR cancelled or picked up in the air, and circuits with the tower: extend downwind, orbit, short approach, taxi back.
 - **Review my flight.** After a flight, the app reads its own record of it and tells you in plain words what went wrong: a controller that went quiet, a hand-off far too early, a clearance that never came.
 - **Free.** Voices and speech recognition run on your computer. Understanding what you said uses your own [OpenRouter](https://openrouter.ai) key (about a cent per flight) or a free local model.
 

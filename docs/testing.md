@@ -46,6 +46,10 @@ uv run proatc verify-flights --mistakes --flights 300
 uv run proatc verify-flights --unusual --flights 300
 ```
 
+```bash
+uv run proatc verify-flights --alone --flights 300
+```
+
 The flight sweeps and `bench-real` fly several flights at once, one for each core less two, each in a process of its own; `--workers 1` flies them one by one in this process. A flight flies the same in any process and in any order (`tests/test_sweep_speed.py`), so the report and a `--dump` are the same either way. The airport index keeps the rows it has read (an airport, the stations on a frequency around a position), as it does in the app.
 
 `--flights all` flies one flight from every airport that has a controller (with `--full`, a tower): about 7,000 for the climb and 4,700 gate to gate. A smaller count gives the first flights of that list, so a sweep of 1,000 is the start of the sweep of every airport.
@@ -67,6 +71,7 @@ uv run proatc verify-battery --out logs/sweeps/my-change --against logs/sweeps/0
 | `mixed` | `--full --aircraft mixed` |
 | `mistakes-1`, `mistakes-2` | `--mistakes` 1 and 2, 1,000 flights each |
 | `unusual-1`, `unusual-2` | `--unusual` 1 and 2, 1,000 flights each |
+| `alone` | `--alone`: between airports with no controller |
 
 Each sweep leaves its report (`<sweep>.txt`) and one line a flight (`<sweep>.jsonl`); `battery.txt` is the table of them all, and with `--against` it counts, sweep by sweep, the flights that have a problem now and had none, those put right, and those with another problem (the flights are named in `<sweep>.against.txt`). The command ends with 1 when any flight has a problem now and had none. `--only stars,mistakes` runs the sweeps whose names start so. The two batteries must be of the same X-Plane data. `logs/` is not part of the repository.
 
@@ -94,7 +99,8 @@ The "CI passed" job prints whether macOS was checked. Have it back as soon as th
 | Gate to gate | `tests/test_world_full.py`, `proatc verify-flights --full` | Whole flights from stand to stand: clearance, taxi and crossings, takeoff, vectors to final, landing, the taxi in, every call from the suggested ones | That a person flies like the model pilot does |
 | What a flight looked like | `tests/test_flown.py`, `proatc verify-flights --full` (`--dump`, `--against`), `proatc bench-real` | Each flight that landed is measured on its way down (descent clearances, level-offs, heights by the miles to fly, where final was joined); two sweeps are compared flight by flight; the engine's flights are set beside real ones of the same city pairs | A finding is a flight to read, not a fault; the model pilot comes down faster than an airliner |
 | A pilot who makes mistakes | `tests/test_mistakes.py`, `proatc verify-flights --mistakes` | A wrong frequency, a missed hand-off, a faulty readback or a call out of order is put right by what the controller says, and the flight still reaches its stand | Two people's mistakes are not alike: it makes eleven kinds |
-| What is out of the ordinary | `tests/test_unusual.py`, `proatc verify-flights --unusual` | Go-arounds and the approach after one, a runway occupied twice, a wind that turns, diversions by code and by name, an emergency that ends, a call made before a hand-off is heard; every field of a flight is either forgotten or kept in a diversion | Radio failure, fuel and medical emergencies, holds and reroutes: not flown by it yet |
+| What is out of the ordinary | `tests/test_unusual.py`, `proatc verify-flights --unusual` | Go-arounds and the approach after one, a runway occupied twice, a wind that turns, diversions by code and by name, an emergency that ends, a call made before a hand-off is heard; every field of a flight is either forgotten or kept in a diversion | Radio failure and minimum fuel: not flown by it yet |
+| Airports with no controller | `tests/test_notower.py`, `proatc verify-flights --alone` | The clearance, the release and a release that runs out, the approach worked by the centre, the change to the advisory frequency, I F R cancelled and picked up in the air; circuits with a tower: joining, extending, orbits, the short approach, the last landing, the taxi back | The sweep flies no circuits |
 | Datalink | `tests/test_datalink.py`, `tests/test_datalink_aircraft.py`, `tests/test_certificate.py` | What an aircraft may ask, the written answers, wilco and unable, a hand-off written and followed in the timed radio; the server answers only the aircraft; the X-Plane script against stand-in datarefs; the hosts file keeps everything else in it; the ToLiss's https answered with a certificate for Hoppie's names only, an untrusting aircraft noticed; on Windows, the authority trusted and taken out again in a store of the test's own, another program's left alone | That the Zibo and the ToLiss accept the wording, and that the ToLiss (WinHTTP) accepts the certificate: only a flight with each shows it. The administrator's step itself (hosts file and Windows' trusted authorities) runs only when a person presses Connect |
 | Datalink, hardened | `tests/test_datalink_protocol.py`, `tests/test_datalink_requests.py`, `tests/test_datalink_flights.py`, `tests/test_datalink_server.py` | Thousands of random requests, sensible and not, are each answered with messages the Zibo's script can read, numbered after the last; a station name, a message number or a weather request cannot break a message; the standard CPDLC downlink messages are each read as the request they are, or as none, and answered once; every golden line is written in figures; whole flights across the made-up world are worked by text, logged on to every centre, every written level and hand-off wilco'd with nothing left waiting; every airport gives its clearance by CPDLC and by telex, or says plainly it cannot; many aircraft at once lose no message, an idle or half-sent connection holds up nobody, nonsense on the secure port is not taken for a refused certificate, TLS older than 1.2 is refused | The same as above: the aircraft's own acceptance of each wording is shown only in a flight |
 | Real-world traffic | `tests/test_real_traffic.py`, `tests/test_fitting.py`, `tests/test_traffic_view.py`, `proatc traffic show` | The feed is read, aged and rationed as written; each rule that fits the flight in among real aircraft; with it off, every answer is as before | A live feed over a whole flight; a plugin drawing the same aircraft in the sim |
@@ -543,6 +549,16 @@ Checked on every flight, on top of the gate-to-gate checks: no landing clearance
 | Emergency code kept | 5 | 0 |
 
 On 0.50.0, 1,000 flights with each of two seeds: 54 and 37 with a problem. Of those 91, 61 have the same problem in the ordinary sweep, where nothing unusual happens (a strip with no taxiway drawn, an approach between mountains). Of the 30 others, 14 met an airport whose taxiways in the sim's data do not join the runway to a stand, most of them after a diversion. The standard battery over the same build has no flight with a new problem except one: a pilot who lined up on another runway than the one given, and whom the test pilot cannot taxi back.
+
+### Airports nobody controls
+
+`--alone` flies between airports with a paved runway of 1,500 m, an advisory frequency and no controller, 120 to 600 miles apart, under a centre with radar (`alone.Alone`). The pilot asks the radar controller for a clearance on the ground, waits for the release, reports airborne, flies the approach the centre gives, lands at its own discretion and cancels I F R. Checked on top of the checks in the air: every one of those calls is offered and answered, and the flight is released to the advisory frequency before three miles.
+
+```bash
+uv run proatc verify-flights --alone --show KSYF-KCFV
+```
+
+On 0.53.0, every airport that qualifies: 834 flights, 5 with a problem. Three join final high, between mountains; one is given 11,400 ft at the edge of a sector of 13,400; and one airport's position in the sim's data is six miles from its runway. Before it, the centre dropped such a flight 25 miles out with no approach.
 
 ### A pilot who makes mistakes
 

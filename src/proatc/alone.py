@@ -22,7 +22,7 @@ NEAREST_NM, FURTHEST_NM = 120, 600
 NOT_RELEASED_NM = 3.0  # this close to the threshold, still with the centre
 
 
-def pick_flights(db: AirportDB, count: int, seed: int = 1) -> list[tuple[str, str]]:
+def pick_flights(db: AirportDB, count: int | None, seed: int = 1) -> list[tuple[str, str]]:
     """Pairs of airports with a paved runway, a frequency of their own and no controller, under a centre with radar.
     `db.centers` must be open (`flights.shared_data`)."""
     rows = db.db.execute(
@@ -38,7 +38,7 @@ def pick_flights(db: AirportDB, count: int, seed: int = 1) -> list[tuple[str, st
     under = lambda lat, lon: (centre := db.centers.at(lat, lon)) is not None and not centre.oceanic  # noqa: E731
     pairs: list[tuple[str, str]] = []
     for ident, lat, lon in rows:
-        if len(pairs) >= count:
+        if count is not None and len(pairs) >= count:
             break
         if not under(lat, lon):
             continue

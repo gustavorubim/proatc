@@ -450,6 +450,7 @@ def cmd_verify_flights(
     full: bool = False,
     mistakes: int | None = None,
     unusual: int | None = None,
+    alone: int | None = None,
     seed: int = 1,
     asks: bool = False,
     stream: int = 0,
@@ -464,8 +465,10 @@ def cmd_verify_flights(
 
     db = AirportDB.open(config.sim.xplane_path)
     workers = default_workers() if workers is None else workers
-    if full or mistakes is not None or unusual is not None:
-        return _verify_full(db, count, show, mistakes, unusual, seed, asks, stream, stars, aircraft, dump, against, workers)
+    if full or mistakes is not None or unusual is not None or alone is not None:
+        return _verify_full(
+            db, count, show, mistakes, unusual, alone, seed, asks, stream, stars, aircraft, dump, against, workers
+        )
     if show:
         problems, said = fly(db, shared_data(db), *show.upper().split("-")[:2])
         print("\n".join(said))
@@ -477,12 +480,12 @@ def cmd_verify_flights(
 
 
 def _verify_full(
-    db, count: int, show: str | None, mistakes: int | None = None, unusual: int | None = None, seed: int = 1, asks: bool = False, stream: int = 0,
+    db, count: int, show: str | None, mistakes: int | None = None, unusual: int | None = None, alone: int | None = None, seed: int = 1, asks: bool = False, stream: int = 0,
     stars: bool = False, aircraft: str = "A20N", dump: str | None = None, against: str | None = None, workers: int = 1,
 ) -> int:  # fmt: skip
     """Gate to gate: clearance, taxi, takeoff, the climb, the cruise, the approach, landing and taxi to a stand.
     `mistakes`: by a pilot who makes one or two mistakes a flight, chosen from this seed. `unusual`: by a pilot who goes
-    around, diverts or declares an emergency, the same way. `seed`: the engine's, which
+    around, diverts or declares an emergency, the same way. `alone`: between airports with no controller. `seed`: the engine's, which
     decides what differs between two flights of the same pair (where the arrival is slowed, how long its final is). `asks`: by a pilot who also asks for a short approach
     and for normal speed, once each. `stream`: with this many other aircraft kept on final for the landing runway. `stars`: filing an
     arrival (STAR) where the destination has one from the flight's side, and flying it as published. `aircraft`: the
@@ -492,13 +495,17 @@ def _verify_full(
     from functools import partial
 
     from . import flown
+    from .alone import fly_alone
+    from .alone import pick_flights as pick_alone
     from .flights import fly_recorded, full_summary, pick_flights, shared_data, sweep_full
     from .mistakes import fly_mistaken, mistakes_summary
     from .unusual import fly_unusual, unusual_summary
 
     sys.stdout.reconfigure(errors="replace")  # station names in any language, to a console that may not have them
     fly = (
-        partial(fly_recorded, seed=seed, asks=asks, stream=stream, stars=stars, aircraft=aircraft)
+        partial(fly_alone, seed=alone)
+        if alone is not None
+        else partial(fly_recorded, seed=seed, asks=asks, stream=stream, stars=stars, aircraft=aircraft)
         if mistakes is None and unusual is None
         else partial(fly_mistaken, seed=mistakes)
         if mistakes is not None
@@ -517,7 +524,10 @@ def _verify_full(
         return 1 if problems else 0
     # Both ends need a tower: the flight starts and ends on the ground, with someone to talk to there.
     records: list[dict] = []
-    results, seconds = sweep_full(db, pick_flights(db, count, towered=True), progress=_say_now, fly=fly, records=records,
+    if alone is not None:
+        shared_data(db)  # the centres: which airports lie under one
+    pairs = pick_flights(db, count, towered=True) if alone is None else pick_alone(db, count)
+    results, seconds = sweep_full(db, pairs, progress=_say_now, fly=fly, records=records,
                                   workers=workers)  # fmt: skip
     print(full_summary(results, seconds))
     if mistakes is not None:
@@ -712,6 +722,10 @@ def main() -> int:
         help="gate to gate, with go-arounds, diversions, emergencies and changes of runway, the same ones for the same seed",
     )  # fmt: skip
     flights.add_argument(
+        "--alone", type=int, nargs="?", const=1, metavar="SEED",
+        help="between airports with no controller: released by the centre, landed at the pilot's discretion, I F R cancelled",
+    )  # fmt: skip
+    flights.add_argument(
         "--seed", type=int, default=1,
         help="with --full: the engine's seed, for the same flights with another final, another pace on the way in",
     )  # fmt: skip
@@ -818,7 +832,7 @@ def main() -> int:
             return 0 if right >= total * 0.9 else 1
         if args.command == "verify-flights":
             return cmd_verify_flights(
-                config, args.flights, args.show, args.full, args.mistakes, args.unusual, args.seed, args.asks, args.stream, args.stars,
+                config, args.flights, args.show, args.full, args.mistakes, args.unusual, args.alone, args.seed, args.asks, args.stream, args.stars,
                 args.aircraft, args.dump, args.against, args.workers,
             )  # fmt: skip
         if args.command == "bench-real":
