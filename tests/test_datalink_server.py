@@ -74,6 +74,19 @@ def test_many_aircraft_at_once_each_get_their_own_answers_and_none_is_lost(link,
     assert len(every) == len(set(every))  # no number given twice, whoever it went to
 
 
+def test_aircraft_that_call_while_the_server_is_busy_wait_their_turn(link, monkeypatch):
+    monkeypatch.setattr(Server, "serve_forever", lambda self: None)  # too busy to take a call
+    server = Server(link, port=0)
+    waiting = []
+    try:
+        for _ in range(30):
+            waiting.append(socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5))
+    finally:
+        for one in waiting:
+            one.close()
+        server.server_close()
+
+
 def test_a_connection_that_says_nothing_holds_up_nobody(plain, secure):
     for server, request in ((plain, lambda: ask(address(plain), asked(**{"from": "TST001", "type": "poll"}))),
                             (secure, lambda: ask_securely(secure.server_address[1], asked(**{"from": "TST001", "type": "poll"}),
