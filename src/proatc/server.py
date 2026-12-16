@@ -43,7 +43,7 @@ from . import airac
 from . import phraseology as say
 from .airspace import CONTROLLED
 from .atis import decoded, pressure_shown, runways_in_use, uses_faa_style
-from .config import PROJECT_DIR, Config, editable_values, load_settings, private, save_settings
+from .config import PROJECT_DIR, Config, editable_values, load_settings, save_settings, write_whole
 from .events import failure
 from .flightplan import PlanError, callsign_text, fetch_simbrief, manual
 from .intents import Intent
@@ -184,8 +184,7 @@ def save_key(key: str) -> None:
     lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
     lines = [line for line in lines if not line.strip().startswith("OPENROUTER_API_KEY")]
     lines.append(f"OPENROUTER_API_KEY={key}")
-    env.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    private(env)
+    write_whole(env, "\n".join(lines) + "\n")  # readable by this user only, as every file written so
 
 
 def to_intent(data: dict) -> Intent:
@@ -639,7 +638,10 @@ class AppServer:
         self._last_remote_state = ""
         self._address = lan_address()
         if load_settings().get("remote_devices"):
-            save_settings({"remote_devices": _device_entries()})  # an age for each, and the expired gone
+            try:
+                save_settings({"remote_devices": _device_entries()})  # an age for each, and the expired gone
+            except OSError:
+                pass  # done at the next start: the expired are not let in meanwhile either
         # The paired devices, held in memory: signing in reads no file. Read again by the check every few seconds
         # (which also notices a change made outside the app) and set when a device pairs or all are forgotten.
         self._entries: list[dict] = _device_entries()
@@ -847,6 +849,8 @@ class AppServer:
             for message in connection:
                 try:
                     self._command(json.loads(message), remote, connection)
+                except OSError as error:
+                    self.emit({"type": "error", "text": f"The change could not be kept: {error.strerror or failure(error)}."})
                 except (PlanError, SimUnavailable, ValueError) as error:
                     self.emit({"type": "error", "text": str(error) or "That did not work."})
                 except Exception as error:

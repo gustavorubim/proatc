@@ -66,7 +66,7 @@ Then copy `.env.example` to `.env` and paste your OpenRouter key. Without a key 
 | `uv run proatc run` | Starts the push-to-talk loop (default key: right Ctrl) |
 | `uv run pytest` | Unit tests |
 
-Most settings are changed in the app's settings screen and remembered in `settings.json`. `config.toml` (copy `config.example.toml`) sets defaults and the few things the app does not offer, such as the speech-to-text model.
+Most settings are changed in the app's settings screen and remembered in `settings.json` (written whole or not at all, with a copy beside it, `settings.copy.json`, for a file that is damaged). `config.toml` (copy `config.example.toml`) sets defaults and the few things the app does not offer, such as the speech-to-text model.
 
 ## Layout
 

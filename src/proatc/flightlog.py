@@ -26,7 +26,9 @@ from pathlib import Path
 from . import config
 
 KEPT = 5000
-JOURNALS_KEPT = 40  # runs of the app whose journal is kept
+JOURNALS_KEPT = 40  # flights whose journal is kept
+EMPTY_KEPT = 5  # and this many of the newest runs with no flight in them: the app opened and closed again
+SMALL_JOURNAL = 64_000  # bytes: a journal larger than this has a flight in it, and is not read to find out
 JOURNAL_NAME = "session-{:%Y%m%d-%H%M%S}.jsonl"
 WITH_CONTEXT = ("pilot", "atc", "atis", "understood", "silent", "info", "error", "coach")
 # The sound check's prompts are not kept: its outcome is written once, as a `sound_check` note.
@@ -53,6 +55,27 @@ def _one_line(text: str) -> str:
     return " / ".join(part.strip() for part in re.split(r"[\r\n\u2028\u2029\x0b\x0c\x85]+", text) if part.strip()) or ""
 
 
+def has_flight(journal: Path) -> bool:
+    """Whether anything was said on the radio in this run of the app, or the aircraft followed: not when the app
+    was only opened and closed."""
+    try:
+        if journal.stat().st_size > SMALL_JOURNAL:
+            return True
+        text = journal.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return True  # cannot be told: kept as one
+    return any(f'"type": "{kind}"' in text for kind in ("pilot", "atc", "trace"))
+
+
+def outdated(folder: Path) -> list[Path]:
+    """The journals to delete when a new one begins. Runs with no flight in them are counted apart: they used to
+    push the flights out."""
+    flights, empty = [], []
+    for journal in sorted(folder.glob("session-*.jsonl"), reverse=True):
+        (flights if has_flight(journal) else empty).append(journal)
+    return flights[JOURNALS_KEPT - 1 :] + empty[EMPTY_KEPT:]
+
+
 class FlightLog:
     def __init__(self):
         self.records: deque = deque(maxlen=KEPT)
@@ -69,7 +92,7 @@ class FlightLog:
         """Write every record to a file in `folder` from now on, starting with what is already held."""
         try:
             config.private_folder(folder)
-            for old in sorted(folder.glob("session-*.jsonl"))[: -(JOURNALS_KEPT - 1) or None]:
+            for old in outdated(folder):
                 old.unlink(missing_ok=True)
             with self._lock:  # what is already held goes first, before any record made meanwhile
                 self.journal = folder / JOURNAL_NAME.format(self.started)

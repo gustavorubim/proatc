@@ -6,8 +6,9 @@ the checks of this computer. It never holds the OpenRouter key, the SimBrief ID 
 the settings are copied from a list of what is safe, and every file is scrubbed of those values on its
 way into the zip, wherever they might have been written (an error message that quoted an address, say).
 
-With "hide my callsign and positions", the copy in the zip has the aircraft's callsign masked and every
-latitude and longitude rounded to one decimal (about 10 km). The journal on disk is not touched.
+With "hide my callsign and positions", the copy in the zip has the aircraft's callsign masked, also where only
+part of it was said, and every latitude and longitude rounded to one decimal (about 10 km). The journal on disk
+is not touched.
 """
 
 from __future__ import annotations
@@ -21,7 +22,9 @@ from datetime import datetime
 from pathlib import Path
 
 from . import phraseology as say
+from .callsigns import Partial
 from .config import editable_values, load_settings, openrouter_key, private, private_folder, safe_url, url_secrets
+from .flightlog import has_flight
 from .soundcheck import last
 
 ISSUE_URL = "https://github.com/gustavorubim/proatc/issues/new"
@@ -29,7 +32,13 @@ RECENT_S = 60  # a journal younger than this is from a restart: the one before i
 REMOVED = "[removed]"
 MASK = "[callsign]"
 CALLSIGN_KEYS = ("tail_number", "callsign", "callsign_spoken")
+OTHERS = ("real_traffic", "traffic", "station")  # whose callsigns are not the pilot's
 POSITION_KEYS = ("lat", "lon", "tcas_lat", "tcas_lon")
+# A number this fine may be a position whatever it is called: a path written down as plain lists of numbers kept
+# its exact ones. Everything else in a journal is as good with one decimal.
+FINE = 2
+PLACE = re.compile(r"-?\d{1,3}\.\d{2,}(\s*[,/ ]\s*)-?\d{1,3}\.\d{2,}")  # two such numbers in a text
+OWN_WORDS = ("pilot", "understood", "heard", "coach", "info")  # events that may quote what the pilot said
 
 README = """Pro ATC problem report
 ======================
@@ -110,26 +119,30 @@ def started(path: Path) -> datetime:
 
 
 def journals(folder: Path, now: datetime | None = None) -> list[Path]:
-    """The newest journal; and the one before it when the newest began under a minute ago."""
+    """The newest journal; and the one before it when the newest began under a minute ago, or has no flight in it."""
     found = sorted(folder.glob("session-*.jsonl")) if folder.exists() else []
     if not found:
         return []
     now = now or datetime.now()
-    if len(found) > 1 and (now - started(found[-1])).total_seconds() < RECENT_S:
-        return found[-2:]
-    return found[-1:]
+    newest, earlier = found[-1], [journal for journal in found[:-1] if has_flight(journal)]
+    if earlier and ((now - started(newest)).total_seconds() < RECENT_S or not has_flight(newest)):
+        return [earlier[-1], newest]
+    return [newest]
 
 
 # ---- hiding the callsign and positions ---------------------------------------------
 
 
 def callsigns(entries: list) -> list[str]:
-    """Every way the aircraft's callsign is written in the journal: as filed, and as spoken."""
+    """Every way the aircraft's callsign is written in the journal: as filed, and as spoken. The real aircraft
+    around have callsigns too, which are not the pilot's: they are left as they are."""
     found: set[str] = set()
 
     def walk(value) -> None:
         if isinstance(value, dict):
             for key, inner in value.items():
+                if key in OTHERS:
+                    continue
                 if key in CALLSIGN_KEYS and isinstance(inner, str) and len(inner.strip()) >= 2:
                     found.add(inner.strip())
                 walk(inner)
@@ -142,17 +155,35 @@ def callsigns(entries: list) -> list[str]:
     return sorted({name for name in found | spoken if len(name) >= 2}, key=len, reverse=True)
 
 
-def mask(value, names: list[str]):
-    """A journal entry with the callsign masked and positions rounded to one decimal."""
+def any_of(names: list[str]) -> re.Pattern | None:
+    """A pattern for any of these callsigns, as a whole word; the longest first."""
+    longest = sorted(names, key=len, reverse=True)
+    joined = "|".join(map(re.escape, longest))
+    return re.compile(rf"(?<![A-Za-z0-9])(?:{joined})(?![A-Za-z0-9])", re.IGNORECASE) if joined else None
+
+
+def mask(value, names: re.Pattern | None, partial: Partial | None = None):
+    """A journal entry with the callsign masked and positions rounded to one decimal. `partial` finds the callsign
+    where only part of it was said: in the pilot's own words, not in a controller's, who says it whole."""
     if isinstance(value, dict):
-        return {key: rounded(inner) if key in POSITION_KEYS else mask(inner, names) for key, inner in value.items()}
+        partial = partial if value.get("type") in (None, *OWN_WORDS) else None
+        return {
+            key: rounded(inner) if key in POSITION_KEYS else inner if key == "t" else mask(inner, names, partial)
+            for key, inner in value.items()
+        }
     if isinstance(value, list):
-        return [mask(inner, names) for inner in value]
+        return [mask(inner, names, partial) for inner in value]
     if isinstance(value, str):
-        for name in names:
-            value = re.sub(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", MASK, value, flags=re.IGNORECASE)
-        return value
+        value = names.sub(MASK, value) if names else value
+        value = partial.sub(MASK, value) if partial else value
+        return PLACE.sub(lambda found: _coarse(found.group()), value)
+    if isinstance(value, float) and abs(value) <= 360 and round(value, FINE - 1) != value:
+        return round(value, 1)
     return value
+
+
+def _coarse(text: str) -> str:
+    return re.sub(r"-?\d+\.\d+", lambda number: f"{float(number.group()):.1f}", text)
 
 
 def rounded(value):
@@ -176,7 +207,11 @@ def journal_copy(path: Path, hide: bool, hidden: list[str]) -> str:
             except ValueError:
                 entries.append(line)
         names = callsigns([entry for entry in entries if not isinstance(entry, str)])
-        lines = [mask(entry, names) if isinstance(entry, str) else json.dumps(mask(entry, names)) for entry in entries]
+        whole, partial = any_of(names), Partial(names)
+        lines = [
+            mask(entry, whole, partial) if isinstance(entry, str) else json.dumps(mask(entry, whole, partial))
+            for entry in entries
+        ]
     return scrub("\n".join(lines) + "\n", hidden)
 
 
