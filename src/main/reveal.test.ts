@@ -13,6 +13,7 @@ describe('reveal', () => {
     expect(win(`${WIN_ROOT}\\reports\\proatc-report-20261117-120000.zip`)).toBe(true)
     expect(posix(`${POSIX_ROOT}/flight-20261117-120000.txt`)).toBe(true)
     expect(posix(`${POSIX_ROOT}/reports/proatc-report-20261117-120000.zip`)).toBe(true)
+    expect(win(`${WIN_ROOT}\\shared\\proatc-flight-20261117-120000-EGLL-LFPG.zip`)).toBe(true)
   })
 
   it('shows nothing else in the data folder', () => {

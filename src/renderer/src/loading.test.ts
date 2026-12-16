@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { initialLoading, type Loading, SETUP_SHARE, withEngine, withLine } from './loading'
+import { downloadMb, initialLoading, type Loading, SETUP_SHARE, withEngine, withLine } from './loading'
 
 function lines(...text: string[]): Loading {
   return text.reduce(withLine, initialLoading)
@@ -67,5 +67,13 @@ describe('the loading bar', () => {
       'Downloading things'
     )
     expect(loading).toEqual(initialLoading)
+  })
+
+  it('tells what is being downloaded: the libraries first, then what the engine says', () => {
+    expect(downloadMb(initialLoading)).toBe(0)
+    const loading = lines('Downloading torch (1.0GiB)')
+    expect(Math.round(downloadMb(loading))).toBe(1074)
+    expect(downloadMb(withEngine(loading, 15, 484))).toBe(484)
+    expect(downloadMb(withEngine(withEngine(loading, 15, 484), 55))).toBe(0)
   })
 })

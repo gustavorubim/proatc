@@ -68,7 +68,7 @@ def _expected_bytes(repository: str, revision: str | None) -> int:
         return 0
 
 
-def fetch(settings: Stt, progress: Callable[[float], None]) -> bool:
+def fetch(settings: Stt, progress: Callable[[float], None], size: Callable[[float], None] = lambda mb: None) -> bool:
     """Download the speech-to-text model when it is not on this computer yet, telling `progress` how much of it is
     on disk (0 to 1) as it arrives. False when there was nothing to fetch. Loading the model (`SpeechToText`) would
     fetch it too, but says nothing while it does: on a first run that is minutes."""
@@ -87,6 +87,8 @@ def fetch(settings: Stt, progress: Callable[[float], None]) -> bool:
     from tqdm import tqdm
 
     expected = _expected_bytes(repository, revision)
+    if expected:
+        size(expected / 1e6)
     # snapshot_download (huggingface_hub 2.x) keeps two byte counts: what has arrived from the network, many times a
     # second, and what is written to disk, in large pieces. The bar follows whichever is further on.
     counted = {"arrived": 0, "written": 0}
@@ -147,11 +149,22 @@ class SpeechToText:
             download_root=str(MODELS_DIR / "whisper"),
             revision=REVISIONS.get(self.settings.model),  # a known model: exactly the files it was tested with
         )
-        self.device = device
         # Missing GPU libraries only fail on first use, and the first call is slow: do it now.
-        self.transcribe(np.zeros(8000, dtype=np.float32))
+        self._transcribe(np.zeros(8000, dtype=np.float32), "")
+        self.device = device
 
     def transcribe(self, audio: np.ndarray, hints: str = "") -> str:
+        try:
+            return self._transcribe(audio, hints)
+        except Exception as error:
+            # The graphics card can fail in flight too: its memory taken by the sim, its driver started again.
+            if self.device != "cuda" or self.settings.device == "cuda":
+                raise
+            print(f"GPU speech-to-text failed ({str(error)[:80]}); using CPU from now on.")
+            self._load("cpu", "int8")
+            return self._transcribe(audio, hints)
+
+    def _transcribe(self, audio: np.ndarray, hints: str) -> str:
         segments, _ = self.model.transcribe(
             audio,
             language="en",

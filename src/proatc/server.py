@@ -6,7 +6,8 @@ another program or a web page on this machine cannot key the microphone or chang
 Engine -> app: every event from events.py, plus a "state" message about once a second.
 App -> engine: {"cmd": "ptt", "down": bool}, {"cmd": "say", "text": str},
                {"cmd": "click", "text": str, "intent": {...}}, {"cmd": "set_key", "key": str},
-               {"cmd": "sound_check"}, {"cmd": "sound_check_answer", "heard": bool | None}, {"cmd": "report", "hide": bool}
+               {"cmd": "sound_check"}, {"cmd": "sound_check_answer", "heard": bool | None}, {"cmd": "report", "hide": bool},
+               {"cmd": "xplane_folder", "path": str}
 
 The view for other devices (a phone or tablet on the same network) is a second listener, off
 until it is switched on in the settings. It serves the app's own page over plain HTTP: what it
@@ -47,6 +48,7 @@ from .config import PROJECT_DIR, Config, editable_values, load_settings, save_se
 from .events import failure
 from .flightplan import PlanError, callsign_text, fetch_simbrief, manual
 from .intents import Intent
+from .llm import check_key
 from .mapdata import MapData, MapWorker, line_jobs, tile_jobs
 from .navdata import AirportDB, distance_nm
 from .procedures import load as load_procedures
@@ -85,8 +87,13 @@ REMOTE_PAID_PER_HOUR = 120  # for all paired devices together: what they can spe
 REMOTE_BUSY_COMMANDS = frozenset(("chart", "simbrief", "tune", "settings", "plan", "callsign"))
 REMOTE_BUSY_PER_MINUTE = 30
 REMOTE_SLOW_COMMANDS = frozenset(("chart", "simbrief"))
+# Commands that wait for the network or read much from disk. Each connection does these one after another beside its
+# others: the talk button let go of while a plan is fetched was heard only when the plan had come.
+SLOW_COMMANDS = frozenset(("chart", "simbrief", "plan", "clear_plan", "set_key", "report", "review_flight", "share_flight",
+                           "save_log", "settings"))  # fmt: skip
+SLOW_WAITING = 16  # of those, for one connection: beyond it, it is not read until one is done
 # Events for the computer's own window only: they name files on it.
-PRIVATE_EVENTS = frozenset(("log_saved", "report_saved", "flight_review", "flight_shared"))
+PRIVATE_EVENTS = frozenset(("log_saved", "report_saved", "flight_review", "flight_shared", "xplane_folder"))
 # Parts of the state a paired device is not sent: the SimBrief ID, the settings (a local model's address may
 # carry a password), this computer's checks, the pairing code, the sound check.
 PRIVATE_STATE = ("simbrief_user", "settings", "computer", "remote", "sound_check")
@@ -612,7 +619,7 @@ class AppServer:
     def __init__(self, config: Config, port: int, token: str):
         self.port, self.token = port, token
         self.session = Session(config, emit=self.emit)
-        self.session.download_models = True
+        self.session.download_models = self.session.ask_folder = True
         self.clients: set = set()
         self.backlog: deque = deque(maxlen=BACKLOG)
         self._loading: dict | None = None  # the last loading percentage sent
@@ -845,23 +852,46 @@ class AppServer:
         if not granted:
             connection.close(1008, "bad token")
             return
+        slow: queue.Queue = queue.Queue(SLOW_WAITING)
+        worker = None
         try:
             for message in connection:
                 try:
-                    self._command(json.loads(message), remote, connection)
-                except OSError as error:
-                    self.emit({"type": "error", "text": f"The change could not be kept: {error.strerror or failure(error)}."})
-                except (PlanError, SimUnavailable, ValueError) as error:
-                    self.emit({"type": "error", "text": str(error) or "That did not work."})
-                except Exception as error:
-                    self.emit({"type": "error", "text": f"command failed: {failure(error)}"})
+                    command = json.loads(message)
+                except ValueError as error:
+                    self.emit({"type": "error", "text": str(error)})
+                    continue
+                if isinstance(command, dict) and command.get("cmd") in SLOW_COMMANDS:
+                    if worker is None:
+                        worker = threading.Thread(target=self._slowly, args=(slow, remote, connection), name="slow", daemon=True)
+                        worker.start()
+                    slow.put(command)
+                else:
+                    self._try(command, remote, connection)
         finally:
+            if worker is not None:
+                threading.Thread(target=slow.put, args=(None,), name="slow-end", daemon=True).start()  # it may be full
             with self.lock:
                 self._unregister(connection)
             if self._ptt_owner is connection and getattr(self.session, "ptt", None) is not None:
                 # The window that keyed the microphone has gone: the transmission ends, the microphone stops.
                 self._ptt_owner = None
                 self.session.ptt.release()
+
+    def _slowly(self, waiting: queue.Queue, remote: bool, connection) -> None:
+        while (command := waiting.get()) is not None:
+            self._try(command, remote, connection)
+
+    def _try(self, command, remote: bool, connection) -> None:
+        """Do a command, and say what went wrong when it did."""
+        try:
+            self._command(command, remote, connection)
+        except OSError as error:
+            self.emit({"type": "error", "text": f"The change could not be kept: {error.strerror or failure(error)}."})
+        except (PlanError, SimUnavailable, ValueError) as error:
+            self.emit({"type": "error", "text": str(error) or "That did not work."})
+        except Exception as error:
+            self.emit({"type": "error", "text": f"command failed: {failure(error)}"})
 
     # ---- pairing --------------------------------------------------------------
 
@@ -984,9 +1014,17 @@ class AppServer:
         if name == "set_key":
             key = str(command.get("key", "")).strip()
             if key:
-                save_key(key)
-                session.set_key(key)
-                self.emit({"type": "status", "text": "OpenRouter key saved."})
+                works, text = check_key(key)
+                if works is not False:
+                    save_key(key)
+                    session.set_key(key)
+                    self.emit({"type": "status", "text": "OpenRouter key saved."})
+                if connection is not None:
+                    self._to(connection, {"type": "key_checked", "saved": works is not False, "works": works, "text": text})
+            return
+        if name == "xplane_folder":
+            # Before the engine is ready: it waits for this.
+            session.use_xplane(str(command.get("path", "")).strip())
             return
         if name == "report":
             # Before the engine is ready too: a report is most wanted when something went wrong at start.

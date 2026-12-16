@@ -6,6 +6,7 @@ import type {
   EngineMessage,
   EngineState,
   FlightReview,
+  KeyChecked,
   MapLines,
   MapRoute,
   MapTile,
@@ -59,6 +60,11 @@ export interface Store {
   review: FlightReview | null
   /** The anonymous copy of the reviewed flight, once written. */
   shared: { path: string; issue: string } | null
+  /** What became of the OpenRouter key last entered in this window. */
+  keyChecked: KeyChecked | null
+  /** The start waits for the X-Plane folder, and why the one last given was not taken. */
+  folderWanted: boolean
+  folderProblem: string | null
   nextId: number
 }
 
@@ -115,6 +121,9 @@ export const initialStore: Store = {
   report: null,
   review: null,
   shared: null,
+  keyChecked: null,
+  folderWanted: false,
+  folderProblem: null,
   nextId: 1
 }
 
@@ -160,6 +169,7 @@ export type Action =
   | { type: 'close_sound_check' }
   | { type: 'close_report' }
   | { type: 'close_review' }
+  | { type: 'forget_key_check' }
 
 function push(store: Store, kind: LineKind, who: string, text: string, meta?: string): Store {
   const line: Line = { id: store.nextId, kind, who, text, meta }
@@ -193,7 +203,11 @@ export const NEW_FLIGHT = 'New flight:'
 const START_FAILED = ['error: ', 'Pro ATC could not start: ']
 
 export function reduce(store: Store, action: Action): Store {
-  if (action.type === 'link') return { ...store, link: action.link }
+  if (action.type === 'link') {
+    // Connected again: the engine sends what was said from the start, so what is already here would be there twice.
+    const again = action.link === 'open' && store.engine !== null
+    return { ...store, link: action.link, ...(again ? { log: [], contacts: [], lastInstruction: null } : {}) }
+  }
   if (action.type === 'fatal') return { ...store, fatal: action.text }
   if (action.type === 'engine_log') {
     const loading = withLine(store.loading, action.line)
@@ -209,6 +223,7 @@ export function reduce(store: Store, action: Action): Store {
   }
   if (action.type === 'pair') return { ...store, pairing: action.pairing }
   if (action.type === 'close_debrief') return { ...store, debrief: null }
+  if (action.type === 'forget_key_check') return { ...store, keyChecked: null }
   if (action.type === 'close_report') return { ...store, report: null }
   if (action.type === 'close_review') return { ...store, review: null, shared: null }
   if (action.type === 'close_sound_check') {
@@ -236,7 +251,11 @@ function reduceMessage(store: Store, message: EngineMessage): Store {
     case 'status':
       return store // for the engine's log and the journal: the window shows the loading bar instead
     case 'loading':
-      return { ...store, loading: withEngine(store.loading, message.percent) }
+      return { ...store, loading: withEngine(store.loading, message.percent, message.download_mb) }
+    case 'key_checked':
+      return { ...store, keyChecked: message }
+    case 'xplane_folder':
+      return { ...store, folderWanted: message.wanted, folderProblem: null }
     case 'tx':
       return { ...store, transmitting: message.on }
     case 'pilot':
@@ -277,8 +296,10 @@ function reduceMessage(store: Store, message: EngineMessage): Store {
       // A new flight: the last one's controllers and its last instruction are not this one's.
       return message.text.startsWith(NEW_FLIGHT) ? { ...next, contacts: [], lastInstruction: null } : next
     }
-    case 'error':
-      return push(store, 'error', '', message.text)
+    case 'error': {
+      const next = push(store, 'error', '', message.text)
+      return store.folderWanted ? { ...next, folderProblem: message.text } : next
+    }
     case 'coach':
       return push(store, 'coach', 'Instructor', message.text)
     case 'phrase': {

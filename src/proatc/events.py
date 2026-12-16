@@ -8,7 +8,7 @@ Every event is a dict with a "type":
   understood {intent}                           how the transmission was interpreted
   atc        {station, text, unprompted}        a controller transmission
   silent     {}                                 correct readback, the controller says nothing
-  timings    {listen, think, voice, total}      seconds
+  timings    {listen, think, voice, total, source}  seconds, from the key let go to the first word
   atis       {airport, mhz, text}               a new ATIS recording started
   error      {text}
   coach      {text}                             the instructor: an explanation, or what to say next
@@ -21,6 +21,8 @@ Every event is a dict with a "type":
                                                 the sound check (soundcheck.py): state is "running", "question"
                                                 (answer with yes or no), "done" (with the verdict) or "refused"
   report_saved {path, issue}                    the problem report was written to this zip
+  xplane_folder {wanted}                        the start waits for the X-Plane folder, or has it
+  key_checked {saved, works, text}              what became of the key entered; to the window that sent it
 """
 
 from __future__ import annotations

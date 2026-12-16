@@ -81,14 +81,6 @@ class FakeController:
         pass
 
 
-class FakeRecorder:
-    def start(self):
-        pass
-
-    def stop(self):
-        return np.full(16000, 0.2, dtype=np.float32)
-
-
 class FakePtt:
     released = threading.Event()
     pressed = threading.Event()
@@ -152,7 +144,7 @@ def exchange(tmp_path, state, connected=True):
         controller,
         player,
         FakePtt,
-        FakeRecorder(),
+        voice_loop.Keyed(audio=np.full(16000, 0.2, dtype=np.float32)),
     )
     return stt, controller, player
 

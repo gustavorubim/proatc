@@ -44,6 +44,10 @@ class Ptt:
 
 @dataclass
 class Audio:
+    # By name: a device's number changes when another is plugged in or out. Without one, the number (written in
+    # config.toml by hand), or the system's default.
+    input_name: str | None = None
+    output_name: str | None = None
     input_device: int | None = None
     output_device: int | None = None
 
@@ -137,7 +141,12 @@ class Config:
 
 # What the app's settings screen may change, and what each value must look like.
 EDITABLE: dict[str, dict[str, object]] = {
-    "audio": {"input_device": (int, type(None)), "output_device": (int, type(None))},
+    "audio": {
+        "input_name": (str, type(None)),
+        "output_name": (str, type(None)),
+        "input_device": (int, type(None)),
+        "output_device": (int, type(None)),
+    },  # fmt: skip
     "ptt": {"key": str, "joystick": (str, type(None)), "joystick_button": (int, type(None))},
     "tts": {
         "engine": ("kokoro", "phonon"),
@@ -160,7 +169,7 @@ EDITABLE: dict[str, dict[str, object]] = {
         "real_traffic": bool,
         "datalink": bool,
     },  # fmt: skip
-    "sim": {"allow_tuning": bool, "auto_tune": bool},
+    "sim": {"allow_tuning": bool, "auto_tune": bool, "xplane_path": (str, type(None))},
     "remote": {"enabled": bool},
 }
 

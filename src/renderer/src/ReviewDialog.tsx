@@ -7,6 +7,12 @@ export function flightName(flight: { started: string; origin: string; destinatio
   return `${flight.started} · ${route}`
 }
 
+/** How long the answers took, as the engine measured them (flightreview.py). */
+export function responseText(wait: NonNullable<FlightReview['response']>): string {
+  const calls = `${wait.calls} ${wait.spoken ? 'spoken' : 'clicked or typed'} call${wait.calls === 1 ? '' : 's'}`
+  return `Time to the answer: usually ${wait.typical} s, ${wait.slowest} s at the slowest (${calls})`
+}
+
 /**
  * "Review my flight": what a reader of the flight's journal would stop at, in plain words; and an anonymous copy of
  * the flight to attach to an issue, so that an odd flight can become a test.
@@ -56,6 +62,7 @@ export function ReviewDialog({
             <div className="muted">
               {flightName(review)} · {review.minutes} min, {review.airborne_minutes} in the air · {review.calls} calls
             </div>
+            {review.response && <div className="muted">{responseText(review.response)}</div>}
             {review.findings.length === 0 ? (
               <p className="muted">
                 Nothing to look at: no frequency went silent, no hand-off was lost, and nothing was said or left unsaid

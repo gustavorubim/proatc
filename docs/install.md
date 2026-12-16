@@ -2,7 +2,9 @@
 
 Download the file for your system from the [latest release](https://github.com/gustavorubim/proatc/releases/latest). The app is not code-signed (a certificate costs money this free project does not have), so each system warns you the first time.
 
-On every system, the first start downloads Python, the speech libraries and the speech models: several minutes and about 3 GB of disk.
+On every system, the first start downloads Python, the speech libraries and the speech models: several minutes and about 3 GB of disk. The window says how much is being downloaded.
+
+Click "Add OpenRouter key" and paste a key from [openrouter.ai/keys](https://openrouter.ai/keys). The key is tested with OpenRouter when it is saved, and one it does not know is refused. Without a key the calls to click work and spoken and typed calls are not understood; the window says so.
 
 ## Windows 10 or 11
 
@@ -54,4 +56,4 @@ The AppImage updates itself. Speech recognition runs on the processor.
 
 The sound check never starts by itself, and refuses to run while the aircraft is moving or a controller is talking: it would talk over your flight. Its result goes into the app's journal and into the next problem report. From a source checkout the same tools are `uv run proatc sound-check` and `uv run proatc report` (add `--hide` to mask the callsign and positions).
 
-In X-Plane, Settings > Network must allow incoming traffic: the app reads the sim through X-Plane's Web API on port 8086. If X-Plane was not installed with its installer and the app cannot find it, set `xplane_path` under `[sim]` in `config.toml` in the app's data folder.
+In X-Plane, Settings > Network must allow incoming traffic: the app reads the sim through X-Plane's Web API on port 8086. If X-Plane was not installed with its installer, the app asks for its folder at the first start and keeps it.

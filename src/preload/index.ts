@@ -13,6 +13,8 @@ const api = {
   },
   version: (): Promise<string> => ipcRenderer.invoke('app-version'),
   reveal: (path: string): Promise<boolean> => ipcRenderer.invoke('reveal', path),
+  /** The system's folder picker, for the X-Plane folder. */
+  chooseFolder: (): Promise<string | null> => ipcRenderer.invoke('choose-folder'),
   updateState: (): Promise<UpdateState> => ipcRenderer.invoke('update-state'),
   checkForUpdates: (): Promise<UpdateState> => ipcRenderer.invoke('update-check'),
   installUpdate: (): Promise<void> => ipcRenderer.invoke('update-install'),

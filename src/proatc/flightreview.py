@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+import statistics
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -394,7 +395,30 @@ def summary(records) -> dict:
         "minutes": round((records[-1]["t"] - records[0]["t"]) / 60) if records else 0,
         "airborne_minutes": round((flown[-1]["t"] - flown[0]["t"]) / 60) if flown else 0,
         "calls": len(calls),
+        "response": response(records),
     }
+
+
+def response(records) -> dict | None:
+    """How long the pilot waited for an answer, from letting go of the key to the controller's first word. The
+    clicked calls are counted only when none was spoken: they need no listening."""
+    kept = [r for r in records if r.get("type") == "response" and isinstance(r.get("seconds"), int | float)]
+    spoken = sorted(r["seconds"] for r in kept if r.get("source") == "voice")
+    waits = spoken or sorted(r["seconds"] for r in kept if r.get("source") in ("clicked", "typed"))
+    if not waits:
+        return None
+    return {
+        "typical": round(statistics.median(waits), 1),
+        "slowest": round(waits[-1], 1),
+        "calls": len(waits),
+        "spoken": bool(spoken),
+    }
+
+
+def response_text(wait: dict) -> str:
+    what = "spoken" if wait["spoken"] else "clicked or typed"
+    calls = f"{wait['calls']} {what} call{'s' if wait['calls'] != 1 else ''}"
+    return f"Time to the answer: usually {wait['typical']} s, {wait['slowest']} s at the slowest ({calls})"
 
 
 def for_app(findings: list[dict]) -> list[dict]:
@@ -421,6 +445,8 @@ def as_text(findings: list[dict], about: dict | None = None) -> str:
             else "no flight plan"
         )
         lines.append(f"Flight of {about['started']}, {route}: {about['minutes']} min, {about['calls']} calls by the pilot")
+        if about.get("response"):
+            lines.append(response_text(about["response"]))
     if not findings:
         return "\n".join([*lines, "Flight review: nothing to look at.", ""])
     lines.append(f"Flight review: {len(findings)} thing{'s' if len(findings) != 1 else ''} to look at")

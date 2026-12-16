@@ -17,9 +17,12 @@ import re
 import threading
 import time
 from contextlib import nullcontext
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
-from . import airac, flightreview, phrasing, questions, realtraffic, resolver, soundcheck, system_check
+import numpy as np
+
+from . import airac, audio_io, flightreview, phrasing, questions, realtraffic, resolver, soundcheck, system_check
 from . import report as problem_report
 from .airspace import open_airspace
 from .airways import open_airways
@@ -38,9 +41,9 @@ from .flightlog import WITH_CONTEXT, FlightLog
 from .health import check, for_app
 from .intents import Intent, IntentParser
 from .joystick import JoystickButtons
-from .llm import Controller, LlmError
+from .llm import Controller, LlmError, one_call
 from .metar import MetarStore
-from .navdata import AirportDB
+from .navdata import AirportDB, NoXPlane, is_xplane
 from .navfix import open_navfix
 from .phraseology import filed_callsign
 from .procedures import NavaidNames, route_fixes
@@ -55,6 +58,8 @@ from .tts import TextToSpeech, download_models, models_present
 from .xpbridge import SimUnavailable, XPBridge, describe, magnetic_variation, same_channel, transmit_radio, tuned_khz
 
 log = logging.getLogger(__name__)
+NO_MODEL = "Without a language model spoken and typed calls are not understood. The calls to click work."
+ADD_KEY = "Add an OpenRouter key under Settings, Language model."
 MAX_TRANSMISSION_S = 90  # the longest a transmission records: a full clearance readback takes about twenty
 
 MIN_SECONDS = 0.4
@@ -97,22 +102,37 @@ def what_to_say(suggestions: list[dict]) -> list[dict]:
 
 
 def audio_options() -> dict:
-    """Microphones and speakers to choose from: the devices of Windows' default audio interface."""
-    import sounddevice as sd
+    """Microphones and speakers to choose from: the devices of the system's default audio interface, by name."""
+    return {
+        "inputs": [{"id": number, "name": name} for number, name in audio_io.devices("input")],
+        "outputs": [{"id": number, "name": name} for number, name in audio_io.devices("output")],
+    }
 
-    try:
-        default_api = sd.query_devices(kind="input")["hostapi"]
-    except Exception:
-        default_api = 0
-    inputs, outputs = [], []
-    for index, device in enumerate(sd.query_devices()):
-        if device["hostapi"] != default_api:
+
+def named_devices(audio) -> dict:
+    """The names of the devices a settings file from before 0.51 has by number, as the system numbers them now."""
+    names = {}
+    for kind in ("input", "output"):
+        number = getattr(audio, f"{kind}_device")
+        if number is None or getattr(audio, f"{kind}_name"):
             continue
-        if device["max_input_channels"] > 0:
-            inputs.append({"id": index, "name": device["name"]})
-        if device["max_output_channels"] > 0:
-            outputs.append({"id": index, "name": device["name"]})
-    return {"inputs": inputs, "outputs": outputs}
+        name = next((name for found, name in audio_io.devices(kind) if found == number), None)
+        if name:
+            names[f"{kind}_name"], names[f"{kind}_device"] = name, None
+    return names
+
+
+@dataclass
+class Keyed:
+    """One press of the talk key: the frequency it was begun on and what was said. Each keeps its own, so that a
+    call made while another is still being answered does not take its place."""
+
+    khz: int | None = None
+    press: int | None = None
+    recording: bool = False  # the microphone started
+    audio: np.ndarray | None = None  # what it heard, once the key was let go
+    ended: threading.Event = field(default_factory=threading.Event)
+    ended_at: float = 0.0  # when the pilot stopped talking: the wait for the answer counts from here
 
 
 class Session:
@@ -128,6 +148,8 @@ class Session:
         self.ready = False
         self.controller = self.parser = None
         self.download_models = False  # the desktop app fetches missing voice files itself
+        self.ask_folder = False  # and asks for the X-Plane folder when it is not found
+        self._folder_given = threading.Event()
         self.options: dict = {"inputs": [], "outputs": [], "voices": [], "joysticks": []}
         self.capturing = False
         self.joystick = None
@@ -135,7 +157,7 @@ class Session:
         self._last_atc: tuple[str, str] | None = None
         self._read_back: tuple | None = None  # (instruction, reminded) the copilot has already read back
         self._followed: tuple | None = None  # (frequency, hand-off number) the copilot has already tuned
-        self._keyed_khz: int | None = None  # the frequency the microphone was last keyed on
+        self._speaking: Keyed | None = None  # the call being made: the key is down
         self.computer: list[dict] = []  # what could be checked about this computer (system_check.py)
         self.navdata = None  # the navigation data the sim loads and its AIRAC cycle (airac.py)
         self._plan_warning: tuple = (None, "")  # the plan last checked against it, and what there was to say
@@ -143,7 +165,6 @@ class Session:
         self._answers: queue.Queue = queue.Queue()  # the person's answers to the sound check's questions
         checked = soundcheck.last(PROJECT_DIR / "logs")
         self.last_sound_check: str = checked.get("verdict", "") if isinstance(checked, dict) else ""
-        self._recording = False  # the microphone was started at key-down
         self._keying = threading.Lock()  # between the key going down and a finished job letting others talk
         self._tx_timer: threading.Timer | None = None  # ends a transmission MAX_TRANSMISSION_S after key-down
         self._missed: tuple | None = None  # a readback of the copilot's that nobody heard, tried once more
@@ -254,21 +275,50 @@ class Session:
 
     # ---- start-up -----------------------------------------------------------
 
+    def _open_airports(self, startup: Startup):
+        """X-Plane's airports. A sim the installer's record does not lead to is asked for, and the start goes on."""
+        asked = False
+        while True:
+            try:
+                db = AirportDB.open(self.config.sim.xplane_path, progress=startup.part)
+            except NoXPlane:
+                if not self.ask_folder:
+                    raise
+                asked = True
+                self._folder_given.clear()
+                self.emit({"type": "xplane_folder", "wanted": True})
+                self._folder_given.wait()
+                continue
+            if asked:
+                self.emit({"type": "xplane_folder", "wanted": False})
+            return db
+
+    def use_xplane(self, folder: str) -> None:
+        """The X-Plane folder, chosen in the window: kept, and the start goes on with it."""
+        chosen = Path(folder)
+        if not is_xplane(chosen):
+            raise ValueError(
+                f"X-Plane 12 is not in {folder}. Choose the folder that holds X-Plane itself and its Resources folder."
+            )
+        self.apply_settings({"sim": {"xplane_path": str(chosen)}})
+        self._folder_given.set()
+
     def load(self) -> None:
         config, emit = self.config, self.emit
         # The window shows a loading bar from these steps; the status lines go to the engine's log and the journal.
         startup = Startup(emit)
         startup.step("airports")
         emit({"type": "status", "text": "Reading X-Plane airport data..."})
-        self.db = AirportDB.open(config.sim.xplane_path, progress=startup.part)
+        self.db = self._open_airports(startup)
         startup.step("speech_to_text")
         emit({"type": "status", "text": "Loading speech models (first run downloads the speech-to-text model)..."})
-        if self.download_models and fetch_speech_model(config.stt, lambda done: startup.part(0.9 * done)):
+        if self.download_models and fetch_speech_model(config.stt, lambda done: startup.part(0.9 * done), startup.downloading):
             emit({"type": "status", "text": "Speech-to-text model downloaded."})
         self.stt = SpeechToText(config.stt)
         startup.step("voice")
         if self.download_models and not models_present():
-            download_models(lambda text: emit({"type": "status", "text": text}), lambda done: startup.part(0.8 * done))
+            download_models(lambda text: emit({"type": "status", "text": text}), lambda done: startup.part(0.8 * done),
+                            startup.downloading)  # fmt: skip
         try:
             self.tts = TextToSpeech(config.tts)
         except Exception as error:
@@ -284,7 +334,7 @@ class Session:
 
         self.set_key(openrouter_key())
         if not self.controller:
-            emit({"type": "status", "text": "No OPENROUTER_API_KEY found: echo mode, the controller will read your words back."})
+            emit({"type": "info", "text": f"{NO_MODEL} {ADD_KEY}"})
 
         self.bridge = XPBridge(config.sim.host, config.sim.port)
         self.bridge.callsign = str(load_settings().get("callsign") or "")
@@ -296,7 +346,8 @@ class Session:
                                             "until then the controller talks freely."})  # fmt: skip
 
         startup.step("navigation")
-        self.player = Player(config.audio.output_device)
+        self._keep_device_names()
+        self.player = Player(config.audio.output_device, name=config.audio.output_name, tell=self._device_told)
         self.book = AtisBook()
         root = self.db.xplane_root
         self.centers = CenterIndex.open(root)
@@ -330,7 +381,8 @@ class Session:
         second_db = AirportDB()  # each background thread has its own connection
         second_db.centers, second_db.metars = self.centers, self.metars
         self.second_radio = SecondRadio(
-            self.bridge, second_db, self.tts, Player(config.audio.output_device, alongside=True), self.book, config, emit,
+            self.bridge, second_db, self.tts,
+            Player(config.audio.output_device, alongside=True, name=config.audio.output_name), self.book, config, emit,
             clock=self.clock,
         )  # fmt: skip
         self.second_radio.start()
@@ -343,9 +395,15 @@ class Session:
             emit({"type": "info", "text": note})
         self.joystick = JoystickButtons(self._joystick_button, config.ptt.joystick, config.ptt.joystick_button)
         self.joystick.start()
-        self.recorder = Recorder(config.audio.input_device, limit_s=MAX_TRANSMISSION_S)
+        self.recorder = Recorder(
+            config.audio.input_device, limit_s=MAX_TRANSMISSION_S, name=config.audio.input_name, tell=self._device_told
+        )
+        audio_io.on_look = lambda: self.options.update(audio_options())  # one plugged in later can be chosen too
         try:
             self.options.update(audio_options())
+            if not self.options["inputs"]:
+                emit({"type": "info", "text": "No microphone was found. The calls to click and typed calls work; one plugged in "
+                                              "later is found by itself."})  # fmt: skip
             self.options["voices"] = self.tts.voices()
         except Exception:
             pass  # the settings screen then offers no choices; everything else works
@@ -366,38 +424,47 @@ class Session:
         timer.daemon = True
         self._tx_timer = timer
         timer.start()
-        self._keyed_khz = tuned_khz(self.bridge.snapshot()) if self.ready and self.bridge.connected else None
+        khz = tuned_khz(self.bridge.snapshot()) if self.ready and self.bridge.connected else None
+        call = self._speaking = Keyed(khz, getattr(self.ptt, "presses", None))
         recorder = getattr(self, "recorder", None)
-        self._recording = False
         if recorder is not None:
             try:
                 recorder.start()
-                self._recording = True
+                call.recording = True
             except Exception as error:  # the job tries again, and reports what is wrong
                 self.emit({"type": "error", "text": f"Microphone: {error}"})
-        self.jobs.put(("voice", getattr(self.ptt, "presses", None), None))  # for this press
+        self.emit({"type": "tx", "on": True})
+        self.jobs.put(("voice", call, None))
 
     def _key_up(self) -> None:
         """The transmission ended: the microphone stops now, even while the job for the call is still waiting
-        its turn. What it recorded waits for that job."""
+        its turn. What it recorded waits for that job, whatever is said after it."""
         timer, self._tx_timer = self._tx_timer, None
         if timer is not None:
             timer.cancel()
+        call, self._speaking = self._speaking, None
         recorder = getattr(self, "recorder", None)
-        if recorder is not None and hasattr(recorder, "halt"):
+        if recorder is not None:
             try:
-                recorder.halt()
-            except Exception:
-                pass  # the job's own stop reports a microphone that misbehaves
+                heard = recorder.stop()
+                if call is not None and call.recording:
+                    call.audio = heard
+            except Exception as error:
+                self.emit({"type": "error", "text": f"Microphone: {error}"})
+        self.emit({"type": "tx", "on": False})
+        if call is not None:
+            call.ended_at = time.perf_counter()
+            call.ended.set()
 
-    def _microphone_again(self, press) -> bool:
+    def _microphone_again(self, call: Keyed) -> bool:
         """The microphone did not start when the key went down (that was reported): try once more, for that same
         press while it is still held. Under the key's lock, so a release waits for this and then stops it."""
         with getattr(self.ptt, "lock", None) or nullcontext():
-            if press is None or press != getattr(self.ptt, "presses", None) or not self.ptt.pressed.is_set():
+            if call.ended.is_set() or call is not self._speaking or not self.ptt.pressed.is_set():
                 return False
             try:
                 self.recorder.start()
+                call.recording = True
                 return True
             except Exception as error:
                 self.emit({"type": "error", "text": f"Microphone: {error}"})
@@ -418,7 +485,7 @@ class Session:
         self.ptt.press() if down else self.ptt.release()
 
     def set_key(self, key: str | None) -> None:
-        """Use this OpenRouter key from now on (None: echo mode). A local model needs no key."""
+        """Use this OpenRouter key from now on (None: only the calls to click work). A local model needs no key."""
         usable = key or self.config.llm.provider == "local"
         self.controller = Controller(self.config.llm, key, self.usage) if usable else None
         self.parser = IntentParser(self.controller) if self.controller else None
@@ -437,11 +504,13 @@ class Session:
         audio, ptt, atc = cleaned.get("audio", {}), cleaned.get("ptt", {}), cleaned.get("atc", {})
         if "engine" in cleaned.get("tts", {}):
             self._use_voice_engine(cleaned["tts"]["engine"])
-        if "input_device" in audio:
-            self.recorder.device = audio["input_device"]
-        if "output_device" in audio:
-            self.player.device = audio["output_device"]
-            self.second_radio.player.device = audio["output_device"]
+        if {"input_name", "input_device"} & set(audio):
+            self.recorder.choose(self.config.audio.input_name)
+            self.recorder.device = self.config.audio.input_device
+        if {"output_name", "output_device"} & set(audio):
+            for player in (self.player, self.second_radio.player):
+                player.choose(self.config.audio.output_name)
+                player.device = self.config.audio.output_device
         if "key" in ptt:
             self.ptt.set_key(ptt["key"])
         if "joystick" in ptt or "joystick_button" in ptt:
@@ -458,6 +527,21 @@ class Session:
             self.watch_runways()
         if "datalink" in atc:
             self.use_datalink(atc["datalink"])
+
+    def _device_told(self, kind: str, text: str) -> None:
+        self.emit({"type": kind, "text": text})
+
+    def _keep_device_names(self) -> None:
+        """A device chosen in an earlier version was kept by its number: from now on by its name."""
+        try:
+            chosen = named_devices(self.config.audio)
+            _apply(self.config.audio, chosen)
+            kept = (load_settings().get("config") or {}).get("audio") or {}
+            chosen = {key: value for key, value in chosen.items() if kept.get(f"{key.split('_')[0]}_device") is not None}
+            if chosen:
+                save_overrides({"audio": chosen})
+        except Exception:
+            log.exception("the sound devices chosen by number could not be named")  # the numbers are used, as before
 
     def use_datalink(self, on: bool) -> None:
         """Start or stop answering the aircraft's CPDLC. While it answers, the centre writes what it can."""
@@ -824,11 +908,12 @@ class Session:
                     self.player.stop()
                     try:
                         if kind == "voice":
-                            recording, self._recording = self._recording, False  # a key going down again sets it anew
-                            if recording or self._microphone_again(text):
+                            if text.recording or self._microphone_again(text):
+                                if not self.clock.wait(text.ended, MAX_TRANSMISSION_S):
+                                    self.ptt.release()  # a key the system never let go: _too_long did not come either
                                 _exchange(self.config, self.bridge, self.db, self.book, self.stt, self.tts,
-                                          self.controller, self.player, self.ptt, self.recorder, self.engine,
-                                          self.parser, self.emit, on_khz=self._keyed_khz, recording=True)  # fmt: skip
+                                          self.controller, self.player, self.ptt, text, self.engine,
+                                          self.parser, self.emit)  # fmt: skip
                         elif kind in ("explain", "what_next"):
                             self._instructor(kind)
                         elif kind == "debrief":
@@ -1032,24 +1117,11 @@ def run(config: Config) -> None:
     session.run_forever()
 
 
-def _exchange(config, bridge, db, book, stt, tts, controller, player, ptt, recorder, engine=None, parser=None,
-              emit: Emit = console, on_khz: int | None = None, recording: bool = False) -> None:  # fmt: skip
-    """One voice transmission: record while the key is held, transcribe, answer. `on_khz`: the frequency the
-    key was pressed on; `recording`: the microphone has recorded since then. Both when the key went down
-    before this job began."""
-    if on_khz is None and bridge.connected:
-        on_khz = tuned_khz(bridge.snapshot())
-    if not recording:
-        recorder.start()
-    emit({"type": "tx", "on": True})
-    if not ptt.released.wait(MAX_TRANSMISSION_S):
-        # A key left down (a window or a device gone, a key the system never let go): the microphone is not left
-        # recording, and the radio is not kept waiting.
-        ptt.release()
-        emit({"type": "info", "text": f"transmission ended after {MAX_TRANSMISSION_S} seconds: release the key between calls"})
-    audio = recorder.stop()
-    emit({"type": "tx", "on": False})
-    started = time.perf_counter()
+def _exchange(config, bridge, db, book, stt, tts, controller, player, ptt, call: Keyed, engine=None, parser=None,
+              emit: Emit = console) -> None:  # fmt: skip
+    """One voice transmission, once the key is let go: transcribed, then answered."""
+    on_khz, started = call.khz, call.ended_at or time.perf_counter()
+    audio = call.audio if call.audio is not None else np.zeros(0, dtype=np.float32)
     if audio.size < MIC_RATE * MIN_SECONDS:
         emit({"type": "info", "text": "too short: keep the key held while you speak"})
         return
@@ -1194,11 +1266,16 @@ def _respond(transcript, source, intent, started, config, bridge, db, book, tts,
 
     heard = time.perf_counter()
     emit({"type": "pilot", "text": transcript, "source": source})
+    unread = False
     try:
-        answer = _answer(transcript, intent, context, station_key, station, issue, raw, controller, engine, parser, emit)
+        with one_call(local=config.llm.provider == "local"):
+            answer = _answer(transcript, intent, context, station_key, station, issue, raw, controller, engine, parser, emit)
     except LlmError as error:
         emit({"type": "error", "text": str(error)})
-        return True
+        if station is None or engine is None:
+            return True
+        # Nobody read the call: the pilot hears so, as from a controller who did not catch it, and nothing is decided.
+        answer, unread = f"{engine._callsign(raw)}, say again", True
     thought = time.perf_counter()
     if not answer:
         note = engine.flight.last_note if engine is not None else ""
@@ -1211,14 +1288,18 @@ def _respond(transcript, source, intent, started, config, bridge, db, book, tts,
     if engine is not None and engine.flight.last_event:
         event["event"] = engine.flight.last_event
         engine.flight.last_event = ""
+    if unread:
+        event["unread"] = True
     emit(event)
+    if unread and source != "copilot":
+        emit({"type": "coach", "text": "The language model did not read that call. The calls to click need no model."})
     if context.get("way_out"):
         emit({"type": "coach", "text": f"The controller has no instruction for that. Here you could say: “{context['way_out']}”"})
 
     def timings() -> None:  # when the first sound is ready to play
         voiced = time.perf_counter()
         emit({"type": "timings", "listen": heard - started, "think": thought - heard, "voice": voiced - thought,
-              "total": voiced - started})  # fmt: skip
+              "total": voiced - started, "source": source})  # fmt: skip
 
     ticket = transmit(tts, player, answer, station_voice(tts, station), config.radio, timings)
     player.wait(ticket, should_stop=ptt.pressed.is_set)  # pressing the key again cuts the controller off
@@ -1275,7 +1356,10 @@ def _answer(transcript, intent, context, station_key, station, issue, raw, contr
             return reply.text
         context["flight"] = engine.summary()
     if not controller:
-        return f"Readback check. {transcript}"
+        if station and engine:  # nobody read the call: the pilot is told why, and nothing is made of it
+            engine.flight.last_note = NO_MODEL
+            return ""
+        return f"Readback check. {transcript}"  # no flight: the audio chain can still be tried
     if station and engine:
         # The rules engine has no answer. The model may inform or decline; it may not clear or instruct,
         # because nothing it says would be known to the engine or checked against the airport's data.

@@ -200,13 +200,15 @@ def models_present() -> bool:
     return MODEL_FILE.exists() and VOICES_FILE.exists()
 
 
-def download_models(report=print, progress=None) -> None:
+def download_models(report=print, progress=None, size=None) -> None:
     """Fetch the Kokoro voice files that are missing. `report` receives progress lines; `progress`, when given, how
     much of the missing files is on disk (0 to 1) as they arrive."""
     import httpx
 
     sizes = {path: SIZES.get(path, 0) for path in DOWNLOADS if not path.exists()}
     whole, before = sum(sizes.values()), 0
+    if size and whole:
+        size(whole / 1e6)
     for path, url in DOWNLOADS.items():
         if path.exists():
             report(f"Already present: {path.name}")

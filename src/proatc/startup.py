@@ -32,6 +32,7 @@ class Startup:
         self._start = 0  # where the current step's share begins
         self._share = 0  # the current step's share
         self._sent = -1
+        self._download = 0  # MB the current step is fetching, for the line under the bar
 
     def step(self, name: str) -> None:
         """`name` begins: every step before it is done."""
@@ -39,7 +40,13 @@ class Startup:
         with self._lock:
             self._start = sum(self.steps[before] for before in names[: names.index(name)])
             self._share = self.steps[name]
-        self._send(self._start)
+            told, self._download = self._download, 0
+        self._send(self._start, again=bool(told))
+
+    def downloading(self, megabytes: float) -> None:
+        """The current step downloads this much: said under the bar, as it is why the first start is slow."""
+        self._download = round(megabytes)
+        self._send(self._start, again=True)
 
     def part(self, fraction: float) -> None:
         """The current step is `fraction` of the way through (a download's bytes, from another thread too)."""
@@ -50,10 +57,13 @@ class Startup:
     def done(self) -> None:
         self._send(self.total, over=True)
 
-    def _send(self, where: float, over: bool = False) -> None:
+    def _send(self, where: float, over: bool = False, again: bool = False) -> None:
         percent = 100 if over else min(int(where * 100 / self.total), 99)
         with self._lock:
-            if percent <= self._sent:
+            if percent <= self._sent and not again:
                 return
-            self._sent = percent
-        self.emit({"type": "loading", "percent": percent})
+            self._sent = percent = max(percent, self._sent)
+            event = {"type": "loading", "percent": percent}
+            if self._download:
+                event["download_mb"] = self._download
+        self.emit(event)

@@ -126,6 +126,7 @@ export function useEngine() {
     closeDebrief: () => dispatch({ type: 'close_debrief' }),
     closeSoundCheck: () => dispatch({ type: 'close_sound_check' }),
     closeReport: () => dispatch({ type: 'close_report' }),
-    closeReview: () => dispatch({ type: 'close_review' })
+    closeReview: () => dispatch({ type: 'close_review' }),
+    forgetKeyCheck: () => dispatch({ type: 'forget_key_check' })
   }
 }

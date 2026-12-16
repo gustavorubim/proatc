@@ -13,6 +13,13 @@ describe('the start-up view', () => {
     expect(page).not.toMatch(/speech|model|CUDA|download/i)
   })
 
+  it('says how much is downloaded, while something is', () => {
+    expect(renderToStaticMarkup(<StartupProgress percent={42} downloadMb={484.2} />)).toContain(
+      'Downloading 484 MB, this once'
+    )
+    expect(renderToStaticMarkup(<StartupProgress percent={2} downloadMb={1934} />)).toContain('1.9 GB')
+  })
+
   it('keeps the bar between 0 and 100 and in whole numbers', () => {
     expect(renderToStaticMarkup(<StartupProgress percent={-3} />)).toContain('aria-valuenow="0"')
     expect(renderToStaticMarkup(<StartupProgress percent={140} />)).toContain('width:100%')

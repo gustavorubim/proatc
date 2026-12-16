@@ -15,11 +15,21 @@ export interface Loading {
   done: number
   /** The engine's own percentage, once it has sent one. */
   engine: number | null
+  /** What the engine's own step downloads, in MB; 0 when it downloads nothing. */
+  downloadMb: number
   /** What the bar shows. It never goes back, though more downloads may be announced. */
   percent: number
 }
 
-export const initialLoading: Loading = { pending: {}, finished: [], total: 0, done: 0, engine: null, percent: 0 }
+export const initialLoading: Loading = {
+  pending: {},
+  finished: [],
+  total: 0,
+  done: 0,
+  engine: null,
+  downloadMb: 0,
+  percent: 0
+}
 
 /** The share of the bar the set-up's downloads take, when there are any. */
 export const SETUP_SHARE = 40
@@ -66,7 +76,13 @@ export function withLine(loading: Loading, line: string): Loading {
 }
 
 /** The engine's own percentage (a `loading` message). */
-export function withEngine(loading: Loading, percent: number): Loading {
+export function withEngine(loading: Loading, percent: number, downloadMb = 0): Loading {
   const engine = Math.min(100, Math.max(loading.engine ?? 0, percent))
-  return settled({ ...loading, engine })
+  return settled({ ...loading, engine, downloadMb })
+}
+
+/** What is being downloaded now, in MB, for the line under the bar: the set-up's libraries, then the engine's models. */
+export function downloadMb(loading: Loading): number {
+  if (loading.engine !== null) return loading.downloadMb
+  return Object.keys(loading.pending).length ? loading.total / 1e6 : 0
 }
