@@ -43,7 +43,8 @@ WORDS = {
     "request_approach": "approach", "request_visual": "visual approach", "request_diversion": "diversion",
     "request_flight_following": "radar service", "request_runway": "runway change", "report_leaving": "frequency change",
     "request_weather": "weather information", "request_vectors": "vectors", "request_speed": "speed change",
-    "request_short_approach": "short approach", "request_reroute": "reroute",
+    "request_short_approach": "short approach", "request_reroute": "reroute", "request_extend_downwind": "extended downwind",
+    "request_orbit": "orbit", "request_full_stop": "full stop", "request_taxi_back": "taxi", "cancel_ifr": "I F R cancellation",
 }  # fmt: skip
 # Which controller a request belongs to: the one to send the pilot to when this one cannot help.
 BELONGS = {
@@ -54,7 +55,8 @@ BELONGS = {
     "request_climb": "radar", "request_descent": "radar", "request_direct": "radar", "request_hold": "radar",
     "request_deviation": "radar", "request_approach": "radar", "request_visual": "radar", "request_diversion": "radar",
     "request_flight_following": "radar", "request_vectors": "radar", "request_speed": "radar",
-    "request_short_approach": "radar", "request_reroute": "radar",
+    "request_short_approach": "radar", "request_reroute": "radar", "request_extend_downwind": "tower",
+    "request_orbit": "tower", "request_full_stop": "tower", "request_taxi_back": "ground", "cancel_ifr": "radar",
 }  # fmt: skip
 NEAR_NM = 30  # the sim's weather at the aircraft stands for an airport's this close
 SHORT_RUNWAY_M = 1200  # shorter than this and well short of the airport's longest: not for an airliner

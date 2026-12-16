@@ -14,7 +14,7 @@ from .emergency import NATURES, said
 INTENTS = {
     "radio_check": "radio check or test call",
     "initial_call": "only a greeting or callsign, no request yet",
-    "request_clearance": "asks for IFR or VFR departure clearance",
+    "request_clearance": "asks for an IFR or VFR clearance, on the ground or in the air (to pick up IFR)",
     "request_pushback": "asks for push back, start-up, or both",
     "request_taxi": "asks to taxi (for departure, or to parking after landing)",
     "ready_for_departure": "ready for departure / ready for takeoff / holding short ready / lined up",
@@ -51,6 +51,11 @@ INTENTS = {
     "request_special_vfr": "asks for special V F R",
     "request_circuits": "asks for circuits, closed traffic, or to remain in the pattern",
     "request_low_approach": "asks for a low approach or a low pass",
+    "request_extend_downwind": "in the circuit, asks to extend the downwind leg",
+    "request_orbit": "in the circuit, asks for an orbit or a three-sixty turn (set direction when left or right is said)",
+    "request_full_stop": "in the circuit, says the next landing is a full stop",
+    "request_taxi_back": "after landing, asks to taxi back to the runway for another takeoff or circuit",
+    "cancel_ifr": "cancels the I F R flight plan or clearance, or asks to continue V F R instead of I F R",
     "traffic_call": "a blind call or self-announcement to other traffic at an airfield with no controller (addressed to 'traffic')",
     "request_touch_and_go": "asks for a touch and go",
     "going_around": "going around / missed approach",
@@ -83,7 +88,8 @@ INTENTS = {
         "an assigned speed"
     ),
     "request_short_approach": (
-        "being vectored to land, asks for a short approach, short vectors, a shorter final, or an early turn to base or to final"
+        "being vectored to land or in the circuit, asks for a short approach, short vectors, a shorter final, or an early "
+        "turn to base or to final"
     ),
     "other": "anything else",
 }

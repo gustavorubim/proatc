@@ -511,6 +511,7 @@ class Server(ThreadingHTTPServer):
     aircraft does not accept the certificate."""
 
     daemon_threads = True
+    request_queue_size = 64  # calls that wait while the computer is busy: the library's own 5 turns the others away
     allow_reuse_address = sys.platform != "win32"  # on Windows it would let two programs share the port
 
     def __init__(self, datalink: Datalink, address: str = "127.0.0.1", port: int = PORT,

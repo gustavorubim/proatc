@@ -22,7 +22,9 @@ from functools import partial
 from pathlib import Path
 
 from . import flown
-from .flights import fly_recorded, full_summary, pick_flights, sweep_flights, sweep_full
+from .alone import fly_alone
+from .alone import pick_flights as pick_alone
+from .flights import fly_recorded, full_summary, pick_flights, shared_data, sweep_flights, sweep_full
 from .mistakes import fly_mistaken, mistakes_summary
 from .navdata import AirportDB
 from .unusual import fly_unusual, unusual_summary
@@ -36,6 +38,7 @@ class Sweep:
     climb: bool = False  # `verify-flights`: from the climb to the destination's controller
     mistakes: int | None = None  # the seed of the pilot who makes mistakes
     unusual: int | None = None  # the seed of the pilot to whom unusual things happen
+    alone: int | None = None  # the seed of the flights between airports with no controller
     flights: int | None = None  # None: from every airport
 
 
@@ -51,6 +54,7 @@ SWEEPS = (
         Sweep(f"unusual-{seed}", f"go-arounds, diversions, emergencies, seed {seed}", unusual=seed, flights=1000)
         for seed in (1, 2)
     ),
+    Sweep("alone", "between airports with no controller", alone=1),
 )
 
 
@@ -72,8 +76,14 @@ def run_sweep(db: AirportDB, sweep: Sweep, workers: int, progress=None) -> tuple
             kinds[name].add(what.split(":")[0] if ": " in what.splitlines()[0] else "exception")
         records = [{"flight": name, "problems": sorted(found)} for name, found in kinds.items()]
         return report.summary().replace(" airports,", " flights,", 1), records, report.seconds
-    pairs = pick_flights(db, sweep.flights, towered=True)  # both ends on the ground, with a tower to talk to
-    if sweep.unusual is not None:
+    if sweep.alone is not None:
+        shared_data(db)  # the centres: which airports lie under one
+        pairs = pick_alone(db, sweep.flights)
+    else:
+        pairs = pick_flights(db, sweep.flights, towered=True)  # both ends on the ground, with a tower to talk to
+    if sweep.alone is not None:
+        fly, measures = partial(fly_alone, seed=sweep.alone), None
+    elif sweep.unusual is not None:
         fly, measures = partial(fly_unusual, seed=sweep.unusual), unusual_summary
     elif sweep.mistakes is not None:
         fly, measures = partial(fly_mistaken, seed=sweep.mistakes), mistakes_summary
