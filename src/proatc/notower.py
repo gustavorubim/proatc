@@ -82,6 +82,15 @@ def weather_for(engine, airport, raw: dict):
     return found or from_snapshot(raw, airport.elev_ft)
 
 
+def centre_brings_in(engine, airport) -> bool:
+    """Whether the centre works the approach to this airport itself: nobody else does, it lies in a centre's airspace,
+    and there is weather to choose a runway by."""
+    if not uncontrolled(engine, airport) or centre_over(engine, airport) is None:
+        return False
+    weather = weather_for(engine, airport, engine.last_raw)
+    return weather is not None and bool(engine.active_runways(airport, weather=weather))
+
+
 # ---- the arrival, worked by the centre -------------------------------------------------------------------------------
 
 
@@ -195,8 +204,11 @@ def pick_up(engine, intent, station, raw, callsign: str, hello: str):
     flight, faa = engine.flight, _faa(station)
     if intent.flight_rules == "VFR" or "lat" not in raw:
         return None
-    if flight.rules == "IFR":
-        to = f" to {flight.destination}" if flight.destination else ""
+    instruments_only = ifr._feet(raw) >= (CLASS_A_FT if faa else VISUAL_TOP_FT)  # the app was started in the cruise
+    if flight.rules == "IFR" or (flight.rules is None and instruments_only):
+        filed = engine.db.airport(flight.plan.destination) if flight.plan and flight.plan.destination else None
+        where = flight.destination or (filed.spoken_name if filed else None)
+        to = f" to {where}" if where else ""
         return Reply(f"{callsign}, {hello}you are cleared I F R{to} already")
     going = _going_to(engine, intent)
     if going is None:

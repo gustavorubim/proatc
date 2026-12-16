@@ -151,7 +151,7 @@ def test_the_centre_works_the_approach_and_sends_the_flight_to_the_advisory_freq
 
 def test_with_no_weather_known_the_centre_says_so_by_releasing_it(plains):
     world = plains("KXBB", "KXAA")
-    inbound = {key: value for key, value in arriving(world).items() if not key.startswith("wx")}
+    inbound = {key: value for key, value in arriving(world, lon=-99.6).items() if not key.startswith("wx")}
     assert "frequency change approved" in world.says(world.centre, inbound, "check_in", None)
 
 
@@ -215,6 +215,13 @@ def test_a_clearance_is_picked_up_in_the_air(plains):
     assert flight.rules == "IFR" and flight.cleared_ft == 8000 and f"squawk {' '.join(spoken(flight.squawk))}" in said
     assert flight.plan.destination == "KXBB"
     assert "you are cleared I F R to Deltaville already" in world.says(centre, CLIMBING, "request_clearance", None)
+
+
+def test_a_flight_first_heard_in_the_cruise_is_cleared_already(plains):
+    world = plains("KXBB", "ESXX")
+    world.flight.has_been_airborne, world.flight.phase = True, Phase.AIRBORNE
+    said = world.says(world.centre, {**CLIMBING, "elevation_m": 10000.0}, "request_clearance", None, flight_rules="IFR")
+    assert said.endswith("you are cleared I F R to Fjordby already")
 
 
 def spoken(digits: str) -> list[str]:

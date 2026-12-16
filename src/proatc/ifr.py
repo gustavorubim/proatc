@@ -2617,15 +2617,15 @@ def _ahead(raw: dict, miles: float | None = None) -> tuple[float, float]:
 def _handoff_nm(engine, destination) -> float:
     """How far out the centre hands the flight to the destination: to approach at 45 miles; to a tower with
     no approach controller only once it is in the tower's range."""
-    nobody = notower.uncontrolled(engine, destination)  # the centre's own to bring in: from as far out as approach would
-    return APPROACH_HANDOFF_NM if nobody or engine._handoff(destination, "approach") else TOWER_HANDOFF_NM
+    approach = engine._handoff(destination, "approach") or notower.centre_brings_in(engine, destination)
+    return APPROACH_HANDOFF_NM if approach else TOWER_HANDOFF_NM
 
 
 def _to_approach(engine, station, destination, raw, callsign, lead: str = ""):
     """'Contact approach', from a centre. Said once by each centre: if the pilot turns up on another centre
     without having reached approach, that one says it too."""
     flight = engine.flight
-    if notower.uncontrolled(engine, destination):
+    if notower.centre_brings_in(engine, destination):
         its_own = notower.to_its_centre(engine, station, destination, raw, callsign, lead)
         if its_own is not None:
             flight.told_approach, flight.approach_told_by = True, station.key
