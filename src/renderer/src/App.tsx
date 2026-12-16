@@ -6,11 +6,15 @@ import logo from './assets/logo.svg'
 import { ControllerRail, ControllerTimeline } from './Controllers'
 import { CallsignForm } from './CallsignForm'
 import { FlightStrip } from './FlightStrip'
+import { FolderDialog } from './FolderDialog'
+import { KeyDialog } from './KeyDialog'
 import { controllers, formatLevel, KIND_LABEL, type Layout, rememberLayout, savedLayout } from './layout'
+import { downloadMb } from './loading'
 import { PlanCycle, PlanWarning } from './PlanAirac'
 import { RealAtisDialog, RealAtisLine } from './RealAtis'
 import { SettingsDialog } from './Settings'
 import { StartupProgress } from './StartupProgress'
+import { Talk } from './Talk'
 import { ACTIVITY_LABEL, approachLabel, clearanceItems, xplaneLight } from './status'
 import { type Activity, fillDestination, type Line, stillOffered } from './store'
 import { TrafficMap } from './TrafficMap'
@@ -616,53 +620,6 @@ function LogLine({ line }: { line: Line }) {
   )
 }
 
-function KeyDialog({
-  hasKey,
-  onSave,
-  onClose
-}: {
-  hasKey: boolean
-  onSave: (key: string) => void
-  onClose: () => void
-}) {
-  const [key, setKey] = useState('')
-  const submit = (event: FormEvent): void => {
-    event.preventDefault()
-    if (key.trim()) onSave(key.trim())
-    onClose()
-  }
-  return (
-    <div className="scrim" onClick={onClose}>
-      <form className="dialog" onClick={(event) => event.stopPropagation()} onSubmit={submit}>
-        <h2>OpenRouter key</h2>
-        <p>
-          {hasKey
-            ? 'A key is already saved. Enter a new one to replace it.'
-            : 'No key yet: the controller only echoes.'}{' '}
-          The key is stored in the <code>.env</code> file next to the engine and is sent only to OpenRouter.
-        </p>
-        <input
-          type="password"
-          autoFocus
-          placeholder="sk-or-…"
-          value={key}
-          onChange={(event) => setKey(event.target.value)}
-          autoComplete="off"
-          spellCheck={false}
-        />
-        <div className="row">
-          <button type="button" className="ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="primary" disabled={!key.trim()}>
-            Save key
-          </button>
-        </div>
-      </form>
-    </div>
-  )
-}
-
 const MAP_KEY = 'proatc-map'
 const MAP_KIND_KEY = 'proatc-map-kind'
 
@@ -686,7 +643,17 @@ function savedMapKind(): MapKind {
 }
 
 export function App() {
-  const { store, send, pair, answerSoundCheck, closeDebrief, closeSoundCheck, closeReport, closeReview } = useEngine()
+  const {
+    store,
+    send,
+    pair,
+    answerSoundCheck,
+    closeDebrief,
+    closeSoundCheck,
+    closeReport,
+    closeReview,
+    forgetKeyCheck
+  } = useEngine()
   const engine = store.engine
   const [draft, setDraft] = useState('')
   const [asking, setAsking] = useState<Suggestion | null>(null)
@@ -1003,7 +970,9 @@ export function App() {
 
           <div className="log" onScroll={onLogScroll}>
             {store.fatal && <div className="line line-error">{store.fatal}</div>}
-            {!ready && !store.fatal && <StartupProgress percent={store.loading.percent} />}
+            {!ready && !store.fatal && (
+              <StartupProgress percent={store.loading.percent} downloadMb={downloadMb(store.loading)} />
+            )}
             {ready && store.log.length === 0 && (
               <div className="empty">
                 {inApp ? (
@@ -1089,25 +1058,12 @@ export function App() {
             <form className="entry" onSubmit={submitDraft}>
               {/* The computer's microphone is keyed from the computer only, not from a phone or tablet. */}
               {inApp && (
-                <button
-                  type="button"
-                  className={store.transmitting ? 'ptt live' : 'ptt'}
-                  disabled={!ready}
-                  title={`Hold to talk (or hold ${engine?.status.ptt_key ?? 'the push-to-talk key'})`}
-                  onMouseDown={() => send({ cmd: 'ptt', down: true })}
-                  onMouseUp={() => send({ cmd: 'ptt', down: false })}
-                  onMouseLeave={() => store.transmitting && send({ cmd: 'ptt', down: false })}
-                  onTouchStart={(event) => {
-                    event.preventDefault() // a touch must not also arrive as a mouse click
-                    send({ cmd: 'ptt', down: true })
-                  }}
-                  onTouchEnd={(event) => {
-                    event.preventDefault()
-                    send({ cmd: 'ptt', down: false })
-                  }}
-                >
-                  {store.transmitting ? 'Transmitting' : 'Hold to talk'}
-                </button>
+                <Talk
+                  live={store.transmitting}
+                  ready={ready}
+                  hint={`Hold to talk (or hold ${engine?.status.ptt_key ?? 'the push-to-talk key'})`}
+                  send={send}
+                />
               )}
               <input
                 placeholder="Type a call, or what you want in your own words"
@@ -1175,8 +1131,22 @@ export function App() {
       {keyOpen && (
         <KeyDialog
           hasKey={Boolean(engine?.status.has_key)}
-          onSave={(key) => send({ cmd: 'set_key', key })}
-          onClose={() => setKeyOpen(false)}
+          checked={store.keyChecked}
+          onSave={(key) => {
+            forgetKeyCheck()
+            send({ cmd: 'set_key', key })
+          }}
+          onClose={() => {
+            setKeyOpen(false)
+            forgetKeyCheck()
+          }}
+        />
+      )}
+      {inApp && store.folderWanted && (
+        <FolderDialog
+          problem={store.folderProblem}
+          onChoose={() => window.proatc?.chooseFolder() ?? Promise.resolve(null)}
+          onFolder={(path) => send({ cmd: 'xplane_folder', path })}
         />
       )}
     </div>

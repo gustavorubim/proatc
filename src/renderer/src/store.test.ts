@@ -442,3 +442,36 @@ describe("the traffic map's background, as kept", () => {
     expect(feed([{ type: 'info', text: 'COM1 tuned to 119.450' }], store).contacts).toHaveLength(3)
   })
 })
+
+describe('a connection made again', () => {
+  it('starts the conversation anew: the engine sends it from the start', () => {
+    const said: EngineMessage[] = [{ type: 'info', text: 'nobody answers' }]
+    const engine = { ...initialStore, engine: {} as Store['engine'] }
+    const before = feed(said, engine)
+    expect(before.log).toHaveLength(1)
+    const again = feed(said, reduce(before, { type: 'link', link: 'open' }))
+    expect(again.log).toHaveLength(1)
+  })
+
+  it('keeps what a first connection found there', () => {
+    const before = feed([{ type: 'error', text: 'error: Failed to download' }])
+    expect(reduce(before, { type: 'link', link: 'open' }).log).toHaveLength(1)
+  })
+})
+
+describe('the X-Plane folder and the key', () => {
+  it('asks for the folder, says why one was not taken, and stops asking', () => {
+    const wanted = feed([{ type: 'xplane_folder', wanted: true }])
+    expect(wanted.folderWanted).toBe(true)
+    const refused = feed([{ type: 'error', text: 'X-Plane 12 is not in C:\\' }], wanted)
+    expect(refused.folderProblem).toContain('is not in')
+    const found = feed([{ type: 'xplane_folder', wanted: false }], refused)
+    expect([found.folderWanted, found.folderProblem]).toEqual([false, null])
+  })
+
+  it('keeps what became of the key until it is read', () => {
+    const checked = feed([{ type: 'key_checked', saved: false, works: false, text: 'OpenRouter does not know it' }])
+    expect(checked.keyChecked?.saved).toBe(false)
+    expect(reduce(checked, { type: 'forget_key_check' }).keyChecked).toBeNull()
+  })
+})

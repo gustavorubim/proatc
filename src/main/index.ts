@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, BrowserWindow, globalShortcut, ipcMain, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, session, shell } from 'electron'
 import type { Connection } from '../shared/protocol'
 import { type Engine, engineEnv, enginePaths, engineSteps, freePort, startEngine } from './engine'
 import { externalLink } from './links'
@@ -183,6 +183,11 @@ if (!app.requestSingleInstanceLock()) {
     if (!engineLogs || !mayReveal(path, engineLogs)) return false
     shell.showItemInFolder(path)
     return true
+  })
+  ipcMain.handle('choose-folder', async () => {
+    const options: Electron.OpenDialogOptions = { title: 'The X-Plane 12 folder', properties: ['openDirectory'] }
+    const chosen = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
+    return chosen.canceled ? null : (chosen.filePaths[0] ?? null)
   })
   ipcMain.handle('update-state', () => getUpdateState())
   ipcMain.handle('update-check', () => checkForUpdates(true))

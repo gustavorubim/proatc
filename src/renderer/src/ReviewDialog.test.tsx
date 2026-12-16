@@ -42,6 +42,13 @@ function page(over: Partial<FlightReview> = {}, shared: { path: string; issue: s
 }
 
 describe('Review my flight', () => {
+  it('says how long the answers took, when there were any', () => {
+    expect(page({ response: { typical: 2.1, slowest: 4.8, calls: 23, spoken: true } })).toContain(
+      'usually 2.1 s, 4.8 s at the slowest (23 spoken calls)'
+    )
+    expect(page({ response: null })).not.toContain('Time to the answer')
+  })
+
   it('names a flight by when it began and its route', () => {
     expect(flightName(review)).toBe('2026-11-17 10:00 · EGXX to LFXX')
     expect(flightName(review.flights[1])).toBe('2026-11-16 09:00 · no flight plan')

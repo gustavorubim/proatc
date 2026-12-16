@@ -16,6 +16,40 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   )
 }
 
+/** Said under a device that is chosen and not there. */
+export function missing(chosen: string | null, devices: { name: string }[]): string | undefined {
+  return chosen && !devices.some((device) => device.name === chosen)
+    ? 'Not connected now: the system default is used until it is back'
+    : undefined
+}
+
+/**
+ * A microphone or a loudspeaker, by name. One that is not connected now stays chosen, and is used again when it is
+ * back; the system's default stands in for it until then.
+ */
+export function DeviceChoice({
+  chosen,
+  devices,
+  onChoose
+}: {
+  chosen: string | null
+  devices: { name: string }[]
+  onChoose: (name: string | null) => void
+}) {
+  const names = [...new Set(devices.map((device) => device.name))]
+  return (
+    <select value={chosen ?? ''} onChange={(event) => onChoose(event.target.value || null)}>
+      <option value="">System default</option>
+      {names.map((name) => (
+        <option key={name} value={name}>
+          {name}
+        </option>
+      ))}
+      {chosen && !names.includes(chosen) && <option value={chosen}>{chosen}</option>}
+    </select>
+  )
+}
+
 function Toggle({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   return (
     <button
@@ -259,7 +293,6 @@ export function SettingsDialog({
   const remote = engine.remote
   const change = (section: string, key: string, value: unknown): void =>
     send({ cmd: 'settings', changes: { [section]: { [key]: value } } })
-  const device = (value: string): number | null => (value === '' ? null : Number(value))
   const cost = engine.cost
   const checking = soundCheck?.state === 'running' || soundCheck?.state === 'question'
 
@@ -278,31 +311,19 @@ export function SettingsDialog({
           <LayoutChoice layout={layout} onLayout={onLayout} />
 
           <h3>Audio</h3>
-          <Row label="Microphone">
-            <select
-              value={values.audio.input_device ?? ''}
-              onChange={(e) => change('audio', 'input_device', device(e.target.value))}
-            >
-              <option value="">Windows default</option>
-              {options.inputs.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
+          <Row label="Microphone" hint={missing(values.audio.input_name, options.inputs)}>
+            <DeviceChoice
+              chosen={values.audio.input_name}
+              devices={options.inputs}
+              onChoose={(name) => change('audio', 'input_name', name)}
+            />
           </Row>
-          <Row label="Speakers or headset">
-            <select
-              value={values.audio.output_device ?? ''}
-              onChange={(e) => change('audio', 'output_device', device(e.target.value))}
-            >
-              <option value="">Windows default</option>
-              {options.outputs.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
+          <Row label="Speakers or headset" hint={missing(values.audio.output_name, options.outputs)}>
+            <DeviceChoice
+              chosen={values.audio.output_name}
+              devices={options.outputs}
+              onChoose={(name) => change('audio', 'output_name', name)}
+            />
           </Row>
           <Row label="Radio effect" hint="Makes controllers sound like a VHF radio">
             <Toggle on={values.radio.enabled} onChange={(on) => change('radio', 'enabled', on)} />

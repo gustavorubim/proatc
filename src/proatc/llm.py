@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
+from contextlib import contextmanager
 
 import httpx
 
 from .config import Llm, safe_url
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
+KEY_URL = "https://openrouter.ai/api/v1/key"  # what OpenRouter says about a key: costs nothing to ask
 
 SYSTEM_PROMPT = """You are an air traffic controller talking to one pilot over the radio in a flight simulator.
 Reply with exactly what the controller would say on frequency, in standard ICAO/FAA phraseology, and nothing else.
@@ -47,8 +50,104 @@ For this reply you may only give information from the context, say "standby", sa
 You must not issue any clearance or instruction of any kind: no taxi, takeoff, landing, climb, descent, heading, speed, route, frequency change or squawk. Those come from elsewhere. If the pilot asks for one, answer "<callsign>, unable, say again your request"."""
 
 
+# How long one question to the model may take in all: looking up the address, every retry, and an answer that comes
+# a few bytes at a time. A pilot who has heard nothing for longer has called again.
+LIMIT_S = 12.0
+LOCAL_LIMIT_S = 60.0  # a model on this computer may first have to be loaded
+
+
 class LlmError(RuntimeError):
     pass
+
+
+class LlmSlow(LlmError):
+    """The model did not answer in time."""
+
+
+_call = threading.local()
+
+
+@contextmanager
+def one_call(local: bool = False):
+    """Every question asked in here is for one call by the pilot: they share one limit. A call may be read, read again
+    with the conversation, and answered freely, and the pilot waits for all three."""
+    before = getattr(_call, "until", None)
+    _call.until = time.monotonic() + (LOCAL_LIMIT_S if local else LIMIT_S)
+    try:
+        yield
+    finally:
+        _call.until = before
+
+
+def _within(seconds: float, work):
+    """What `work` returns, if it is done in time. httpx's own limits are between one byte and the next, and do not
+    cover looking up the address: a connection lost, or an answer that drips, was waited for without end."""
+    done, result = threading.Event(), {}
+
+    def run() -> None:
+        try:
+            result["value"] = work()
+        except Exception as error:
+            result["error"] = error
+        done.set()
+
+    threading.Thread(target=run, name="model", daemon=True).start()
+    if not done.wait(max(seconds, 0.0)):
+        raise LlmSlow("The language model did not answer in time.")
+    if "error" in result:
+        raise result["error"]
+    return result["value"]
+
+
+def _answered(response, name: str) -> dict:
+    """The answer as data. A service can report its own trouble in an answer that says all is well (status 200)."""
+    try:
+        payload = response.json()
+    except ValueError as error:
+        raise LlmError(f"{name} sent an answer that could not be read: {response.text[:200]}") from error
+    problem = payload.get("error") if isinstance(payload, dict) else None
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    if not problem and choices and isinstance(choices[0], dict):
+        problem = choices[0].get("error")
+    if problem:
+        said = problem.get("message") if isinstance(problem, dict) else problem
+        raise LlmError(f"{name} reported a problem: {str(said or problem)[:300]}")
+    if not choices or not isinstance(choices[0], dict) or not isinstance(choices[0].get("message"), dict):
+        raise LlmError(f"{name} sent an answer with no text in it.")
+    return payload
+
+
+def trouble(status: int, name: str, text: str) -> str:
+    """What a refusal means for the person reading it."""
+    means = {
+        401: "the key is not valid. Enter it again under Settings",
+        402: "there is no credit left on the key",
+        403: "the key may not use this model",
+        404: "this model does not exist there. Check its name under Settings",
+        429: "too many requests for the moment",
+    }.get(status)
+    return f"{name} returned {status}: {means}." if means else f"{name} returned {status}: {text[:300]}"
+
+
+def check_key(key: str) -> tuple[bool | None, str]:
+    """Whether OpenRouter takes this key, and what to tell the person who entered it. None: could not be asked."""
+    try:
+        response = _within(LIMIT_S, lambda: httpx.get(KEY_URL, headers={"Authorization": f"Bearer {key}"}, timeout=10))
+    except (httpx.HTTPError, LlmSlow):
+        return None, "OpenRouter could not be reached, so the key was saved without being tested."
+    except (ValueError, UnicodeError):  # a character no key has: it cannot even be sent
+        return False, "That is not an OpenRouter key: it has characters no key has."
+    if response.status_code in (401, 403):
+        return False, "OpenRouter does not know this key. Check that it was copied whole."
+    if response.status_code != 200:
+        return None, f"OpenRouter could not test the key (it answered {response.status_code}), so it was saved untested."
+    try:
+        left = (response.json().get("data") or {}).get("limit_remaining")
+    except (ValueError, AttributeError):
+        left = None
+    if isinstance(left, int | float) and left <= 0:
+        return True, "The key works, but its spending limit is used up: raise it at OpenRouter."
+    return True, "The key works. Spoken and typed calls are understood from now on."
 
 
 class Controller:
@@ -80,9 +179,10 @@ class Controller:
             url, name = self.settings.local_url, "The local model"
             body = {"model": self.settings.local_model, "messages": body["messages"], "max_tokens": body["max_tokens"],
                     "temperature": temperature, "stream": False}  # fmt: skip
+        until = getattr(_call, "until", None) or time.monotonic() + (LOCAL_LIMIT_S if self.local else LIMIT_S)
         for attempt in range(3):
             try:
-                response = self.client.post(url, json=body)
+                response = _within(until - time.monotonic(), lambda: self.client.post(url, json=body))
             except httpx.HTTPError as error:
                 if self.local:
                     # The address may carry a password or a token: errors are shown, logged and reported without it.
@@ -94,10 +194,10 @@ class Controller:
                 raise LlmError(f"OpenRouter request failed: {error}") from error
             if response.status_code not in (429, 502, 503) or attempt == 2:
                 break
-            time.sleep(0.6 * (attempt + 1))
+            time.sleep(min(0.6 * (attempt + 1), max(until - time.monotonic(), 0.0)))
         if response.status_code != 200:
-            raise LlmError(f"{name} returned {response.status_code}: {response.text[:300]}")
-        payload = response.json()
+            raise LlmError(trouble(response.status_code, name, response.text))
+        payload = _answered(response, name)
         self._count(payload.get("usage") or {})
         choice = payload["choices"][0]
         text = (choice["message"]["content"] or "").strip()

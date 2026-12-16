@@ -196,7 +196,8 @@ def notes(text: str) -> tuple[list[tuple[str, str]], tuple[str, bool] | None]:
     for name, family in approaches:
         first.setdefault(name, family)  # the first said for a runway
     expected = EXPECTED.search(plain)
-    said = (_named(expected.group(2))[0], bool(expected.group(1))) if expected else None
+    named = _named(expected.group(2)) if expected else []  # none when the number is no runway's ("RY 88")
+    said = (named[0], bool(expected.group(1))) if named else None
     return list(first.items()), said
 
 

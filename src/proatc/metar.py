@@ -90,21 +90,29 @@ class MetarStore:
     def __init__(self, xplane_root: Path | None):
         self.folder = xplane_root / FOLDER if xplane_root else None
         self._file: Path | None = None
+        self._read: tuple | None = None  # its name, size and time when it was read: X-Plane may still be writing it
         self._reports: dict[str, str] = {}
         self._older_winds: dict[str, str] = {}  # for airports whose newest report has no wind
 
     def _refresh(self) -> None:
         if not self.folder or not self.folder.exists():
             return
-        newest = max(self.folder.glob("metar-*.txt"), key=lambda p: p.stat().st_mtime, default=None)
-        if newest is None or newest == self._file:
+        try:
+            found = [(path.stat(), path) for path in self.folder.glob("metar-*.txt")]
+        except OSError:
+            return  # one was removed meanwhile: looked at again the next time
+        if not found:
+            return
+        stat, newest = max(found, key=lambda each: each[0].st_mtime)
+        state = (newest, stat.st_size, stat.st_mtime)
+        if state == self._read:
             return
         reports: dict[str, str] = {}
         for line in newest.read_text(encoding="utf-8", errors="ignore").splitlines():
             ident, _, rest = line.partition(" ")
             if len(ident) == 4 and ident.isalnum() and rest[:6].isdigit():
                 reports[ident] = line
-        self._file, self._reports, self._older_winds = newest, reports, {}
+        self._file, self._read, self._reports, self._older_winds = newest, state, reports, {}
 
     def report(self, ident: str) -> str | None:
         self._refresh()

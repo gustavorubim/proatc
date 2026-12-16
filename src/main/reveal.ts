@@ -5,7 +5,8 @@ import type { EnginePaths } from './engine'
 // person to keep, inside the engine's own logs folder. Paths are checked relative to that folder.
 const REVEALABLE = [
   /^flight-\d{8}-\d{6}\.txt$/, // "Save log"
-  /^reports[\\/]proatc-report-\d{8}-\d{6}\.zip$/ // "Report a problem"
+  /^reports[\\/]proatc-report-\d{8}-\d{6}\.zip$/, // "Report a problem"
+  /^shared[\\/]proatc-flight-\d{8}-\d{6}-[A-Z0-9]+-[A-Z0-9]+\.zip$/ // "Share this flight"
 ]
 
 // A network path (\\host\share or //host/share): showing it would make the system contact that host.

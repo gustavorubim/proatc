@@ -1,49 +1,12 @@
 // The radio bar: the frequency, the last thing said, and a button for each call, in a window of its own above the
 // sim. Everything else is in the full window.
 
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useState } from 'react'
 import type { Command, Suggestion } from '../../shared/protocol'
 import { barText } from './bar'
 import { ACTIVITY_LABEL, xplaneLight } from './status'
 import { fillDestination, stillOffered, type Store } from './store'
-
-/** The talk button. The key is let go of when the bar is hidden with it held: the mouse is then let go elsewhere. */
-function Talk({ live, ready, hint, send }: { live: boolean; ready: boolean; hint: string; send: Send }) {
-  const held = useRef(false)
-  const key = (down: boolean): void => {
-    if (held.current === down) return
-    held.current = down
-    send({ cmd: 'ptt', down })
-  }
-  const release = useRef(key)
-  useEffect(() => {
-    release.current = key
-  })
-  useEffect(() => {
-    const hidden = (): void => {
-      if (document.hidden) release.current(false)
-    }
-    document.addEventListener('visibilitychange', hidden)
-    return () => document.removeEventListener('visibilitychange', hidden)
-  }, [])
-  return (
-    <button
-      className={live ? 'ptt live' : 'ptt'}
-      disabled={!ready}
-      title={hint}
-      onPointerDown={(event) => {
-        if (event.button !== 0) return
-        event.currentTarget.setPointerCapture(event.pointerId) // let go of anywhere, it is let go of
-        key(true)
-      }}
-      onPointerUp={() => key(false)}
-      onPointerCancel={() => key(false)}
-      onLostPointerCapture={() => key(false)}
-    >
-      {live ? 'Transmitting' : 'Hold to talk'}
-    </button>
-  )
-}
+import { Talk } from './Talk'
 
 type Send = (command: Command) => void
 

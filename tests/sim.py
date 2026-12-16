@@ -386,11 +386,11 @@ class SimRecorder:
 class SimPtt:
     """The push-to-talk key, as ptt.PushToTalk behaves."""
 
-    def __init__(self, clock: SimTime, on_down):
+    def __init__(self, clock: SimTime, on_down, on_up):
         self.clock = clock
         self.pressed, self.released = SimEvent(clock), SimEvent(clock)
         self.released.set()
-        self.on_down = on_down
+        self.on_down, self.on_up = on_down, on_up
         self.held: list[list[float]] = []  # [pressed at, released at]: when the pilot was transmitting
 
     def press(self) -> None:
@@ -401,10 +401,13 @@ class SimPtt:
             self.on_down()
 
     def release(self) -> None:
-        if self.pressed.is_set():
+        down = self.pressed.is_set()
+        if down:
             self.held[-1][1] = self.clock.monotonic()
         self.pressed.clear()
         self.released.set()
+        if down:
+            self.on_up()
 
     def stop(self) -> None:
         pass
@@ -512,7 +515,7 @@ class Rig:
         session.db, session.book, session.engine = self.db, AtisBook(), engine
         session.bridge, session.tts, session.stt = self.bridge, SimTts(self.clock, voice_delay), SimStt()
         session.player = SimPlayer(self.clock, voices=session.tts.made)
-        session.ptt = SimPtt(self.clock, on_down=session._key_down)
+        session.ptt = SimPtt(self.clock, session._key_down, session._key_up)
         session.recorder = SimRecorder(self.clock, session.ptt)
         session.controller, session.parser = SimModel(), SimParser()
         session.centers = self.db.centers

@@ -377,7 +377,7 @@ export interface EngineState {
   callsign_set?: string
   settings: {
     values: {
-      audio: { input_device: number | null; output_device: number | null }
+      audio: { input_name: string | null; output_name: string | null }
       ptt: { key: string; joystick: string | null; joystick_button: number | null }
       tts: {
         engine: 'kokoro' | 'phonon'
@@ -468,16 +468,27 @@ export interface FlightReview {
   airborne_minutes: number
   /** Calls made by the pilot. */
   calls: number
+  /** Seconds from letting go of the key to the controller's first word; null when nothing was answered. */
+  response?: { typical: number; slowest: number; calls: number; spoken: boolean } | null
   findings: HealthFinding[]
   /** The flights that can be reviewed, newest first. */
   flights: { journal: string; started: string; origin: string; destination: string }[]
+}
+
+/** What became of the OpenRouter key just entered. `works` is null when OpenRouter could not be asked. */
+export interface KeyChecked {
+  type: 'key_checked'
+  saved: boolean
+  works: boolean | null
+  text: string
 }
 
 export type EngineEvent =
   /** `status`: what start-up or the engine is doing, for the engine's log and the journal; the window does not show it. */
   | { type: 'info' | 'error' | 'status'; text: string }
   /** How far the engine has got in starting, 0 to 100, from its real steps (startup.py). It never goes back. */
-  | { type: 'loading'; percent: number }
+  /** `download_mb`: what the current step downloads, when it does. */
+  | { type: 'loading'; percent: number; download_mb?: number }
   | { type: 'tx'; on: boolean }
   | { type: 'pilot'; text: string; source: 'voice' | 'typed' | 'clicked' | 'copilot' | 'datalink' }
   | { type: 'coach'; text: string }
@@ -488,7 +499,10 @@ export type EngineEvent =
   /** `shown`: the message as the aircraft's datalink shows it, when it was written and not spoken. */
   | { type: 'atc'; station: string; text: string; unprompted: boolean; shown?: string }
   | { type: 'silent'; text?: string }
-  | { type: 'timings'; listen: number; think: number; voice: number; total: number }
+  | { type: 'timings'; listen: number; think: number; voice: number; total: number; source?: string }
+  | KeyChecked
+  /** The start waits for the X-Plane folder (`wanted`), or has it. */
+  | { type: 'xplane_folder'; wanted: boolean }
   | { type: 'atis'; airport: string; mhz: string; text: string }
   /** `real`: a real aircraft doing what was said (partyline.py), not an invented flight. */
   | { type: 'chatter'; station: string; callsign: string; said: string; answered: string; real?: boolean }
@@ -511,6 +525,7 @@ export type Command =
   | { cmd: 'phrase'; text: string }
   | { cmd: 'click'; text: string; intent: Record<string, unknown> }
   | { cmd: 'set_key'; key: string }
+  | { cmd: 'xplane_folder'; path: string }
   | { cmd: 'simbrief'; user: string }
   /** `callsign`: what the controllers call the flight; empty for the aircraft's registration. */
   | { cmd: 'plan'; destination: string; cruise: string; route: string; callsign?: string }

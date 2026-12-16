@@ -400,6 +400,18 @@ input {
   color: var(--text);
 }
 
+.starting-note {
+  font-size: 12.5px;
+}
+
+.dialog p.key-result {
+  color: var(--text);
+}
+
+.dialog p.key-bad {
+  color: var(--red);
+}
+
 /* The start-up bar: its width is the engine's real progress; the light passing over it only shows it is alive. */
 .progress {
   position: relative;

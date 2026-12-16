@@ -16,6 +16,18 @@ def _parse_key(name: str):
         raise ValueError(f"Unknown push-to-talk key '{name}'. Use a pynput key name such as ctrl_r or f13.") from None
 
 
+def _same_key(one, other) -> bool:
+    """Whether two reports are of one key. A letter let go with Shift or Ctrl down is reported as another character
+    than when it was pressed ("v", "V", a control character): the microphone stayed on."""
+    if one == other:
+        return True
+    if not isinstance(one, keyboard.KeyCode) or not isinstance(other, keyboard.KeyCode):
+        return False
+    if one.vk is not None and one.vk == other.vk:
+        return True
+    return bool(one.char and other.char and one.char.lower() == other.char.lower())
+
+
 class PushToTalk:
     def __init__(self, key_name: str, on_down=None, on_up=None):
         self.key = _parse_key(key_name)
@@ -28,17 +40,24 @@ class PushToTalk:
         # followed by the microphone opening for it.
         self.lock = threading.RLock()
         self.presses = 0  # which press this is: a job for an earlier one does not open the microphone
+        self._held = None  # the key as it was reported when it went down
         self._listener = keyboard.Listener(on_press=self._on_press, on_release=self._on_release)
 
     def set_key(self, key_name: str) -> None:
-        self.key = _parse_key(key_name)
+        key = _parse_key(key_name)
+        if self._held is not None:  # changed while it is down: its release will not be recognised
+            self._held = None
+            self.release()
+        self.key = key
 
     def _on_press(self, key) -> None:
-        if key == self.key:
+        if _same_key(key, self.key):
+            self._held = key
             self.press()
 
     def _on_release(self, key) -> None:
-        if key == self.key:
+        if _same_key(key, self.key) or (self._held is not None and _same_key(key, self._held)):
+            self._held = None
             self.release()
 
     def press(self) -> None:

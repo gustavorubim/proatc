@@ -13,9 +13,10 @@ key = "ctrl_r"
 # joystick_button = 0
 
 [audio]
-# Leave unset to use the Windows default devices. Run `proatc devices` to list them.
-# input_device = 1
-# output_device = 4
+# Leave unset to use the system's default devices. Run `proatc devices` to list them. A device is best given by its
+# name, as its number changes when another is plugged in or out.
+# input_name = "Headset Microphone (USB Audio)"
+# output_name = "Headset Earphone (USB Audio)"
 
 [stt]
 model = "small.en"      # faster-whisper model name

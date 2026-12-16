@@ -50,7 +50,7 @@ Speech-to-text runs on an NVIDIA graphics card when one is present (about 0.3 s 
 uv run proatc setup-models
 ```
 
-Then copy `.env.example` to `.env` and paste your OpenRouter key. Without a key the app runs in echo mode (it reads your words back), which is enough to test the audio chain.
+Then copy `.env.example` to `.env` and paste your OpenRouter key. Without a key the calls to click work, and spoken and typed calls are not understood. With X-Plane closed and no key, the app reads your words back, which is enough to test the audio chain.
 
 ## Commands
 

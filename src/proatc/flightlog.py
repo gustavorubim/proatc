@@ -138,6 +138,9 @@ class FlightLog:
 
     def record(self, event: dict, context: dict | None = None) -> None:
         kind = event.get("type")
+        if kind == "timings" and isinstance(event.get("total"), int | float):
+            # In the journal only: the flight review says how long the answers took.
+            self.note("response", seconds=round(event["total"], 2), source=event.get("source", ""))
         if kind in SKIPPED:
             return
         entry = {"t": round(time.time(), 2), **event}

@@ -106,7 +106,7 @@ def test_a_microphone_that_failed_at_key_down_is_not_opened_after_the_key_is_let
                 raise KeyboardInterrupt  # the end of the run
             return self.jobs.pop(0)
 
-    session.jobs = Jobs(("voice", session.ptt.presses, None))
+    session.jobs = Jobs(session.jobs.get())
     session.player = type("Player", (), {"stop": lambda self: None})()
     session._after_transmission = session.close = lambda: None
     for part in ("bridge", "db", "book", "stt", "tts", "controller", "engine", "parser"):
@@ -147,7 +147,7 @@ def test_a_key_let_go_while_the_microphone_is_tried_again_never_leaves_it_opened
                 raise KeyboardInterrupt
             return self.jobs.pop(0)
 
-    session.jobs = Jobs(("voice", session.ptt.presses, None))
+    session.jobs = Jobs(session.jobs.get())
     session.player = type("Player", (), {"stop": lambda self: None})()
     session._after_transmission = session.close = lambda: None
     session.bridge = type("Bridge", (), {"connected": False})()

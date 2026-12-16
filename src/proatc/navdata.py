@@ -340,6 +340,14 @@ def parse_apt(lines: Iterable[str], position=None) -> Iterator[Airport]:
         yield done
 
 
+class NoXPlane(FileNotFoundError):
+    """The X-Plane folder was not found where its installer says, or where the settings say."""
+
+
+def is_xplane(folder: Path) -> bool:
+    return (folder / APT_RELATIVE).is_file()
+
+
 def find_apt_dat(xplane_path: str | None = None) -> Path:
     candidates = []
     if xplane_path:
@@ -359,7 +367,7 @@ def find_apt_dat(xplane_path: str | None = None) -> Path:
     for root in candidates:
         if (root / APT_RELATIVE).exists():
             return root / APT_RELATIVE
-    raise FileNotFoundError("Could not find X-Plane's apt.dat. Set sim.xplane_path in config.toml to your X-Plane 12 folder.")
+    raise NoXPlane("Could not find X-Plane's apt.dat. Set sim.xplane_path in config.toml to your X-Plane 12 folder.")
 
 
 def scenery_sources(global_apt: Path) -> list[Path]:
