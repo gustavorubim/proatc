@@ -20,7 +20,8 @@ DECIDED = (
     "touch_and_go", "low_approach", "go_arounds", "waiting_takeoff", "backtrack", "backtracking", "crossings",
     "crossing_given", "crossing_refused", "taxi_goal", "taxi_route", "sid", "sid_path", "sid_fixes", "sid_constraints",
     "clearance_runway", "squawk", "squawk_asked", "last_said", "last_instruction", "pending", "pending_key", "pending_khz",
-    "pending_at", "reminded", "unsaid", "level_from_ft", "bust_called_for",
+    "pending_at", "reminded", "unsaid", "level_from_ft", "bust_called_for", "extended",
+    "release_ends",
 )  # fmt: skip
 
 

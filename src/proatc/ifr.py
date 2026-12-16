@@ -28,7 +28,7 @@ import random
 import re
 from dataclasses import dataclass, replace
 
-from . import arrivalplan, fitting, holding, restrictions, speeds, vfr
+from . import arrivalplan, fitting, holding, notower, restrictions, speeds, vfr
 from . import atis as atis_text
 from . import phraseology as say
 from .atis import RunwaysInUse, split_runways, uses_faa_style
@@ -480,13 +480,15 @@ def role(engine, station, intent=None) -> str:
     flight, ident = engine.flight, station.airport.ident
     if intent is not None and intent.intent in ("inbound", "established"):
         return "arrival"
+    if flight.ifr_cancelled and flight.rules == "VFR":
+        return "passing"  # its flight plan is closed: not an arrival to vector
     if flight.arrival and flight.arrival.airport == ident:
         return "arrival"
     plan = flight.plan
     if plan and plan.destination == ident and flight.origin_ident != ident:
         return "arrival"
-    if flight.origin_ident == ident:
-        return "departure"
+    if flight.origin_ident == ident or flight.released_by == station.key:
+        return "departure"  # from here, or released by it from a field nearby that has no controller
     if plan and plan.destination and plan.destination != ident and not flight.diverting and flight.rules != "VFR":
         # An instrument flight on its way somewhere else: this airport's radar controller is not its
         # approach controller, and does not vector it to land here because it checked in.
@@ -498,6 +500,15 @@ def handle(engine, intent, station, issue, raw, variation, callsign, hello):
     """A pilot transmission on a departure, centre or approach frequency."""
     if bool(raw.get("on_ground", True)):
         return None
+    if intent.intent == "cancel_ifr":
+        return notower.cancel(engine, station, issue, raw, callsign, hello)
+    if intent.intent == "request_clearance":
+        cleared = notower.pick_up(engine, intent, station, raw, callsign, hello)
+        if cleared is not None:
+            return cleared
+    if engine.flight.release_ends is not None and intent.intent in CHECK_IN:
+        engine.flight.release_ends, hello = None, f"{station.callsign}, "  # "report airborne": seen on radar from here
+    station, issue = notower.working(engine, station, issue, raw)
     part = role(engine, station, intent)
     if intent.intent == "report_leaving":
         from . import answers
@@ -2049,13 +2060,8 @@ def _to_tower(engine, station, callsign):
     engine.flight.going_around = False  # the next approach, if the last was flown away from
     target = engine._handoff(station.airport, "tower", to_aircraft=True)
     if not target:
-        # Nobody to clear it to land: released to the airport's own frequency, where pilots talk to each other.
-        advisory = engine._handoff(station.airport, "ctaf", to_aircraft=True) or engine._handoff(
-            station.airport, "unicom", to_aircraft=True
-        )
-        on = f" {advisory[1]}" if advisory else ""
-        text = f"{callsign}, radar service terminated, change to advisory frequency{on} approved"
-        return _reply(engine, text, {"frequency": advisory[2]} if advisory else {})
+        words, expect = notower.advisory_words(engine, station.airport)
+        return _reply(engine, f"{callsign}, {words}", expect)
     return _reply(engine, f"{callsign}, contact {target[0]} {target[1]}", {"frequency": target[2]})
 
 
@@ -2169,6 +2175,9 @@ def _visual(engine, station, issue, raw, callsign, lead: str):
     if target:
         text += f", contact {target[0]} {target[1]}"
         expect["frequency"] = target[2]
+    else:
+        words, advisory = notower.advisory_words(engine, airport)
+        text, expect = f"{text}, {words}", {**expect, **advisory}
     return _reply(engine, text, expect)
 
 
@@ -2608,13 +2617,19 @@ def _ahead(raw: dict, miles: float | None = None) -> tuple[float, float]:
 def _handoff_nm(engine, destination) -> float:
     """How far out the centre hands the flight to the destination: to approach at 45 miles; to a tower with
     no approach controller only once it is in the tower's range."""
-    return APPROACH_HANDOFF_NM if engine._handoff(destination, "approach") else TOWER_HANDOFF_NM
+    nobody = notower.uncontrolled(engine, destination)  # the centre's own to bring in: from as far out as approach would
+    return APPROACH_HANDOFF_NM if nobody or engine._handoff(destination, "approach") else TOWER_HANDOFF_NM
 
 
 def _to_approach(engine, station, destination, raw, callsign, lead: str = ""):
     """'Contact approach', from a centre. Said once by each centre: if the pilot turns up on another centre
     without having reached approach, that one says it too."""
     flight = engine.flight
+    if notower.uncontrolled(engine, destination):
+        its_own = notower.to_its_centre(engine, station, destination, raw, callsign, lead)
+        if its_own is not None:
+            flight.told_approach, flight.approach_told_by = True, station.key
+            return its_own
     target = engine._handoff(destination, "approach", raw) or engine._handoff(destination, "tower", raw)
     flight.told_approach, flight.approach_told_by, flight.sector_ahead = True, station.key, None
     if not target:
@@ -2953,10 +2968,11 @@ def tick(engine, station, issue, raw, variation, callsign):
     """Hand-offs, the next level, the descent clearance and the next vector, as the flight progresses."""
     flight, plan = engine.flight, engine.flight.plan
     if bool(raw.get("on_ground", True)) or "lat" not in raw:
-        return None
-    part = role(engine, station)
-    if station.key not in flight.contacted:
+        return notower.watch_release(engine, station, raw, callsign)
+    if station.key not in flight.contacted or notower.awaiting_airborne(engine, station, raw):
         return None  # the controller speaks first only to an aircraft that has checked in
+    centre, (station, issue) = station, notower.working(engine, station, issue, raw)
+    part = role(engine, station)
     if station.kind == "center" and station.center.oceanic:
         # No radar: nothing is watched. The next sector is given at the boundary; the destination, when
         # the flight comes within its range while still on the oceanic frequency.
@@ -2975,6 +2991,8 @@ def tick(engine, station, issue, raw, variation, callsign):
     noticed = _watch(engine, station, raw, callsign)
     if noticed:
         return noticed
+    if flight.ifr_cancelled and flight.rules == "VFR":
+        return None  # its levels, its way and whom it calls next are its own
     faa = _faa(station)
     if flight.hold and part != "arrival":
         if part == "center" and not station.center.contains(raw["lat"], raw["lon"]):
@@ -3123,6 +3141,9 @@ def tick(engine, station, issue, raw, variation, callsign):
         return None
 
     arrival = flight.arrival
+    if arrival is None and station is not centre:
+        # The centre begins the arrival itself where there is no approach controller to check in with.
+        return _arrival(engine, Intent("check_in"), station, issue, raw, variation, callsign, "")
     if arrival and arrival.airport == station.airport.ident and arrival.hold:
         if holding.progress(engine, raw) == "release":
             return _leave_hold(engine, station, issue, raw, variation, callsign)
@@ -3175,7 +3196,8 @@ def suggestions(engine, station, raw, add, callsign) -> None:
     """Click-to-transmit calls for radar frequencies."""
     flight, plan = engine.flight, engine.flight.plan
     if bool(raw.get("on_ground", True)):
-        return
+        return notower.ground_suggestions(engine, station, raw, add)
+    station, _ = notower.working(engine, station, None, raw)
     feet = _feet(raw)
     faa = _faa(station)
     ident = station.airport.ident if station.airport else None
@@ -3261,6 +3283,7 @@ def suggestions(engine, station, raw, add, callsign) -> None:
             add("Request flight information", "request flight information service", "request_flight_following")
         if station.airport:
             add("Request zone transit", "request zone transit", "request_transit")
+    notower.air_suggestions(engine, station, None, raw, add)
     if flight.deviating:
         add("Clear of weather", "clear of weather", "clear_of_weather")
     else:

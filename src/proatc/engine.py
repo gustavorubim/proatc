@@ -17,7 +17,7 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 
-from . import answers, chart, emergency, fitting, ifr, questions, traffic, vfr
+from . import answers, chart, circuits, emergency, fitting, ifr, notower, questions, traffic, vfr
 from . import phraseology as say
 from .atis import (
     RUNWAY_TAILWIND_KT,
@@ -253,6 +253,11 @@ class Flight:
     # Visual flying (see vfr.py)
     service: str | None = None  # the radar service a VFR flight has: flight following, basic, traffic, ...
     circuits: bool = False  # staying in the circuit after takeoff
+    extended: bool = False  # told to go on downwind: the tower calls the base turn
+    # Without a controller at the airport (see notower.py)
+    ifr_cancelled: bool = False  # the I F R flight plan was closed in the air: a visual flight from then on
+    released_by: str | None = None  # the radar controller that cleared it on the ground, and releases it
+    release_ends: float | None = None  # when the release is void, on the engine's clock
     vfr_from: str | None = None  # the airport a VFR flight is departing from
     told_leaving: bool = False  # frequency change given on leaving the zone
     transit: str | None = None  # the airport whose zone is being crossed
@@ -315,7 +320,7 @@ OF_THE_WAY_THERE = (
     "handoffs_held_until", "heading_assigned", "requested_runway", "requested_approach", "requested_variant", "pending",
     "pending_at", "pending_key", "pending_khz", "unsaid", "linked", "reminded", "question", "waiting_takeoff", "backtrack",
     "backtracking", "crossings", "crossing_given", "crossing_refused", "taxi_goal", "taxi_route", "taxi_airport", "stand",
-    "circuits", "transit", "transit_inside", "low_altitude_called", "services_told", "offered", "hold",
+    "circuits", "extended", "transit", "transit_inside", "low_altitude_called", "services_told", "offered", "hold",
 )  # fmt: skip
 KEPT_ON_THE_WAY = (
     "phase", "said_rules", "rules", "destination", "squawk", "squawk_asked", "has_been_airborne", "origin", "origin_ident",
@@ -323,7 +328,7 @@ KEPT_ON_THE_WAY = (
     "away_from", "emergency", "code_before", "service", "following", "atis_seen", "bust_called_for", "level_seen",
     "level_from_ft", "seen_ft", "off_level_since", "diverting", "vfr_from", "special_vfr", "airspace_called", "last_note",
     "last_event", "seen_at", "nature", "fuel_min", "fuel_at", "people", "minimum_fuel", "no_radio", "ident_seen",
-    "code_asked", "code_since",
+    "code_asked", "code_since", "ifr_cancelled", "released_by", "release_ends",
 )  # fmt: skip
 
 
@@ -1133,8 +1138,13 @@ class Engine:
             common = self._common(intent, station, issue, raw, variation, callsign)
             if common is not None:
                 return common
-        if station.kind in ifr.RADAR_KINDS and not bool(raw.get("on_ground", True)):
-            return ifr.handle(self, intent, station, issue, raw, variation, callsign, self._greeting(station))
+        if station.kind in ifr.RADAR_KINDS:
+            if not bool(raw.get("on_ground", True)):
+                return ifr.handle(self, intent, station, issue, raw, variation, callsign, self._greeting(station))
+            released = notower.on_the_ground(self, intent, station, raw, callsign, self._greeting_if(station))
+            if released is not None:
+                self.flight.contacted.add(station.key)
+                return released
         if station.kind == "center":
             return None
         airport, flight = station.airport, self.flight
@@ -1145,6 +1155,10 @@ class Engine:
         if informing in ("ctaf", "unicom"):
             return vfr.ctaf(self, intent, station, issue, raw, variation, callsign, informing)
         hello = self._greeting(station)
+        if intent.intent == "cancel_ifr":
+            return notower.cancel(self, station, issue, raw, callsign, hello)
+        if intent.intent == "request_clearance" and not on_ground:
+            return notower.pick_up(self, intent, station, raw, callsign, hello)
         if informing == "afis":
             if on_ground and not flight.has_been_airborne:
                 flight.origin_ident = airport.ident
@@ -1545,9 +1559,11 @@ class Engine:
                 return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]}", {"frequency": target[2]})
         if intent.intent == "request_pushback" and not arrived:
             return self._pushback(callsign, hello, faa, pressure_tail)
+        if intent.intent == "request_taxi_back" and arrived:
+            return circuits.taxi_back(self, station, issue, raw, callsign, hello, faa, pressure_tail)
         if intent.intent == "runway_vacated" or (intent.intent == "request_taxi" and arrived):
             return self._taxi_in(station, raw, callsign, hello, faa)
-        if intent.intent == "request_taxi":
+        if intent.intent in ("request_taxi", "request_taxi_back"):
             return self._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
         if intent.intent == "ready_for_departure":
             target = self._handoff(airport, "tower", to_aircraft=True)
@@ -1667,7 +1683,11 @@ class Engine:
 
         if on_ground:
             arrived = flight.has_been_airborne and flight.phase in (Phase.LANDED, Phase.TAXI_IN, Phase.LANDING_CLEARED)
-            if intent.intent == "runway_vacated" or (intent.intent == "request_taxi" and arrived):
+            if intent.intent == "request_taxi_back" and "ground" not in kinds:
+                if arrived:
+                    return circuits.taxi_back(self, station, issue, raw, callsign, hello, faa, pressure_tail)
+                return self._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
+            if intent.intent in ("runway_vacated", "request_taxi_back") or (intent.intent == "request_taxi" and arrived):
                 target = self._handoff(airport, "ground", to_aircraft=True)
                 if target:
                     return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]}", {"frequency": target[2]})
@@ -1770,7 +1790,12 @@ class Engine:
             if flight.transit == airport.ident:
                 return vfr.transit(self, intent, station, issue, raw, callsign, hello, faa)
             return vfr.inbound(self, intent, station, issue, raw, callsign, hello, faa, runway, pressure_tail)
-        flight.touch_and_go = flight.touch_and_go or intent.touch_and_go or intent.intent == "request_touch_and_go"
+        in_circuit = circuits.handle(self, intent, station, issue, raw, callsign, hello, faa, runway, wind_tail)
+        if in_circuit is not None:
+            return in_circuit
+        staying = flight.circuits and flight.rules != "IFR"  # every landing in the circuit, until the pilot says full stop
+        wants = intent.touch_and_go or intent.intent == "request_touch_and_go"
+        flight.touch_and_go = flight.touch_and_go or wants or staying
         if intent.intent == "going_around":
             flight.runway = runway
             if flight.rules == "IFR" or flight.arrival:
@@ -1798,7 +1823,10 @@ class Engine:
                 return Reply(f"{callsign}, {hello}continue approach runway {spoken}{pressure_tail}", {"runway": runway})
             # Nearer than that the call is answered as "final" is: cleared to land, or told what is in the way.
         if intent.intent == "position_report" and intent.position in ("downwind", "base"):
-            flight.runway = runway
+            apart = circuits.spaced(self, intent, station, raw, callsign, hello, faa, runway)
+            if apart is not None:
+                return apart
+            flight.runway, flight.extended = runway, False
             ahead = self.fit.final(raw, airport, runway, traffic.FINAL_NM, fitting.INFO) if self.traffic_enabled else None
             if ahead is not None:
                 follow = f"number two, follow the traffic on a {traffic.miles_word(ahead)} mile final"
@@ -2102,6 +2130,11 @@ class Engine:
                 if gone:
                     flight.last_said[key] = gone.text
                     return gone
+                turned = circuits.watch(self, station, raw, callsign)
+                if turned:
+                    flight.last_said[key] = turned.text
+                    self._await_readback(turned, key)
+                    return turned
             # A clearance already given is watched against the sim's own aircraft: a real one would have been kept off.
             occupied = (
                 self.traffic_enabled
@@ -2320,6 +2353,8 @@ class Engine:
             elif arrived:
                 if station.kind in ("tower", "ground"):
                     add("Runway vacated", "runway vacated", "runway_vacated")
+                    if flight.rules != "IFR":
+                        add("Taxi back", "request taxi back for another circuit", "request_taxi_back")
             if on_ground and station.kind in ("tower", "ground"):
                 if flight.crossings:
                     short = say.runway(flight.crossings[0].split("/")[0])
@@ -2347,6 +2382,9 @@ class Engine:
 
             if station.kind == "tower":
                 vfr.tower_suggestions(self, station, issue, raw, add)
+                if not on_ground:
+                    circuits.suggestions(self, station, raw, add)
+                    notower.air_suggestions(self, station, issue, raw, add)
             if flight.pending:
                 add("Unable", "unable", "unable")  # the controller cancels the instruction or gives another
             if flight.last_said.get(key):

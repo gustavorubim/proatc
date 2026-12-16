@@ -624,7 +624,7 @@ class GateToGate:
         return self.problems, self.said
 
     def _run(self) -> None:
-        first = next((s for s in (self.db.station_of(self.origin, k) for k in ("delivery", "ground", "tower")) if s), None)
+        first = self._first_station()
         if first is None:
             self.problem("no way forward", f"{self.origin.ident} has no delivery, ground or tower", stop=True)
             return
@@ -644,6 +644,10 @@ class GateToGate:
                 self._radio(self._raw())
         if self.stage == "parked":
             self._check_parked()
+
+    def _first_station(self):
+        """The station that gives the clearance; None: nobody to start with."""
+        return next((s for s in (self.db.station_of(self.origin, k) for k in ("delivery", "ground", "tower")) if s), None)
 
     def _starts_on(self, first) -> int:
         """The frequency the radio is on when the flight starts: the station that gives the clearance."""
@@ -906,7 +910,7 @@ class GateToGate:
         if cleared and re.search(r"cleared [^,]*approach runway", text):
             self.approach_runway = cleared
             self.landing_runway = _runway_said(text, airport, "circle to land runway") or cleared
-            via = re.search(r" via ([A-Za-z ]+?), report", text)
+            via = re.search(r" via ([A-Za-z -]+?), report", text)
             if via and self.lateral[0] not in ("procedure", "final"):
                 self._fly_procedure(via.group(1), cleared, text)
             elif "visual approach" in text and self.lateral[0] not in ("own", "final"):
@@ -1078,7 +1082,7 @@ class GateToGate:
             self.set_stage("takeoff")
         elif self.stage == "landing roll" and re.search(r"\b(?:backtrack runway|back-taxi runway)\b", text):
             # Once stopped: back along the runway to the taxiway said ("via Charlie"), or the first one, and off there.
-            said = re.search(r"\b(?:vacate|exit) via ([A-Za-z ]+?)(?:,| and |$)", text)
+            said = re.search(r"\b(?:vacate|exit) via ([A-Za-z -]+?)(?:,| and |$)", text)
             self.backtrack_in = said.group(1).strip() if said else True
         elif self.stage == "landing roll" and "vacate" in text:
             self._vacate()

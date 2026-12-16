@@ -127,8 +127,15 @@ def ctaf(engine, intent, station, issue, raw, variation, callsign, kind: str):
     place = station.place
     flight.contacted.add(station.key)
     active = engine.active_runways(airport, issue)
-    if active and flight.runway not in active:
+    arrival = flight.arrival
+    if arrival and arrival.airport == airport.ident:
+        flight.runway = arrival.runway  # on the approach it was cleared for
+    elif active and flight.runway not in active:
         flight.runway = active[0]
+    if intent.intent == "request_clearance" and intent.flight_rules != "VFR":
+        return _clearance_elsewhere(engine, station, raw)
+    if intent.intent == "cancel_ifr":
+        return _cancelled_elsewhere(engine, station, raw)
     if not flight.rules:
         flight.rules = "VFR"
     # An operator, not a controller: a question of any kind gets the airport advisory.
@@ -144,12 +151,46 @@ def ctaf(engine, intent, station, issue, raw, variation, callsign, kind: str):
     return Reply("", note=f"No controller at {place}: your call went out to other traffic on the frequency.")
 
 
+def _clearance_elsewhere(engine, station, raw):
+    """Nobody on this frequency gives an I F R clearance: the app says who does."""
+    from . import notower
+    from .engine import Reply
+
+    target = notower.who_clears(engine, station.airport, raw)
+    if target is None:
+        return Reply("", note=f"No controller at {station.place}, and no radar controller over it, to give an I F R clearance.")
+    engine.flight.next_frequency = target[2]
+    return Reply("", note=f"No controller at {station.place}: call {target[0]} on {target[2]} for the I F R clearance.")
+
+
+def _cancelled_elsewhere(engine, station, raw):
+    """Nobody on this frequency closes an I F R flight plan: the app says who does. In some countries the frequency is the
+    centre's as well, and the centre hears it."""
+    from . import notower
+    from .engine import Reply
+
+    flight = engine.flight
+    if flight.rules != "IFR":
+        return Reply("", note="This flight is V F R already.")
+    target = notower.who_clears(engine, station.airport, raw)
+    if target is None or round(float(target[2]) * 1000) == station.khz:
+        flight.rules = flight.said_rules = "VFR"
+        flight.ifr_cancelled, flight.cleared_ft, flight.pending = not bool(raw.get("on_ground", True)), None, None
+        return Reply("", note="The I F R flight plan is closed.")
+    flight.next_frequency = target[2]
+    return Reply("", note=f"No controller at {station.place}: cancel I F R with {target[0]} on {target[2]}.")
+
+
 def ctaf_suggestions(engine, station, issue, raw, callsign: str, kind: str) -> list[dict]:
     """Self-announce calls for the app's buttons, built from where the aircraft is."""
     airport, flight = station.airport, engine.flight
     place = station.place
     active = engine.active_runways(airport, issue)
-    runway = flight.runway if flight.runway in active else (active[0] if active else None)
+    arrival = flight.arrival
+    if arrival and arrival.airport == airport.ident:
+        runway = arrival.runway
+    else:
+        runway = flight.runway if flight.runway in active else (active[0] if active else None)
     spoken = f" runway {say.runway(runway)}" if runway else ""
     side = pattern_side(engine, airport, runway) if runway else "left"
     on_ground = bool(raw.get("on_ground", True))
@@ -175,6 +216,14 @@ def ctaf_suggestions(engine, station, issue, raw, callsign: str, kind: str) -> l
         add("Final", f"final{spoken}")
         add("Going around", f"going around{spoken}")
         add("Leaving the area", f"{where}, departing the area to the {where.rsplit('miles ', 1)[-1]}")
+    instrument = flight.plan is not None and flight.plan.destination and flight.said_rules != "VFR"
+    if on_ground and not flight.has_been_airborne and flight.rules != "IFR" and instrument:
+        items.append({
+            "label": "Who gives the IFR clearance?", "text": f"{callsign}, request I F R clearance",
+            "intent": {"intent": "request_clearance", "flight_rules": "IFR"},
+        })  # fmt: skip
+    if flight.rules == "IFR" and flight.has_been_airborne:
+        items.append({"label": "Cancel IFR", "text": f"{callsign}, cancel I F R", "intent": {"intent": "cancel_ifr"}})
     if kind == "unicom":
         opening = f"{place} unicom, {callsign}, "
         items.append(
@@ -200,6 +249,13 @@ def afis(engine, intent, station, issue, raw, variation, callsign, hello: str):
         return Reply(f"{callsign}, {hello}reading you five")
     if name == "initial_call":
         return Reply(f"{callsign}, {hello}pass your message")
+    if name == "request_clearance" and on_ground and intent.flight_rules != "VFR":
+        from . import notower
+
+        wanted = intent.flight_rules == "IFR" or (flight.plan is not None and flight.plan.destination)
+        target = notower.who_clears(engine, airport, raw) if wanted and flight.said_rules != "VFR" else None
+        if target:
+            return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]} for I F R clearance", {"frequency": target[2]})
     if not flight.rules:
         flight.rules = "VFR"
     told = [part for part in (wind, pressure) if part]
@@ -418,6 +474,7 @@ def leaving(engine, station, raw, callsign, faa: bool, asked: bool = False):
 
     flight, airport = engine.flight, station.airport
     flight.told_leaving, flight.transit, flight.transit_inside = True, None, False
+    flight.circuits = flight.extended = False
     if asked and flight.vfr_from != airport.ident and flight.rules != "VFR":
         return None
     if faa:
