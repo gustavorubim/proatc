@@ -550,6 +550,8 @@ Checked on every flight, on top of the gate-to-gate checks: no landing clearance
 
 On 0.50.0, 1,000 flights with each of two seeds: 54 and 37 with a problem. Of those 91, 61 have the same problem in the ordinary sweep, where nothing unusual happens (a strip with no taxiway drawn, an approach between mountains). Of the 30 others, 14 met an airport whose taxiways in the sim's data do not join the runway to a stand, most of them after a diversion. The standard battery over the same build has no flight with a new problem except one: a pilot who lined up on another runway than the one given, and whom the test pilot cannot taxi back.
 
+On 0.52.0 the sweep draws other events as well (an emergency, a hold, a new route), so its flights are not those of 0.50.0: 53 and 48 of 1,000 with a problem, most of the new ones at airports whose taxiways do not join. In the standard battery no ordinary flight has a problem that it did not have on 0.50.0.
+
 ### Airports nobody controls
 
 `--alone` flies between airports with a paved runway of 1,500 m, an advisory frequency and no controller, 120 to 600 miles apart, under a centre with radar (`alone.Alone`). The pilot asks the radar controller for a clearance on the ground, waits for the release, reports airborne, flies the approach the centre gives, lands at its own discretion and cancels I F R. Checked on top of the checks in the air: every one of those calls is offered and answered, and the flight is released to the advisory frequency before three miles.
