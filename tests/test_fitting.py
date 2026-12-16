@@ -36,7 +36,9 @@ LINED_UP = at(*WEST_27, heading=270.0, on_ground=True)
 WIND = "wind two seven zero degrees one zero knots"
 CLEARED_FOR_TAKEOFF = f"{CALLSIGN}, runway two seven, cleared for takeoff, {WIND}"
 CLEARED_TO_LAND = f"{CALLSIGN}, runway two seven, cleared to land, {WIND}"
-GO_AROUND = f"{CALLSIGN}, go around, I say again, go around, traffic on the runway"
+GO_AROUND = (
+    f"{CALLSIGN}, go around, I say again, go around, traffic on the runway, rejoin the circuit runway two seven, report downwind"
+)
 WAIT = fitting.WAIT_S["departure"]
 PURPOSES = (DEPARTURE, CROSSING, EXTEND, LANDING, WATCH, INFO)
 
@@ -545,7 +547,7 @@ def test_cleared_to_land_a_real_aircraft_on_the_runway_sends_nobody_around(tmp_p
     for miles in (1.9, 1.2, 0.7, 0.3):
         on_it = real(approaching(miles), rolling(0.5, EAST_27), rolling(0.1, EAST_27, ident="abc003"))
         assert engine.tick(tower, ISSUE, on_it) is None, miles
-    assert engine.flight.phase == Phase.LANDING_CLEARED and not engine.flight.go_around_told
+    assert engine.flight.phase == Phase.LANDING_CLEARED and not engine.flight.going_around
     assert fitting.WITHDRAWS_CLEARANCE is False
 
 
@@ -577,7 +579,7 @@ def test_an_arrival_waits_for_a_real_aircraft_on_the_runway_and_is_cleared_to_la
             said.append((hundredths / 100, reply.text))
             engine.flight.pending = None
     assert said == [(fitting.LAND_ANYWAY_NM - 0.05, CLEARED_TO_LAND)]  # the first look inside the distance; no go-around
-    assert engine.flight.phase == Phase.LANDING_CLEARED and not engine.flight.go_around_told
+    assert engine.flight.phase == Phase.LANDING_CLEARED and not engine.flight.going_around
 
 
 def test_an_arrival_calling_close_in_is_cleared_to_land_whatever_real_aircraft_are_on_the_runway(tmp_path):

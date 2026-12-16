@@ -432,7 +432,10 @@ def test_tower_sequences_an_arrival_and_sends_it_around_if_the_runway_stays_occu
     assert engine.tick(tower, ISSUE, with_traffic(at(51.0, 5.42, feet=900, heading=270), on_the_runway)) is None
     short_final = at(51.0, 5.39, feet=500, heading=270)
     around = engine.tick(tower, ISSUE, with_traffic(short_final, on_the_runway))
-    assert around.text == f"{CALLSIGN}, go around, I say again, go around, traffic on the runway"
+    assert (
+        around.text
+        == f"{CALLSIGN}, go around, I say again, go around, traffic on the runway, rejoin the circuit runway two seven, report downwind"
+    )
     assert engine.tick(tower, ISSUE, with_traffic(short_final, on_the_runway)) is None
 
     second = make(tmp_path)[1]

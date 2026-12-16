@@ -395,6 +395,7 @@ class NavaidNames:
             # VOR (3), NDB (2) and standalone DME (13) rows: type lat lon elev freq range var ident area region name
             if len(t) == 11 and t[0] in ("2", "3", "13"):
                 name = re.sub(r"\s+(VOR|VORTAC|VOR-DME|VOR/DME|NDB|DME|TACAN|NDB-DME|DME-ILS)\b.*$", "", t[10].strip())
+                name = re.sub(r"\s*\([^)]*\)", "", name) or name  # "CRAIG (JACKSONVILLE)": said as "Craig"
                 self._names.setdefault(t[7], []).append((float(t[1]), float(t[2]), name))
 
     def name(self, ident: str, lat: float, lon: float) -> str | None:

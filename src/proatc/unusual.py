@@ -53,10 +53,12 @@ EITHER = (
     ("declares an emergency and cancels it", "declares an emergency and lands"),
     ("asks for another departure runway", "wind turns before taxi", "wind turns at the holding point"),
 )  # fmt: skip
+ASKED_FIRST = (("request the altimeter", "request_weather"), ("request lower", "request_descent"))
 AROUND_NM = 1.2  # from the threshold, where the pilot goes around
 OCCUPIED_NM = 3.0  # and where an aircraft turns up on the runway
 WAY_FORWARD_S = 240.0  # after something unusual, this long without an instruction is too long
 DIVERT_NM = (45.0, 160.0)  # how far from where it is the pilot asks to go
+DESCENT_FT_PER_NM = 350.0  # what an airliner loses in a mile at most
 TAILWIND_KT = 10.0  # more behind than this is too much for any airliner
 TURNED_KT = 20.0
 LEADS_ON = ("heading", "altitude", "frequency", "runway")
@@ -77,21 +79,28 @@ class UnusualPilot(GateToGate):
         self.unheard = None  # an instruction decided and not yet said
         self.in_emergency = False
         self.code_before: str | None = None
-        self.asked_runway = False
+        self.round_again = False
         self.given_runway: str | None = None  # the departure runway as first given
         self.emergency_at = 0.0
         super().__init__(db, shared, origin_ident, destination_ident)
         self._file_a_departure()
+        self.began_on = self.engine._standing_on(self.origin, self._raw())  # a flight begun on a runway leaves from it
         self.engine.voiced = True  # as in the app: what the controller decides is heard a moment later
-        self.fly_to = destination_ident
 
     def _file_a_departure(self) -> None:
         """A SID that leaves toward the destination, filed with the waypoint it ends at: what a change of runway
         changes with it."""
         plan, navfix = self.engine.flight.plan, self.engine.navfix
         onward = bearing(self.origin.lat, self.origin.lon, self.destination.lat, self.destination.lon)
-        for name, sid in sorted(self.engine.procedures(self.origin.ident).sids.items()):
-            for fix in sorted(sid.end_fixes()):
+        sids = self.engine.procedures(self.origin.ident).sids
+        # Where a departure with restrictions on the way also ends: this pilot flies straight to where it is going, and
+        # would meet none of them.
+        restricted = {
+            fix for sid in sids.values() for fix in sid.end_fixes()
+            if any(leg.altitude_ft or leg.speed_kt for legs in sid.transitions.values() for leg in legs)
+        }  # fmt: skip
+        for name, sid in sorted(sids.items()):
+            for fix in sorted(sid.end_fixes() - restricted):
                 place = navfix.position(fix, self.origin.lat, self.origin.lon, 150) if navfix else None
                 if place and abs((bearing(self.origin.lat, self.origin.lon, *place) - onward + 180) % 360 - 180) < 50:
                     self.engine.set_plan(replace(plan, route=[fix], sid=name))
@@ -131,7 +140,8 @@ class UnusualPilot(GateToGate):
         runway = self.landing_runway or self.approach_runway
         if self.blocked and runway and not self.plane.on_ground:
             threshold, course = self.engine._threshold(self.destination, runway), _runway_course(self.destination, runway)
-            lat, lon = _moved(*threshold, course, 0.3)
+            length = next(rw.length_m for rw in self.destination.runways if runway in (rw.end1, rw.end2)) / 1852
+            lat, lon = _moved(*threshold, course, min(0.3, length / 2))
             raw.update(
                 tcas_lat=[raw["lat"], lat], tcas_lon=[raw["lon"], lon], tcas_ele_m=[raw["elevation_m"], self.destination.elev_ft * 0.3048],
                 tcas_heading=[raw["heading_true"], course], tcas_vs_fpm=[raw["vs_fpm"], 0.0], tcas_on_ground=[raw["on_ground"], 1],
@@ -140,7 +150,8 @@ class UnusualPilot(GateToGate):
 
     def _step_seconds(self) -> float:
         # Nothing is missed for want of a look while the pilot waits to be told what to do.
-        return min(super()._step_seconds(), CRUISE_STEP_S if self.waiting_since is None else 4.0)
+        waits = self.waiting_since is not None or self.unheard is not None  # what is decided is heard seconds later
+        return min(super()._step_seconds(), 4.0 if waits else CRUISE_STEP_S)
 
     # ---- the radio ------------------------------------------------------------------------------------------------
 
@@ -149,7 +160,8 @@ class UnusualPilot(GateToGate):
         may call first."""
         _, station = current_station(self.db, raw) if self.khz else (None, None)
         unheard, self.unheard = self.unheard, None
-        if unheard is not None and station is not None and unheard[0] == station.key:
+        flight = self.engine.flight
+        if unheard is not None and station is not None and (unheard[0] == station.key or flight.pending_khz == station.khz):
             reply = unheard[1]
             self._answered(station)
             if self.stopped:
@@ -162,7 +174,10 @@ class UnusualPilot(GateToGate):
             ):
                 self._make("calls before a hand-off is heard", reply.text)
                 self._waits()
-                self._transmit(station, issue, raw, self._say(station, raw, "request the altimeter", intent="request_weather"))
+                words, intent = self.rng.choice(ASKED_FIRST)
+                self._transmit(station, issue, raw, self._say(station, raw, words, intent=intent))
+                if flight.unsaid is reply and self.unheard is None:
+                    self.unheard = unheard  # it still stands, and is said next
                 return
             if not self._still_said(reply):
                 return  # dropped: the radio says nothing, and the controller decides again
@@ -199,14 +214,15 @@ class UnusualPilot(GateToGate):
             super()._heard(station, issue, raw, reply)
 
     def _follow(self, station, reply) -> None:
-        tuned = self.khz
         super()._follow(station, reply)
         if reply.expect.keys() & set(LEADS_ON) or self.plane.on_ground:
             self.waiting_since = None
-        if self.khz != tuned and not self.plane.on_ground:
-            self.check_in = True
+        if "frequency" in reply.expect and not self.plane.on_ground:
+            self.check_in = True  # to a controller it may have talked to before, perhaps on this same frequency
         if reply.event == "go_around" and not self.plane.on_ground:
             self._go_around_now(reply)
+        if self.around and "report final" in reply.text:
+            self.round_again = True
 
     # ---- what must hold -------------------------------------------------------------------------------------------
 
@@ -232,7 +248,7 @@ class UnusualPilot(GateToGate):
         named = next(
             (end for end in sorted(ends, key=lambda e: -len(say.runway(e))) if f"runway {say.runway(end)}" in text), None
         )
-        if named is None or issue.weather.wind_kt < 1:
+        if named is None or issue.weather.wind_kt < 1 or named == self.began_on:
             return
         behind = lambda end: wind_on_runway(ends[end], issue.weather.wind_dir_true, issue.weather.wind_kt)[0]  # noqa: E731
         usable = [end for end in ends if end not in self.engine.closed_runways(self.origin)]
@@ -306,6 +322,19 @@ class UnusualPilot(GateToGate):
 
     # ---- in the air -----------------------------------------------------------------------------------------------
 
+    def _fly_in_the_air(self) -> None:
+        back_on_final = self.lateral[0] == "final"
+        if self.round_again and self.around and (back_on_final or self.plane.feet > self.cleared - 200):
+            # Nobody to vector it: at its level, the pilot flies the approach again as it flew the first.
+            self.round_again, self.around = False, False
+            self.landing_runway = self.engine.flight.runway
+            if not back_on_final:
+                self.lateral = ("own", None)
+        super()._fly_in_the_air()
+
+    def _ready_to_report_final(self) -> bool:
+        return not self.around and super()._ready_to_report_final()
+
     def _event_in_the_air(self, station, raw) -> dict | None:
         flight, plane = self.engine.flight, self.plane
         if station.key not in flight.contacted or self.stage not in ("en route", "departure"):
@@ -335,16 +364,19 @@ class UnusualPilot(GateToGate):
 
     def _somewhere_else(self, by_name: bool):
         plane, found = self.plane, []
+        nearest = max(DIVERT_NM[0], plane.feet / DESCENT_FT_PER_NM + 10)  # one the aircraft can still descend to
         rows = self.db.db.execute(
             "SELECT DISTINCT a.ident, a.lat, a.lon FROM airports a JOIN freqs f ON f.ident = a.ident WHERE f.kind = 'tower' "
             "AND a.lat BETWEEN ? AND ? ORDER BY a.ident",
             (plane.lat - DIVERT_NM[1] / 60, plane.lat + DIVERT_NM[1] / 60),
         ).fetchall()
         for ident, lat, lon in rows:
-            if not DIVERT_NM[0] <= distance_nm(plane.lat, plane.lon, lat, lon) <= DIVERT_NM[1]:
+            if not nearest <= distance_nm(plane.lat, plane.lon, lat, lon) <= DIVERT_NM[1]:
                 continue
             if ident in (self.origin.ident, self.destination.ident):
                 continue
+            if not by_name and not (len(ident) == 4 and ident.isalpha()):
+                continue  # no code a pilot could say
             airport = self.db.airport(ident)
             tower = self.db.station_of(airport, "tower")
             if tower is None or vfr.service(tower) is not None or max(rw.length_m for rw in airport.runways) < 1800:
@@ -360,7 +392,7 @@ class UnusualPilot(GateToGate):
         # The alternate filed is another airport again: the one asked for is the one to be cleared to.
         plan = self.engine.flight.plan
         self.engine.flight.plan = replace(plan, alternate=self.origin.ident)
-        self.destination, self.fly_to = airport, airport.ident
+        self.destination = airport
         self._forget_the_approach()
         self.expected_runway, self.stars, self.star_seen, self.vectors, self.arrival_nm = None, False, None, 0, 0.0
         self.lateral = ("route", [(airport.lat, airport.lon)])
@@ -371,11 +403,9 @@ class UnusualPilot(GateToGate):
         self.past_iaf, self.iaf, self.windows, self.side, self.joined, self.turned_out = False, None, [], None, None, False
 
     def _heads_for_it(self, text: str) -> None:
-        if self.fly_to and self.made and self.made[-1].startswith("diverts") and "cleared to" in text:
-            if self.destination.spoken_name not in text:
-                self.problem(
-                    "cleared to another airport than the one asked for", f"asked for {self.destination.ident}: {text}", stop=True
-                )
+        if f"cleared to {self.destination.spoken_name}" not in text:
+            detail = f"asked for {self.destination.ident}: {text}"
+            self.problem("cleared to another airport than the one asked for", detail, stop=True)
 
     def _transmit(self, station, issue, raw, call: dict) -> None:
         if BAD_TEXT.search(call["text"]):
@@ -386,7 +416,8 @@ class UnusualPilot(GateToGate):
             self.problem("a suggested call is not answered", f"'{call['label']}' to {station.callsign}", stop=True)
             return
         if reply.text:
-            self._heads_for_it(reply.text)
+            if call["intent"]["intent"] == "request_diversion":
+                self._heads_for_it(reply.text)
             if call["intent"]["intent"] == "cancel_emergency" and self.engine.flight.squawk != self.code_before:
                 self.problem("the emergency code is kept after the emergency", f"{self.engine.flight.squawk}: {reply.text}")
             if not self.stopped:
@@ -409,7 +440,7 @@ class UnusualPilot(GateToGate):
             if not self.blocked and miles < AROUND_NM and self.landing_cleared and self._due("goes around"):
                 return self._goes_around("goes around")
             early = "goes around before the landing clearance"
-            if not self.blocked and early in self.plan and not self.landing_cleared and miles < 5:
+            if not self.blocked and early in self.plan and self.engine.flight.awaiting_landing and miles < 14:
                 return self._goes_around(early)
         if self.blocked and not self.around and miles < 0.4:
             self.problem("no go-around with the runway occupied", f"{miles:.1f} NM out", stop=True)
