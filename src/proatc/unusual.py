@@ -1,0 +1,464 @@
+"""A simulated pilot to whom unusual things happen: `proatc verify-flights --unusual`.
+
+`flights.GateToGate` flies an ordinary flight and `mistakes.MistakenPilot` gets ordinary things wrong. Neither ever
+goes around, diverts or declares an emergency, and the faults found in those had been there for many releases with
+every line of them run by a test: it was the order of things that no test had, a go-around and then a second approach.
+
+Each flight has one or two of the events below, chosen from the seed and the pair of airports. The pilot then does what
+the controller says, as the others do, and must still reach a stand, at the airport asked for. What must hold meanwhile:
+
+- no landing clearance is said to an aircraft that is going around;
+- no takeoff clearance is given with more tailwind than a runway may be given with, when another has less;
+- after a go-around, a diversion or an emergency somebody has an instruction for the flight within `WAY_FORWARD_S`;
+- a hand-off decided and not heard, because the pilot called first, is given again;
+- a flight that diverts is cleared to the airport it asked for, and is not held to the route it had;
+- a runway given has a departure (SID) that leaves from it.
+"""
+
+from __future__ import annotations
+
+import random
+import re
+from dataclasses import replace
+
+from . import phraseology as say
+from . import vfr
+from .answers import acceptable_runway
+from .atis import wind_on_runway
+from .flights import CRUISE_STEP_S, GateToGate, _moved, _runway_course
+from .intents import Intent
+from .navdata import bearing, distance_nm
+from .radio import current_station
+from .verify import BAD_TEXT
+
+# What may happen: (the event, how many chances to let pass first). One or two in each flight.
+EVENTS = {
+    "goes around": 1,
+    "goes around before the landing clearance": 1,
+    "runway occupied on short final": 1,
+    "runway occupied on two approaches": 1,
+    "diverts by code": 1,
+    "diverts by name": 1,
+    "declares an emergency and cancels it": 1,
+    "declares an emergency and lands": 1,
+    "asks for another departure runway": 1,
+    "wind turns before taxi": 1,
+    "wind turns at the holding point": 1,
+    "calls before a hand-off is heard": 5,
+}
+# Two of these in one flight are two changes of the same thing, and say nothing more than one does.
+EITHER = (
+    ("goes around", "goes around before the landing clearance", "runway occupied on short final", "runway occupied on two approaches"),
+    ("diverts by code", "diverts by name"),
+    ("declares an emergency and cancels it", "declares an emergency and lands"),
+    ("asks for another departure runway", "wind turns before taxi", "wind turns at the holding point"),
+)  # fmt: skip
+AROUND_NM = 1.2  # from the threshold, where the pilot goes around
+OCCUPIED_NM = 3.0  # and where an aircraft turns up on the runway
+WAY_FORWARD_S = 240.0  # after something unusual, this long without an instruction is too long
+DIVERT_NM = (45.0, 160.0)  # how far from where it is the pilot asks to go
+TAILWIND_KT = 10.0  # more behind than this is too much for any airliner
+TURNED_KT = 20.0
+LEADS_ON = ("heading", "altitude", "frequency", "runway")
+
+
+class UnusualPilot(GateToGate):
+    """A pilot to whom the events in `plan` happen: {event: how many chances to let pass first}."""
+
+    def __init__(self, db, shared: dict, origin_ident: str, destination_ident: str, plan: dict[str, int], rng: random.Random):
+        self.plan, self.rng = dict(plan), rng
+        self.made: list[str] = []
+        self.around = False  # going around: until the next approach clearance
+        self.occupied = 0  # approaches on which the runway is still to be occupied
+        self.blocked = False  # an aircraft is on the runway now
+        self.check_in = False  # sent to a controller it has talked to before: the pilot checks in there again
+        self.waiting_since: float | None = None  # since when the pilot has had nothing to go by
+        self.wind_turned = False
+        self.unheard = None  # an instruction decided and not yet said
+        self.in_emergency = False
+        self.code_before: str | None = None
+        self.asked_runway = False
+        self.given_runway: str | None = None  # the departure runway as first given
+        self.emergency_at = 0.0
+        super().__init__(db, shared, origin_ident, destination_ident)
+        self._file_a_departure()
+        self.engine.voiced = True  # as in the app: what the controller decides is heard a moment later
+        self.fly_to = destination_ident
+
+    def _file_a_departure(self) -> None:
+        """A SID that leaves toward the destination, filed with the waypoint it ends at: what a change of runway
+        changes with it."""
+        plan, navfix = self.engine.flight.plan, self.engine.navfix
+        onward = bearing(self.origin.lat, self.origin.lon, self.destination.lat, self.destination.lon)
+        for name, sid in sorted(self.engine.procedures(self.origin.ident).sids.items()):
+            for fix in sorted(sid.end_fixes()):
+                place = navfix.position(fix, self.origin.lat, self.origin.lon, 150) if navfix else None
+                if place and abs((bearing(self.origin.lat, self.origin.lon, *place) - onward + 180) % 360 - 180) < 50:
+                    self.engine.set_plan(replace(plan, route=[fix], sid=name))
+                    return
+
+    # ---- an event -------------------------------------------------------------------------------------------------
+
+    def _due(self, event: str) -> bool:
+        if event not in self.plan:
+            return False
+        self.plan[event] -= 1
+        return self.plan[event] < 0
+
+    def _make(self, event: str, detail: str = "") -> None:
+        self.plan.pop(event, None)
+        self.made.append(event)
+        self.note("event", f"{event}{': ' if detail else ''}{detail}")
+
+    def problem(self, kind: str, detail: str, stop: bool = False) -> None:
+        super().problem(kind, f"{detail}\n      (happened: {', '.join(self.made) or 'nothing yet'})", stop)
+
+    def _say(self, station, raw: dict, words: str, **intent) -> dict:
+        return {"label": words, "text": f"{self.engine.opening(station, raw)}{words}", "intent": intent}
+
+    # ---- the world ------------------------------------------------------------------------------------------------
+
+    def _issue(self, station):
+        issue = super()._issue(station)
+        if issue is None or not self.wind_turned or station.airport.ident != self.origin.ident:
+            return issue
+        # From behind on the runway the flight was given: a wind that makes another one the right one.
+        course = _runway_course(self.origin, self.given_runway)
+        return replace(issue, letter="M", weather=replace(issue.weather, wind_dir_true=(course + 180) % 360, wind_kt=TURNED_KT))
+
+    def _raw(self) -> dict:
+        raw = super()._raw()
+        runway = self.landing_runway or self.approach_runway
+        if self.blocked and runway and not self.plane.on_ground:
+            threshold, course = self.engine._threshold(self.destination, runway), _runway_course(self.destination, runway)
+            lat, lon = _moved(*threshold, course, 0.3)
+            raw.update(
+                tcas_lat=[raw["lat"], lat], tcas_lon=[raw["lon"], lon], tcas_ele_m=[raw["elevation_m"], self.destination.elev_ft * 0.3048],
+                tcas_heading=[raw["heading_true"], course], tcas_vs_fpm=[raw["vs_fpm"], 0.0], tcas_on_ground=[raw["on_ground"], 1],
+            )  # fmt: skip
+        return raw
+
+    def _step_seconds(self) -> float:
+        # Nothing is missed for want of a look while the pilot waits to be told what to do.
+        return min(super()._step_seconds(), CRUISE_STEP_S if self.waiting_since is None else 4.0)
+
+    # ---- the radio ------------------------------------------------------------------------------------------------
+
+    def _radio(self, raw: dict) -> None:
+        """As `GateToGate._radio`, with what the controller decides heard only at the next look: until then the pilot
+        may call first."""
+        _, station = current_station(self.db, raw) if self.khz else (None, None)
+        unheard, self.unheard = self.unheard, None
+        if unheard is not None and station is not None and unheard[0] == station.key:
+            reply = unheard[1]
+            self._answered(station)
+            if self.stopped:
+                return
+            issue = self._issue(station)
+            if (
+                "frequency" in reply.expect
+                and self.engine.flight.pending is reply
+                and self._due("calls before a hand-off is heard")
+            ):
+                self._make("calls before a hand-off is heard", reply.text)
+                self._waits()
+                self._transmit(station, issue, raw, self._say(station, raw, "request the altimeter", intent="request_weather"))
+                return
+            if not self._still_said(reply):
+                return  # dropped: the radio says nothing, and the controller decides again
+            self.engine.on_air(reply)
+            self._heard(station, issue, raw, reply)
+            return
+        if self._late():
+            return
+        super()._radio(raw)
+
+    def _still_said(self, reply) -> bool:
+        """Whether the radio still says a call that was decided: `radio.AtisBroadcaster._still_to_say`."""
+        pending = self.engine.flight.pending
+        return (
+            not reply.expect or pending is reply or (reply.correction and pending is not None and pending.expect == reply.expect)
+        )
+
+    def _late(self) -> bool:
+        if self.waiting_since is None or self.t - self.waiting_since < WAY_FORWARD_S:
+            return False
+        who = self.station.callsign if self.station else "nobody"
+        self.problem("nothing to go by after something unusual", f"{who} said nothing for {WAY_FORWARD_S:.0f} seconds", stop=True)
+        return True
+
+    def _waits(self) -> None:
+        self.waiting_since = self.t
+
+    def _heard(self, station, issue, raw, reply) -> None:
+        if self.engine.flight.unsaid is reply and self.unheard is None and not reply.correction:
+            self.unheard = (station.key, reply)  # decided this moment: heard at the next look, if nothing comes first
+            return
+        self._check(station, issue, raw, reply)
+        if not self.stopped:
+            super()._heard(station, issue, raw, reply)
+
+    def _follow(self, station, reply) -> None:
+        tuned = self.khz
+        super()._follow(station, reply)
+        if reply.expect.keys() & set(LEADS_ON) or self.plane.on_ground:
+            self.waiting_since = None
+        if self.khz != tuned and not self.plane.on_ground:
+            self.check_in = True
+        if reply.event == "go_around" and not self.plane.on_ground:
+            self._go_around_now(reply)
+
+    # ---- what must hold -------------------------------------------------------------------------------------------
+
+    def _check(self, station, issue, raw, reply) -> None:
+        text, plane = reply.text, self.plane
+        if self.around and "cleared to land" in text:
+            self.problem("cleared to land while going around", text, stop=True)
+        if re.search(r"cleared [^,]*approach", text):
+            self.around = False
+        if "off your filed route" in text and any(event.startswith("diverts") for event in self.made):
+            self.problem("held to the route it had before it diverted", text)
+        if "cleared for takeoff" in text and issue is not None:
+            self._check_tailwind(station, issue, text)
+        flight = self.engine.flight
+        if plane.on_ground and not flight.has_been_airborne and flight.sid and flight.runway and "cleared for takeoff" in text:
+            sid = self.engine.procedures(self.origin.ident).sids.get(flight.sid)
+            runways = sid.runways() if sid is not None and hasattr(sid, "runways") else None
+            if runways and flight.runway not in runways:
+                self.problem("a departure that does not leave from the runway", f"{flight.sid}, runway {flight.runway}: {text}")
+
+    def _check_tailwind(self, station, issue, text: str) -> None:
+        ends = {end: course for runway in self.origin.runways for end, course in runway.ends()}
+        named = next(
+            (end for end in sorted(ends, key=lambda e: -len(say.runway(e))) if f"runway {say.runway(end)}" in text), None
+        )
+        if named is None or issue.weather.wind_kt < 1:
+            return
+        behind = lambda end: wind_on_runway(ends[end], issue.weather.wind_dir_true, issue.weather.wind_kt)[0]  # noqa: E731
+        usable = [end for end in ends if end not in self.engine.closed_runways(self.origin)]
+        if behind(named) > TAILWIND_KT and min(map(behind, usable), default=99.0) < TAILWIND_KT:
+            self.problem("cleared for takeoff with too much tailwind", f"{behind(named):.0f} knots: {text}", stop=True)
+
+    # ---- on the ground --------------------------------------------------------------------------------------------
+
+    def _next_call(self, station, issue, raw) -> dict | None:
+        flight, plane = self.engine.flight, self.plane
+        if plane.on_ground and not flight.has_been_airborne:
+            if flight.runway and not self.wind_turned:
+                self.given_runway = flight.runway
+                turns = self.stage in ("push", "taxi request") and "wind turns before taxi"
+                turns = turns or (self.stage == "ready" and "wind turns at the holding point")
+                if turns and self._due(turns):
+                    self._make(turns, f"on runway {flight.runway}")
+                    self.wind_turned = True
+                    return None
+            if self.stage in ("push", "taxi request") and station.kind in ("ground", "tower"):
+                other = (
+                    self._another_runway(issue) if "asks for another departure runway" in self.plan and flight.runway else None
+                )
+                if other:
+                    self._make("asks for another departure runway", f"{other} for {flight.runway}")
+                    return self._say(station, raw, f"request runway {say.runway(other)}", intent="request_runway", runway=other)
+                self.plan.pop("asks for another departure runway", None)
+            return super()._next_call(station, issue, raw)
+        if plane.on_ground:
+            return super()._next_call(station, issue, raw)
+        if self.check_in:
+            self.check_in = False
+            if station.key in flight.contacted:
+                return self._again(station, issue, raw)
+        call = self._event_in_the_air(station, raw)
+        return call or super()._next_call(station, issue, raw)
+
+    def _again(self, station, issue, raw) -> dict | None:
+        """Back with a controller the flight has talked to before: checked in with as the first time."""
+        if station.kind == "tower":
+            calls = self._calls(station, issue, raw)
+            return calls.get("Check in") or calls.get("Final") or calls.get("Inbound for landing")
+        return self._say(station, raw, "with you", intent="check_in")
+
+    def _another_runway(self, issue) -> str | None:
+        given = self.engine.flight.runway
+        ends = [
+            end for runway in self.origin.runways for end in (runway.end1, runway.end2) if given not in (runway.end1, runway.end2)
+        ]
+        closed = self.engine.closed_runways(self.origin)
+        raw = {"aircraft_type": self.aircraft}
+        fits = [
+            e for e in ends if e not in closed and not acceptable_runway(self.origin, e, issue.weather if issue else None, raw)
+        ]
+        return self.rng.choice(sorted(fits)) if fits else None
+
+    def _ground_instruction(self, reply) -> None:
+        """A change of runway after the taxi has begun: the new route, from where the aircraft is."""
+        airport = self._ground_airport()
+        if self.stage in ("ready", "taxi out") and airport is self.origin and re.search(r"\btaxi (?:via|to holding)", reply.text):
+            super()._ground_instruction(reply)
+            runway = next(
+                (end for rw in airport.runways for end in (rw.end1, rw.end2) if reply.expect.get("runway") == end), None
+            )
+            runway = runway or self.engine.flight.runway
+            if runway != self.departure_runway or self.stage == "ready":
+                self.departure_runway = runway
+                self._start_taxi("runway")
+            return
+        super()._ground_instruction(reply)
+
+    # ---- in the air -----------------------------------------------------------------------------------------------
+
+    def _event_in_the_air(self, station, raw) -> dict | None:
+        flight, plane = self.engine.flight, self.plane
+        if station.key not in flight.contacted or self.stage not in ("en route", "departure"):
+            return None
+        if self.in_emergency and "cancels" in self.made[-1] and self.t - self.emergency_at > 60:
+            self.in_emergency = False
+            return self._say(station, raw, "cancel emergency", intent="cancel_emergency")
+        if station.kind != "center" or plane.feet < 10000 or getattr(station.center, "oceanic", False):
+            return None
+        left = distance_nm(plane.lat, plane.lon, self.destination.lat, self.destination.lon)
+        for event in ("declares an emergency and cancels it", "declares an emergency and lands"):
+            if event in self.plan and left < self.total * 0.8 and self._due(event):
+                self._make(event)
+                self.in_emergency, self.emergency_at, self.code_before = True, self.t, flight.squawk
+                return self._say(station, raw, "pan pan, pan pan, pan pan, engine trouble", intent="pan_pan")
+        for event in ("diverts by code", "diverts by name"):
+            if event in self.plan and left < self.total * 0.7 and not self.in_emergency:
+                other = self._somewhere_else(by_name=event.endswith("name"))
+                if other is None:
+                    del self.plan[event]
+                    return None
+                self._make(event, f"{other.ident} ({other.spoken_name})")
+                self._diverts_to(other)
+                said = other.ident if event.endswith("code") else other.spoken_name
+                return self._say(station, raw, f"request diversion to {said}", intent="request_diversion", destination=said)
+        return None
+
+    def _somewhere_else(self, by_name: bool):
+        plane, found = self.plane, []
+        rows = self.db.db.execute(
+            "SELECT DISTINCT a.ident, a.lat, a.lon FROM airports a JOIN freqs f ON f.ident = a.ident WHERE f.kind = 'tower' "
+            "AND a.lat BETWEEN ? AND ? ORDER BY a.ident",
+            (plane.lat - DIVERT_NM[1] / 60, plane.lat + DIVERT_NM[1] / 60),
+        ).fetchall()
+        for ident, lat, lon in rows:
+            if not DIVERT_NM[0] <= distance_nm(plane.lat, plane.lon, lat, lon) <= DIVERT_NM[1]:
+                continue
+            if ident in (self.origin.ident, self.destination.ident):
+                continue
+            airport = self.db.airport(ident)
+            tower = self.db.station_of(airport, "tower")
+            if tower is None or vfr.service(tower) is not None or max(rw.length_m for rw in airport.runways) < 1800:
+                continue
+            named = self.db.named(airport.spoken_name)
+            if by_name and (named is None or named.ident != airport.ident):
+                continue
+            found.append(airport)
+        return self.rng.choice(found) if found else None
+
+    def _diverts_to(self, airport) -> None:
+        """Another airport to fly to, and nothing left of the way to the first."""
+        # The alternate filed is another airport again: the one asked for is the one to be cleared to.
+        plan = self.engine.flight.plan
+        self.engine.flight.plan = replace(plan, alternate=self.origin.ident)
+        self.destination, self.fly_to = airport, airport.ident
+        self._forget_the_approach()
+        self.expected_runway, self.stars, self.star_seen, self.vectors, self.arrival_nm = None, False, None, 0, 0.0
+        self.lateral = ("route", [(airport.lat, airport.lon)])
+        self._waits()
+
+    def _forget_the_approach(self) -> None:
+        self.approach_runway = self.landing_runway = self.landing_cleared = None
+        self.past_iaf, self.iaf, self.windows, self.side, self.joined, self.turned_out = False, None, [], None, None, False
+
+    def _heads_for_it(self, text: str) -> None:
+        if self.fly_to and self.made and self.made[-1].startswith("diverts") and "cleared to" in text:
+            if self.destination.spoken_name not in text:
+                self.problem(
+                    "cleared to another airport than the one asked for", f"asked for {self.destination.ident}: {text}", stop=True
+                )
+
+    def _transmit(self, station, issue, raw, call: dict) -> None:
+        if BAD_TEXT.search(call["text"]):
+            self.problem("a suggested call reads wrong", call["text"])
+        self.note("pilot", call["text"])
+        reply = self.watch.handle(Intent.from_dict(call["intent"]), station, issue, raw)
+        if reply is None:
+            self.problem("a suggested call is not answered", f"'{call['label']}' to {station.callsign}", stop=True)
+            return
+        if reply.text:
+            self._heads_for_it(reply.text)
+            if call["intent"]["intent"] == "cancel_emergency" and self.engine.flight.squawk != self.code_before:
+                self.problem("the emergency code is kept after the emergency", f"{self.engine.flight.squawk}: {reply.text}")
+            if not self.stopped:
+                self._heard(station, issue, raw, reply)
+
+    def _check_final(self) -> None:
+        position, station = self._final_position(), self.station
+        miles = position.along_nm if position is not None else 99.0
+        on_final = position is not None and position.cross_nm < 0.5 and station is not None and station.kind == "tower"
+        circling = self.approach_runway and self.landing_runway != self.approach_runway
+        if on_final and not circling and not self.around:
+            both = "runway occupied on two approaches"
+            if miles < OCCUPIED_NM + 6 and not self.occupied and not self.blocked:
+                for event, times in (("runway occupied on short final", 1), (both, 2)):
+                    if event in self.plan:
+                        self._make(event)
+                        self.occupied = times
+            if self.occupied and miles < OCCUPIED_NM:
+                self.blocked, self.occupied = True, self.occupied - 1
+            if not self.blocked and miles < AROUND_NM and self.landing_cleared and self._due("goes around"):
+                return self._goes_around("goes around")
+            early = "goes around before the landing clearance"
+            if not self.blocked and early in self.plan and not self.landing_cleared and miles < 5:
+                return self._goes_around(early)
+        if self.blocked and not self.around and miles < 0.4:
+            self.problem("no go-around with the runway occupied", f"{miles:.1f} NM out", stop=True)
+            return
+        super()._check_final()
+
+    def _goes_around(self, event: str) -> None:
+        self._make(event)
+        raw = self._raw()
+        _, station = current_station(self.db, raw)
+        self._climb_away()
+        if station is not None:
+            self._transmit(station, self._issue(station), raw, self._say(station, raw, "going around", intent="going_around"))
+
+    def _go_around_now(self, reply) -> None:
+        """Told to go around: the pilot climbs away, and does what came with it."""
+        self._climb_away(reply)
+
+    def _climb_away(self, reply=None) -> None:
+        course = _runway_course(self.destination, self.landing_runway or self.approach_runway) or self.plane.heading
+        self._forget_the_approach()
+        self.around, self.blocked, self.vectors, self.arrival_nm = True, False, 0, 0.0
+        self.lateral = ("heading", course)
+        if reply is None or "altitude" not in reply.expect:
+            self.cleared = self.destination.elev_ft + 3000
+            self._waits()
+        self.speed_kt = None
+
+
+def choose(seed: int, origin: str, destination: str) -> tuple[random.Random, dict[str, int]]:
+    """One or two events for this flight, and which chance for each is taken."""
+    rng = random.Random(f"unusual-{seed}-{origin}-{destination}")
+    names = rng.sample(sorted(EVENTS), rng.choice((1, 2)))
+    if any(len(set(names) & set(group)) > 1 for group in EITHER):
+        names = names[:1]
+    return rng, {name: rng.randrange(EVENTS[name]) for name in names}
+
+
+def fly_unusual(db, shared: dict, origin: str, destination: str, seed: int = 1, plan: dict[str, int] | None = None):
+    """One flight gate to gate with unusual events: (problems as (kind, detail), radio work)."""
+    rng, chosen = choose(seed, origin, destination)
+    return UnusualPilot(db, shared, origin, destination, chosen if plan is None else plan, rng).run()
+
+
+def unusual_summary(results: list[tuple[str, list, list]]) -> str:
+    """How often each event happened, and on how many of those flights something then went wrong."""
+    lines = ["unusual events (flights with a problem after it):"]
+    for event in EVENTS:
+        marks = (f"event: {event}", f"event: {event}:")
+        flights = [problems for _, problems, said in results if any(line.endswith(marks[0]) or marks[1] in line for line in said)]
+        lines.append(f"  {len(flights):>4} ({sum(bool(problems) for problems in flights)})  {event}")
+    return "\n".join(lines)
