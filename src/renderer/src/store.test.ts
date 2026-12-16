@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { EngineMessage, MapTile } from '../../shared/protocol'
 import {
-  fillDestination,
+  askFor,
+  filled,
   initialStore,
   MAX_LINES,
   MAX_MAP_TILES,
@@ -309,9 +310,34 @@ describe('store', () => {
   })
 
   it('fills the destination into a suggested call', () => {
-    expect(fillDestination('Delivery, request I F R clearance to {destination}', ' Paris ')).toBe(
-      'Delivery, request I F R clearance to Paris'
-    )
+    const clearance = {
+      label: 'Request IFR clearance…',
+      text: 'Delivery, request I F R clearance to {destination}',
+      intent: { intent: 'request_clearance' },
+      needs: 'destination' as const
+    }
+    expect(filled(clearance, ' Paris ')).toEqual({
+      text: 'Delivery, request I F R clearance to Paris',
+      intent: { intent: 'request_clearance', destination: 'Paris' }
+    })
+    expect(askFor(clearance).label).toBe('Destination for the clearance request')
+    expect(askFor({ ...clearance, intent: { intent: 'request_diversion' } }).label).toBe('Airport to divert to')
+  })
+
+  it('fills a waypoint or a route into a suggested call, in capitals', () => {
+    const direct = {
+      label: 'Direct to…',
+      text: 'N123AB, request direct {fix}',
+      intent: { intent: 'request_direct' },
+      needs: 'fix' as const
+    }
+    expect(filled(direct, 'bibax ')).toEqual({
+      text: 'N123AB, request direct BIBAX',
+      intent: { intent: 'request_direct', fix: 'BIBAX' }
+    })
+    const route = { ...direct, text: 'reroute via {route}', needs: 'route' as const }
+    expect(filled(route, 'bibax j45 romok').intent).toMatchObject({ route: 'BIBAX J45 ROMOK' })
+    expect(askFor(direct).label).not.toBe(askFor(route).label)
   })
 
   it('keeps asking for the destination only while the call that needs it is offered', () => {

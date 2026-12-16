@@ -43,7 +43,7 @@ WORDS = {
     "request_approach": "approach", "request_visual": "visual approach", "request_diversion": "diversion",
     "request_flight_following": "radar service", "request_runway": "runway change", "report_leaving": "frequency change",
     "request_weather": "weather information", "request_vectors": "vectors", "request_speed": "speed change",
-    "request_short_approach": "short approach",
+    "request_short_approach": "short approach", "request_reroute": "reroute",
 }  # fmt: skip
 # Which controller a request belongs to: the one to send the pilot to when this one cannot help.
 BELONGS = {
@@ -54,7 +54,7 @@ BELONGS = {
     "request_climb": "radar", "request_descent": "radar", "request_direct": "radar", "request_hold": "radar",
     "request_deviation": "radar", "request_approach": "radar", "request_visual": "radar", "request_diversion": "radar",
     "request_flight_following": "radar", "request_vectors": "radar", "request_speed": "radar",
-    "request_short_approach": "radar",
+    "request_short_approach": "radar", "request_reroute": "radar",
 }  # fmt: skip
 NEAR_NM = 30  # the sim's weather at the aircraft stands for an airport's this close
 SHORT_RUNWAY_M = 1200  # shorter than this and well short of the airport's longest: not for an airliner
@@ -689,6 +689,7 @@ def _owner(engine, intent, station, raw, gives_clearance: bool):
 # How a controller asks back about a call it is not sure of: "confirm you …".
 DECLARING = {"mayday": "you are declaring a mayday", "pan_pan": "you are declaring a pan pan",
              "cancel_emergency": "you are cancelling the emergency", "going_around": "you are going around",
+             "minimum_fuel": "you are declaring minimum fuel",
              "cancel_flight_following": "you are cancelling radar service",
              "report_leaving": "you request to leave the frequency"}  # fmt: skip
 

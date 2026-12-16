@@ -22,6 +22,7 @@ from .config import PROJECT_DIR
 from .navdata import bearing, distance_nm
 
 FOLDERS = ("Custom Data", "Resources/default data")
+UNKNOWN_FT = 60000  # the data writes 99,900 ft for a sector altitude it does not have (Pyongyang)
 FILES = ("earth_fix.dat", "earth_nav.dat", "earth_hold.dat", "earth_msa.dat", "earth_mora.dat")
 CACHE = PROJECT_DIR / "data" / "navfix-v2.pickle"
 # A minimum sector altitude is published round a point: the airport, a runway, a navaid or a waypoint.
@@ -81,7 +82,8 @@ class NavFix:
 
     def airport_safe_ft(self, airport: str) -> int | None:
         """The highest minimum sector altitude within 25 NM of the airport."""
-        return self.msa.get(airport.upper())
+        feet = self.msa.get(airport.upper())
+        return feet if feet is not None and feet < UNKNOWN_FT else None
 
     def sector_safe_ft(
         self, airport: str, centre: tuple[float, float], points, variation: float = 0.0, margin: bool = True
@@ -121,7 +123,8 @@ class NavFix:
                 else:
                     spread = either_side_deg + math.degrees(math.asin(near_nm / miles))
                 toward = (bearing(*point, *where) + variation) % 360
-                covering.append(max(_sectors_at(sectors, toward, spread)))
+                if (feet := max(_sectors_at(sectors, toward, spread))) < UNKNOWN_FT:
+                    covering.append(feet)
             if not covering:
                 return None
             highest = max(highest or 0, min(covering))

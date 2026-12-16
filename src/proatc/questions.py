@@ -27,6 +27,8 @@ PATTERNS = (
     (re.compile(r"off your filed route, confirm your routing"), "off_track"),
     (re.compile(r"confirm you (?:request|are declaring|are cancelling|are going)"), "confirm_request"),
     (re.compile(r"say intentions"), "intentions"),
+    (re.compile(r"\bsay (?:the reason for your diversion|fuel remaining|persons on board)"), "details"),
+    (re.compile(r"advise when ready to proceed$"), "ready_proceed"),
     (re.compile(r"low altitude alert"), "low_altitude"),
     (re.compile(r"check your (?:altitude|level), cleared"), "level_bust"),
     (re.compile(r"advise when able to turn"), "able_heading"),
@@ -47,7 +49,10 @@ ANSWERED_BY = {
     "off_track": {"affirm", "negative", "unable", "request_vectors", "request_direct", "request_deviation"},
     "intentions": {"affirm", "negative", "request_return", "request_diversion", "request_hold", "going_around",
                    "request_special_vfr", "request_vectors", "inbound", "request_approach", "request_visual",
-                   "report_leaving", "request_clearance", "position_report"},
+                   "report_leaving", "request_clearance", "position_report", "request_direct", "request_reroute",
+                   "cancel_emergency", "mayday", "pan_pan"},
+    "details": {"report_details", "affirm", "negative", "unable", "minimum_fuel", "mayday", "pan_pan", "cancel_emergency"},
+    "ready_proceed": {"cancel_hold", "request_direct", "request_reroute", "request_diversion"},
     "low_altitude": {"affirm", "request_climb", "check_in"},
     "level_bust": {"affirm", "negative", "unable", "check_in"},
     "able_heading": {"affirm", "negative"},
@@ -92,8 +97,10 @@ def classify(text: str) -> tuple[str, dict] | None:
 
 
 def _why(body: str) -> str:
-    if "seven seven zero zero" in body:
+    if "seven seven zero zero" in body or "no suitable airport" in body:
         return "emergency"
+    if "unable direct" in body or "unable that route" in body:
+        return "route"
     if "landing clearance cancelled" in body:
         return "landing_cancelled"
     if "no instrument approach" in body:
@@ -191,6 +198,12 @@ def answer(engine, intent, station, issue, raw, variation, callsign, hello):
     elif kind == "able_heading" and name == "affirm" and question.data.get("heading") is not None:
         reply = _heading_again(engine, question, raw, callsign, hello)
     elif kind in ("able", "able_level", "able_heading") and name in ("affirm", "negative"):
+        reply = _roger(engine, callsign, hello)
+    elif kind == "intentions" and name == "negative" and question.data.get("why") == "emergency" and not flight.emergency:
+        code = flight.squawk if flight.squawk != "7700" else None  # the code was set in error: back to its own
+        reply = _roger(engine, callsign, hello, f", squawk {say.digits(code)}" if code else "")
+        reply.expect = {"squawk": code} if code else {}
+    elif kind == "details" and name in ("affirm", "negative", "unable"):
         reply = _roger(engine, callsign, hello)
     elif kind == "intentions" and name == "affirm":
         tail = ", advise if you require further assistance" if question.data.get("why") == "emergency" else ""
@@ -310,7 +323,7 @@ def calls(engine, station, issue, raw, opening: str) -> list[dict]:
         "low_altitude": _offer_low, "able_level": _offer_able, "able_heading": _offer_able, "able": _offer_able,
         "ready_approach": _offer_ready_approach, "ready_departure": _offer_ready, "established": _offer_established,
         "destination": _offer_destination, "runway": _offer_runway, "report": _offer_report,
-        "confirm_request": _offer_confirm,
+        "confirm_request": _offer_confirm, "details": _offer_details, "ready_proceed": _offer_proceed,
     }.get(question.kind)  # fmt: skip
     if offer:
         offer(engine, question, station, issue, raw, add)
@@ -373,10 +386,21 @@ def _offer_intentions(engine, question, station, issue, raw, add) -> None:
     flight, plan = engine.flight, engine.flight.plan
     why = question.data.get("why")
     on_ground = bool(raw.get("on_ground", True))
+    if why == "route":
+        add("Continue as filed", "will continue as filed", "affirm")
+        return
     if why == "emergency":
+        if not flight.emergency:
+            add("Declare an emergency", "mayday, mayday, mayday, declaring an emergency", "mayday")
+            add("Set in error", "negative, the code was set in error", "negative")
+            return
+        back = flight.origin_ident if not on_ground else None  # offered below as a return
+        if flight.offered and flight.offered not in (plan.destination if plan else None, back):
+            add(f"Divert to {flight.offered}", f"request diversion to {flight.offered}", "request_diversion",
+                destination=flight.offered)  # fmt: skip
         if flight.origin_ident and not on_ground:
             add(f"Return to {flight.origin_ident}", f"request return to {flight.origin_ident}", "request_return")
-        if plan and plan.alternate:
+        if plan and plan.alternate and plan.alternate != flight.offered:
             add(f"Divert to {plan.alternate}", f"request diversion to {plan.alternate}", "request_diversion",
                 destination=plan.alternate)  # fmt: skip
         if plan and plan.destination and not on_ground:
@@ -399,6 +423,29 @@ def _offer_intentions(engine, question, station, issue, raw, add) -> None:
         add("Wait for weather", "we will wait for the weather to improve", "affirm")
     else:
         add("Remain outside", "will remain outside controlled airspace", "affirm")
+
+
+def _offer_details(engine, question, station, issue, raw, add) -> None:
+    """The reason for a diversion, with the fuel the sim says is left; in an emergency the fuel alone."""
+    from . import emergency
+
+    fuel, flight = emergency.particulars(engine, raw), engine.flight
+    minutes, tail = emergency.fuel_left_min(raw), f", {fuel}" if fuel else ""
+    if flight.emergency or "reason" not in question.text:
+        if fuel:
+            add("Fuel remaining", fuel, "report_details", minutes=minutes)
+        add("Stand by", "stand by", "affirm")
+        return
+    for label, words, nature in (
+        ("Due weather", "due weather", "weather"),
+        ("Technical problem", "due to a technical problem", "technical"),
+        ("Sick passenger", "we have a sick passenger", "medical"),
+    ):
+        add(label, f"{words}{tail}", "report_details", nature=nature, minutes=minutes)
+
+
+def _offer_proceed(engine, question, station, issue, raw, add) -> None:
+    add("Ready to proceed", "ready to proceed", "cancel_hold")
 
 
 def _offer_level(engine, question, station, issue, raw, add) -> None:

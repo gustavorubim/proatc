@@ -5,7 +5,7 @@ import { type FormEvent, useEffect, useState } from 'react'
 import type { Command, Suggestion } from '../../shared/protocol'
 import { barText } from './bar'
 import { ACTIVITY_LABEL, xplaneLight } from './status'
-import { fillDestination, stillOffered, type Store } from './store'
+import { askFor, filled, stillOffered, type Store } from './store'
 import { Talk } from './Talk'
 
 type Send = (command: Command) => void
@@ -40,17 +40,13 @@ export function RadioBar({ store, send, viewKey, onFull, onKeyboard }: RadioBarP
   }, [gone, onKeyboard])
 
   const click = (suggestion: Suggestion): void => {
-    if (suggestion.needs === 'destination') ask(suggestion)
+    if (suggestion.needs) ask(suggestion)
     else send({ cmd: 'click', text: suggestion.text, intent: suggestion.intent })
   }
   const submit = (event: FormEvent): void => {
     event.preventDefault()
     if (!asking || !destination.trim()) return
-    send({
-      cmd: 'click',
-      text: fillDestination(asking.text, destination),
-      intent: { ...asking.intent, destination: destination.trim() }
-    })
+    send({ cmd: 'click', ...filled(asking, destination) })
     ask(null)
   }
 
@@ -89,8 +85,8 @@ export function RadioBar({ store, send, viewKey, onFull, onKeyboard }: RadioBarP
         <form className="bar-calls" onSubmit={submit}>
           <input
             autoFocus
-            aria-label="Destination for the clearance request"
-            placeholder="Destination, e.g. Paris Charles de Gaulle"
+            aria-label={askFor(asking).label}
+            placeholder={`${askFor(asking).label}, ${askFor(asking).placeholder}`}
             value={destination}
             onChange={(event) => setDestination(event.target.value)}
           />

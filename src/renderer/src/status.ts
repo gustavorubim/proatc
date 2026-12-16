@@ -72,6 +72,11 @@ export function clearanceItems(engine: EngineState | null): ClearanceItem[] {
   const flight = engine?.flight
   if (!flight) return []
   const items: ClearanceItem[] = []
+  if (flight.emergency) {
+    items.push({ label: flight.emergency, value: flight.trouble ?? 'declared', tone: 'alert' })
+  }
+  if (flight.radio_failure) items.push({ label: 'Radio', value: 'failure', tone: 'alert' })
+  if (flight.minimum_fuel) items.push({ label: 'Fuel', value: 'minimum', tone: 'alert' })
   if (flight.holding_for_traffic) items.push({ label: 'Held', value: 'for traffic', tone: 'alert' })
   if (flight.hold_short) items.push({ label: 'Hold short', value: flight.hold_short, tone: 'alert' })
   if (flight.cleared_altitude_ft) {

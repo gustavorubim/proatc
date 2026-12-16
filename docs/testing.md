@@ -517,7 +517,9 @@ The sweeps' pilot starts down at once at 2,500 ft a minute and keeps that rate t
 - a go-around of the pilot's own, with the landing clearance or while waiting for it;
 - an aircraft on the runway on short final, on one approach or on two in a row;
 - a diversion, to an airport by its code or by its name;
-- an emergency, then cancelled, or flown to a landing;
+- an emergency, then cancelled, or flown to a landing at the destination or at the airport the controller offers;
+- a hold at a waypoint on the way, for ten minutes;
+- a direct to a waypoint that is not on the route;
 - another departure runway asked for;
 - the wind turned against the departure runway, before the taxi or at the holding point;
 - a call made in the seconds before a hand-off is heard.
@@ -530,7 +532,7 @@ uv run proatc verify-flights --unusual --flights 300
 uv run proatc verify-flights --unusual 2 --show KBOS-KIAD
 ```
 
-Checked on every flight, on top of the gate-to-gate checks: no landing clearance while going around; no takeoff clearance with more than 10 knots behind while another runway has less; an instruction within four minutes of each event; a hand-off that was not heard is given; the diversion is to the airport asked for, and the old route is no longer watched; the squawk from before an emergency is given back; the departure leaves from the runway given.
+Checked on every flight, on top of the gate-to-gate checks: no landing clearance while going around; no takeoff clearance with more than 10 knots behind while another runway has less; an instruction within four minutes of each event; a hand-off that was not heard is given; the diversion is to the airport asked for, and the old route is no longer watched; a hold is given with a time, and ends; a waypoint ahead is cleared; the squawk from before an emergency is given back; the departure leaves from the runway given.
 
 | `verify-flights --unusual --flights 60`, real X-Plane data | 0.49.4 | 0.50.0 |
 |---|---|---|

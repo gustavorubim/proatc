@@ -804,7 +804,7 @@ class GateToGate:
     def _calls(self, station, issue, raw) -> dict[str, dict]:
         calls = self.engine.suggestions(station, issue, raw)
         for call in calls:
-            if BAD_TEXT.search(call["text"]):
+            if BAD_TEXT.search(call["text"].replace(f"{{{call.get('needs')}}}", "")):  # {fix}: filled in by the pilot
                 self.problem("a suggested call reads wrong", call["text"])
         return {call["label"]: call for call in calls}
 
@@ -1230,7 +1230,10 @@ class GateToGate:
             beyond = 0.05 if name in self.hold_short_said else RUNWAY_END_NM
             onto = engine._offset_nm(airport, name, {"lat": target[0], "lon": target[1]}, beyond)
             if onto is None or onto > ON_RUNWAY_NM:
-                continue  # the route does not go onto this runway here
+                # Straight over it, between two points of the route: seen only where the controller has named it.
+                ahead = [(self.plane.lat, self.plane.lon), target, target]
+                if name not in self.hold_short_said or engine._passes_over(runway, ahead) is None:
+                    continue  # the route does not go onto this runway here
             after = engine._offset_nm(airport, name, {"lat": lat, "lon": lon})
             now = engine._offset_nm(airport, name, {"lat": self.plane.lat, "lon": self.plane.lon})
             if after is not None and after < HOLD_SHORT_NM and (now is None or after < now):

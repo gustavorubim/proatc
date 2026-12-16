@@ -23,6 +23,7 @@ PILOT -> Eastfield Approach: going_around
            [phase=airborne  assigned_runway=27  cleared_level=4,000 ft  approach=R NAV runway 27  heading=70]
 PILOT -> Eastfield Approach: request_diversion destination=EGXX
   ATC      Speedbird one two three, roger, cleared to Westfield, fly heading two seven zero, climb flight level two four zero
+  ATC      Speedbird one two three, say the reason for your diversion and fuel remaining
            [phase=airborne  cleared_level=FL240]
   ATC*     Speedbird one two three, contact Eastland Control one three two decimal one
            [phase=airborne  cleared_level=FL240]

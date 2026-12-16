@@ -9,6 +9,8 @@ import json
 import re
 from dataclasses import dataclass, fields
 
+from .emergency import NATURES, said
+
 INTENTS = {
     "radio_check": "radio check or test call",
     "initial_call": "only a greeting or callsign, no request yet",
@@ -23,19 +25,25 @@ INTENTS = {
     "request_descent": "asks for descent",
     "established": "reports established on the localiser, I L S or final approach course",
     "request_direct": "asks to route direct to a waypoint",
+    "request_reroute": "asks for a new or different route, naming two or more waypoints or airways (set route)",
     "mayday": "declares an emergency: mayday, or declaring an emergency",
     "pan_pan": "declares an urgency: pan-pan",
     "cancel_emergency": "cancels a mayday or pan-pan",
+    "minimum_fuel": "declares minimum fuel, without declaring an emergency",
+    "report_details": (
+        "tells what the controller asked about an emergency or a diversion: its reason, the fuel remaining, or how many "
+        "people are on board"
+    ),
     "request_flight_following": "a V F R flight asking for flight following, traffic service or radar service",
     "cancel_flight_following": "cancels flight following or radar service, or leaves the frequency V F R",
-    "request_hold": "asks to hold, or for a delay before the approach",
-    "cancel_hold": "in a hold, says ready for the approach or asks to leave the hold",
+    "request_hold": "asks to hold (with fix set when a waypoint is named), or for a delay before the approach",
+    "cancel_hold": "in a hold, says ready for the approach, ready to proceed, or asks to leave the hold",
     "request_weather": "asks for the wind, the Q N H or altimeter, or the weather at an airport, in any words",
     "request_deviation": "asks to deviate left or right of track, usually to avoid weather",
     "clear_of_weather": "reports clear of weather or able to resume navigation",
     "request_approach": "asks for a particular type of instrument approach (I L S, R NAV, V O R, localiser, N D B)",
     "request_visual": "reports the field or the runway in sight, or asks for a visual approach",
-    "request_diversion": "asks to divert to another airport or to the alternate",
+    "request_diversion": 'asks to divert to another airport, to the alternate, or to the nearest suitable airport (destination "nearest")',
     "request_crossing": "on the ground, holding short of a runway or asking to cross it",
     "request_progressive": "asks for progressive taxi instructions, or is unsure where to taxi",
     "request_transit": "airborne, asks to cross or transit a control zone or controlled airspace without landing",
@@ -104,7 +112,8 @@ FIELDS_TEMPLATE = """Keys:
 - "heading": a heading said, as a number of degrees, or null
 - "speed": a speed in knots the pilot asks for or reads back, as a number ("two one zero knots" is 210), or null
 - "direction": "left" or "right" for a requested deviation, or null
-- "fix": the waypoint or navaid of a "direct to" request, as its identifier in capital letters (e.g. "BIBAX"), or null
+- "fix": the waypoint or navaid of a "direct to" or a hold request, as its identifier in capital letters (e.g. "BIBAX"), or null
+- "route": the waypoints and airways of a new route, in order, as identifiers separated by spaces (e.g. "BIBAX J45 ROMOK"), or null
 - "service": for a radar service request, "basic", "traffic" or "deconfliction" if one of those is named, else null
 - "compass": a direction of flight or of the aircraft from the airfield, as "north", "north east", "east", "south east", "south", "south west", "west" or "north west", or null
 - "approach": the type of approach asked for or read back: "ILS", "LOC", "RNAV", "VOR", "NDB" or "visual", or null; followed by its letter when one is said ("RNAV Z" for "R NAV Zulu" or "RNAV Z", "ILS Y" for "I L S Yankee")
@@ -149,12 +158,17 @@ class Intent:
     heading: float | None = None
     speed: float | None = None  # knots
     fix: str | None = None
+    route: str | None = None  # a new route asked for: "BIBAX J45 ROMOK"
     direction: str | None = None
     approach: str | None = None
     variant: str | None = None  # the approach's letter, when one is named: "Z" for "R NAV Zulu"
     service: str | None = None
     compass: str | None = None
     item: str | None = None  # what a request for information is about: one of ITEMS
+    # Read from the words of the call rather than by the model (emergency.said):
+    nature: str | None = None  # what is wrong, or the reason for a diversion: one of emergency.NATURES
+    minutes: int | None = None  # of fuel remaining, or to hold
+    people: int | None = None  # on board
 
     @classmethod
     def from_dict(cls, data: dict) -> Intent:
@@ -163,6 +177,7 @@ class Intent:
         return _clean(data if isinstance(data, dict) else {})
 
 
+ROUTE_MAX = 200
 TEXT_MAX = 40  # a callsign, a destination or a fix as said on the radio
 # An approach as named, its letter included: "RNAV Z", "RNAV (GPS) Y", "ILS ZULU". Spaces and brackets are gone first.
 LETTER_WORDS = {word.upper(): letter for letter, word in zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (
@@ -213,6 +228,15 @@ def _clean(data: dict) -> Intent:
     frequency = re.fullmatch(r"(1[123]\d)[.,]?(\d{0,3})", str(data.get("frequency", "")).replace(" ", ""))
     if frequency:
         intent.frequency = f"{frequency.group(1)}.{frequency.group(2).ljust(3, '0')}"
+    if isinstance(data.get("route"), str):
+        tokens = [token for token in re.split(r"[^A-Z0-9]+", data["route"].upper()[:ROUTE_MAX]) if 2 <= len(token) <= 7]
+        intent.route = " ".join(token for token in tokens if token not in ("DCT", "DIRECT", "VIA")) or None
+    if data.get("nature") in NATURES:
+        intent.nature = data["nature"]
+    for key, most in (("minutes", 24 * 60), ("people", 999)):
+        value = data.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= most:
+            setattr(intent, key, value)
     if data.get("direction") in ("left", "right"):
         intent.direction = data["direction"]
     if data.get("position") in ("downwind", "base", "final"):
@@ -281,4 +305,11 @@ class IntentParser:
             user = f"{situation}\n{user}"
         if known:
             user = f"Waypoints and airports of this flight: {' '.join(known[:40])}\n{user}"
-        return parse_json(self.controller.complete(SYSTEM, user, max_tokens=200, temperature=0))
+        return in_words(parse_json(self.controller.complete(SYSTEM, user, max_tokens=200, temperature=0)), transcript)
+
+
+def in_words(intent: Intent, transcript: str) -> Intent:
+    """The intent with what the words themselves say of a trouble: its nature, the minutes, the people on board."""
+    for key, value in said(transcript).items():
+        setattr(intent, key, value)
+    return intent

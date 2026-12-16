@@ -105,6 +105,12 @@ describe('the clearance in force', () => {
       value: 'for traffic',
       tone: 'alert'
     })
+    const trouble = { emergency: 'mayday', trouble: 'engine failure', minimum_fuel: true, radio_failure: true }
+    expect(clearanceItems(engine({ flight: { ...flight, ...trouble } })).slice(0, 3)).toEqual([
+      { label: 'mayday', value: 'engine failure', tone: 'alert' },
+      { label: 'Radio', value: 'failure', tone: 'alert' },
+      { label: 'Fuel', value: 'minimum', tone: 'alert' }
+    ])
     expect(clearanceItems(null)).toEqual([])
   })
 })

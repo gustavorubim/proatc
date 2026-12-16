@@ -16,7 +16,7 @@ import { SettingsDialog } from './Settings'
 import { StartupProgress } from './StartupProgress'
 import { Talk } from './Talk'
 import { ACTIVITY_LABEL, approachLabel, clearanceItems, xplaneLight } from './status'
-import { type Activity, fillDestination, type Line, stillOffered } from './store'
+import { type Activity, askFor, filled, type Line, stillOffered } from './store'
 import { TrafficMap } from './TrafficMap'
 import { updateView } from './updates'
 import { inApp, useEngine } from './useEngine'
@@ -474,6 +474,9 @@ function FlightCard({ engine, send, brief }: CardProps & { brief?: boolean }) {
         flight?.approach ||
         flight?.hold_short ||
         flight?.service ||
+        flight?.emergency ||
+        flight?.minimum_fuel ||
+        flight?.radio_failure ||
         flight?.stand) && (
         <div className="chips ifr">
           {!brief && flight.cleared_altitude_ft ? (
@@ -491,7 +494,13 @@ function FlightCard({ engine, send, brief }: CardProps & { brief?: boolean }) {
           {flight.hold_short && <span className="chip chip-alert">HOLD SHORT {flight.hold_short}</span>}
           {flight.stand && <span className="chip">STAND {flight.stand}</span>}
           {flight.service && <span className="chip chip-atis">{flight.service.toUpperCase()}</span>}
-          {flight.emergency && <span className="chip chip-alert">{flight.emergency.toUpperCase()}</span>}
+          {flight.emergency && (
+            <span className="chip chip-alert" title={flight.trouble}>
+              {flight.emergency.toUpperCase()}
+            </span>
+          )}
+          {flight.minimum_fuel && <span className="chip chip-alert">MINIMUM FUEL</span>}
+          {flight.radio_failure && <span className="chip chip-alert">RADIO FAILURE</span>}
         </div>
       )}
       {(engine?.airspace ?? []).map((space) => (
@@ -787,7 +796,7 @@ export function App() {
     setDestination('')
   }
   const click = (suggestion: Suggestion): void => {
-    if (suggestion.needs === 'destination') {
+    if (suggestion.needs) {
       setAsking(suggestion)
       return
     }
@@ -796,11 +805,7 @@ export function App() {
   const submitDestination = (event: FormEvent): void => {
     event.preventDefault()
     if (!asking || !destination.trim()) return
-    send({
-      cmd: 'click',
-      text: fillDestination(asking.text, destination),
-      intent: { ...asking.intent, destination: destination.trim() }
-    })
+    send({ cmd: 'click', ...filled(asking, destination) })
     setAsking(null)
     setDestination('')
   }
@@ -1005,10 +1010,10 @@ export function App() {
             )}
             {asking ? (
               <form className="ask" onSubmit={submitDestination}>
-                <span>Destination for the clearance request</span>
+                <span>{askFor(asking).label}</span>
                 <input
                   autoFocus
-                  placeholder="e.g. Paris Charles de Gaulle"
+                  placeholder={askFor(asking).placeholder}
                   value={destination}
                   onChange={(event) => setDestination(event.target.value)}
                 />

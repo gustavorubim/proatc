@@ -346,9 +346,23 @@ function reduceMessage(store: Store, message: EngineMessage): Store {
   }
 }
 
-/** Fill in the value a suggested call asked for. */
-export function fillDestination(text: string, destination: string): string {
-  return text.replace('{destination}', destination.trim())
+/** The call with the value it asked for, as it is said and as it is sent. Waypoints are written in capitals. */
+export function filled(asked: Suggestion, value: string): { text: string; intent: Suggestion['intent'] } {
+  const needs = asked.needs ?? 'destination'
+  const said = needs === 'destination' ? value.trim() : value.trim().toUpperCase()
+  return { text: asked.text.replace(`{${needs}}`, said), intent: { ...asked.intent, [needs]: said } }
+}
+
+/** What the window asks for before such a call is made. */
+export function askFor(asked: Suggestion): { label: string; placeholder: string } {
+  if (asked.needs === 'fix') return { label: 'Waypoint to go direct to', placeholder: 'e.g. BIBAX' }
+  if (asked.needs === 'route') {
+    return { label: 'New route, waypoints and airways in order', placeholder: 'e.g. BIBAX J45 ROMOK' }
+  }
+  if (asked.intent.intent === 'request_diversion') {
+    return { label: 'Airport to divert to', placeholder: 'e.g. KRNO' }
+  }
+  return { label: 'Destination for the clearance request', placeholder: 'e.g. Paris Charles de Gaulle' }
 }
 
 /** Whether the call the pilot is filling in is still offered. A clearance request that asks for the destination
