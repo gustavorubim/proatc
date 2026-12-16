@@ -534,13 +534,13 @@ Checked on every flight, on top of the gate-to-gate checks: no landing clearance
 
 | `verify-flights --unusual --flights 60`, real X-Plane data | 0.49.4 | 0.50.0 |
 |---|---|---|
-| Flights with a problem | 50 | @60@ |
+| Flights with a problem | 50 | 4 |
 | Takeoff clearance with too much tailwind | 19 | 0 |
 | Nothing to go by | 11 | 0 |
 | Diverted to another airport than asked for | 7 | 0 |
 | Emergency code kept | 5 | 0 |
 
-@THOUSAND@
+On 0.50.0, 1,000 flights with each of two seeds: 54 and 37 with a problem. Of those 91, 61 have the same problem in the ordinary sweep, where nothing unusual happens (a strip with no taxiway drawn, an approach between mountains). Of the 30 others, 14 met an airport whose taxiways in the sim's data do not join the runway to a stand, most of them after a diversion. The standard battery over the same build has no flight with a new problem except one: a pilot who lined up on another runway than the one given, and whom the test pilot cannot taxi back.
 
 ### A pilot who makes mistakes
 
