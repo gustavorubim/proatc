@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 from dataclasses import dataclass, replace
 
 from . import arrivalplan, fitting, holding, restrictions, speeds, vfr
@@ -161,6 +162,8 @@ SPEED_NOTICE_NM = 10  # a speed limit said on its own nearer the waypoint than t
 SPEED_SAID_WITHIN_NM = 25  # a speed limit at a waypoint that asks for no descent is said this far before it
 TURN_SOON_S = 60  # a turn this soon after a descent carries no small further step down (less than STEP_DOWN_FT)
 STEP_DOWN_FT = 2000  # on the way in, a further descent is given when it is at least this much lower
+FAR_TOO_HIGH_FT = 1500  # this much more height than the miles in can lose: the leg out goes on,
+LOSES_HEIGHT_BY_NM = 45  # but no farther out than this
 TURN_OUT_WITHIN_NM = 2  # too high to join the glide path this close to the joining point: turned out for the descent
 HIGH_ON_FINAL_FT = 1000  # cleared, on the localiser, and this far above the glide path: the controller says so
 CIRCLE_MARGIN_NM = 1  # final joined this far inside the sector altitude's circle is joined inside it
@@ -209,6 +212,7 @@ CIRCLING_VISIBILITY_SM = 3
 CIRCLING_CEILING_FT = 1500
 MAX_TAILWIND_KT = 7  # an approach to the other end is used straight in with no more tailwind than this
 DIVERSION_TOP_FT = 24000
+DIVERSION_CLEARS_NM = (10, 20, 30)  # and the terrain is looked at this far along the way there
 FAMILY_WORDS = {"ILS": "I L S", "LOC": "localiser", "RNAV": "R NAV", "VOR": "V O R", "NDB": "N D B"}
 
 
@@ -510,7 +514,13 @@ def handle(engine, intent, station, issue, raw, variation, callsign, hello):
     elif intent.intent == "request_transit" and station.airport and engine.flight.rules != "IFR":
         reply = vfr.transit(engine, intent, station, issue, raw, callsign, hello, _faa(station))
     elif intent.intent == "request_diversion":
-        reply = _divert(engine, intent, station, raw, variation, callsign, hello)
+        reply = divert(engine, intent, station, raw, variation, callsign, f"{hello}roger, ", hello)
+    elif intent.intent == "request_reroute":
+        reply = _reroute(engine, intent, station, raw, callsign, hello, part)
+    elif intent.intent == "request_hold" and part != "arrival" and _may_hold(engine, station):
+        reply = holding.en_route(engine, intent, station, raw, variation, callsign, hello)
+    elif intent.intent == "cancel_hold" and engine.flight.hold:
+        reply = holding.leave(engine, station, raw, callsign, f"{hello}roger, ")
     elif intent.intent == "request_speed":
         reply = speed_request(engine, intent, station, raw, callsign, hello)
     elif intent.intent == "request_vectors" and part != "arrival":
@@ -913,6 +923,8 @@ def _center(engine, intent, station, raw, callsign, hello):
     if near and flight.arrival is None and (flight.told_approach or intent.intent in CHECK_IN) and intent.intent in TO_APPROACH:
         # Close in and still on a centre: whatever is asked, the answer is approach's to give.
         return _to_approach(engine, station, destination, raw, callsign, lead)
+    if intent.intent == "request_visual" or (intent.intent == "request_approach" and intent.approach == "visual"):
+        return _visual_later(engine, destination, raw, callsign, lead)
     if intent.intent == "request_approach":
         from . import answers
 
@@ -960,11 +972,53 @@ def _center(engine, intent, station, raw, callsign, hello):
     return _reply(engine, f"{callsign}, {hello}{_contact_word(faa)}" if hello else f"{callsign}, roger")
 
 
+def _visual_later(engine, destination, raw, callsign, lead: str):
+    """'Request the visual approach' of a centre: it is approach's to clear, and is passed on to it. Not where the
+    weather at the airport rules one out."""
+    from . import answers
+
+    if destination is None:
+        return None
+    weather = answers.weather_at(engine, destination, raw)
+    if weather is not None and not visual_weather(weather):
+        expected = answers.expected_approach(engine, destination, None, raw)
+        tail = f", expect {expected}" if expected else ""
+        return _reply(engine, f"{callsign}, {lead}unable visual approach due weather at {destination.spoken_name}{tail}")
+    engine.flight.requested_approach, engine.flight.requested_variant = "visual", None
+    return _reply(engine, f"{callsign}, {lead}roger, visual approach request passed to approach")
+
+
+def visual_weather(weather) -> bool:
+    """Whether this weather allows a visual approach."""
+    return _good_enough(weather, VISUAL_VISIBILITY_SM, VISUAL_CEILING_FT)
+
+
+def _may_hold(engine, station) -> bool:
+    """Whether a hold on the way is this controller's to give: not over the ocean, and not to a visual flight."""
+    return engine.flight.rules != "VFR" and not (station.kind == "center" and station.center.oceanic)
+
+
+def _reroute(engine, intent, station, raw, callsign, hello, part: str):
+    """A new route, on the way only: an aircraft being brought in to land is flown on vectors."""
+    from . import reroute
+
+    if part == "arrival" or not engine.flight.plan or (station.kind == "center" and station.center.oceanic):
+        return None
+    if engine.flight.told_approach:
+        return _reply(engine, f"{callsign}, {hello}unable, expect vectors from approach")
+    return reroute.new_route(engine, intent, station, raw, callsign, hello)
+
+
 def _direct(engine, intent, station, raw, callsign, part: str):
-    """'Request direct BIBAX': granted for a waypoint on the filed route, outside radar vectors."""
+    """'Request direct BIBAX': granted for a waypoint on the filed route, or one near it, outside radar vectors."""
     flight, plan = engine.flight, engine.flight.plan
     fix = (intent.fix or "").upper()
     known = set(route_fixes(plan.route)) | {name for name, _, _ in engine.route()} if plan else set()
+    if plan and fix and fix not in known and part != "arrival" and not flight.told_approach and flight.rules != "VFR":
+        from . import reroute
+
+        oceanic = station.kind == "center" and station.center.oceanic
+        return None if oceanic else reroute.direct(engine, intent, station, raw, callsign)
     if not plan or not fix or fix not in known:
         return None
     if part == "arrival" and flight.arrival and flight.arrival.stage in ("downwind", "base", "intercept"):
@@ -972,7 +1026,7 @@ def _direct(engine, intent, station, raw, callsign, part: str):
     if _passed(engine, fix, raw):
         word = _fix_word(engine, fix, raw["lat"], raw["lon"])
         return _reply(engine, f"{callsign}, unable direct {word}, it is behind you on your route, say intentions")
-    flight.direct_to, flight.heading_assigned = fix, None
+    flight.direct_to, flight.heading_assigned, flight.hold = fix, None, None
     return _reply(engine, f"{callsign}, route direct {_fix_word(engine, fix, raw.get('lat', 0.0), raw.get('lon', 0.0))}")
 
 
@@ -1082,7 +1136,10 @@ def _setup_arrival(engine, station, issue, raw, intent) -> Arrival | None:
     approach = given_approach(procedures, runway, wanted, flight.requested_variant, in_use, fixes)
     flown = runway
     unavailable = False
-    if approach is None:
+    visual = wanted == "visual" and _weather_allows(issue, VISUAL_VISIBILITY_SM, VISUAL_CEILING_FT)
+    if visual:
+        approach = None  # asked of the centre, which passed it on
+    elif approach is None:
         # No approach to the runway in use. In order: circle from another runway's approach if the weather
         # allows circling; land straight in from that approach if the tailwind is acceptable; a visual
         # approach if the weather allows one; otherwise there is no way in, and the pilot is told so.
@@ -1096,6 +1153,8 @@ def _setup_arrival(engine, station, issue, raw, intent) -> Arrival | None:
             unavailable = True
     course = next(heading for rw in airport.runways for ident, heading in rw.ends() if ident == flown)
     rank = engine._rng.choice(range(len(JOIN_NM[0])))
+    if flight.emergency:
+        rank = 0  # the shortest final there is
     ahead = _on_final_ahead(engine, raw, airport, flown)
     threshold = engine._threshold(airport, flown)
     safe = _safe_ft(engine, airport, raw, threshold, course)
@@ -1107,7 +1166,7 @@ def _setup_arrival(engine, station, issue, raw, intent) -> Arrival | None:
         approach_runway=flown if flown != runway else None,
         missed_ft=approach.missed_ft if approach else None, go_arounds=flight.go_arounds, unavailable=unavailable,
         procedure=approach, variant=approach.variant if approach else None,
-        pace=speeds.pace(engine.seed, airport.ident, runway, flight.go_arounds),
+        pace=speeds.pace(engine.seed, airport.ident, runway, flight.go_arounds), speed_free=bool(flight.emergency),
     )  # fmt: skip
     return flight.arrival
 
@@ -1185,9 +1244,10 @@ def _tailwind_kt(airport: Airport, runway: str, issue) -> float:
 
 def _weather_allows(issue, visibility_sm: float, ceiling_ft: float) -> bool:
     """Whether the reported weather is at least this good: for a visual approach, or for circling."""
-    if issue is None:
-        return False
-    weather = issue.weather
+    return issue is not None and _good_enough(issue.weather, visibility_sm, ceiling_ft)
+
+
+def _good_enough(weather, visibility_sm: float, ceiling_ft: float) -> bool:
     ceiling = min((cloud.base_ft_agl for cloud in weather.clouds if cloud.coverage >= 0.5), default=None)
     return weather.visibility_sm >= visibility_sm and (ceiling is None or ceiling >= ceiling_ft) and not weather.fog
 
@@ -1516,6 +1576,9 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     vector = next_vector(
         position, arrival.course_true, arrival.platform_ft, _feet(raw), safe, arrival.final_nm, extend, inbound, on_base, vectored
     )
+    if arrival.stage == "downwind" and vector.stage in ("base", "intercept") and _far_too_high(arrival, position, vector, raw):
+        # It has come down too little on the leg out to be turned in: on as it is, until the miles back are enough.
+        vector = Vector("downwind", None, pattern_ft(arrival.platform_ft, safe))
     star = _arrival_ahead(engine, arrival, airport, raw)
     published = None  # on the arrival: the altitude it publishes at its next waypoint
     if star:
@@ -1694,6 +1757,14 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     return _reply(engine, f"{callsign}, {lead}{', '.join(parts)}", expect)
 
 
+def _far_too_high(arrival: Arrival, position, vector: Vector, raw: dict) -> bool:
+    """Whether the miles left to the runway, turned in now, are far too few for the height: after an emergency in the
+    cruise over the airport, say. Turned out once and then in again at the usual place, such a flight was cleared for
+    the approach from 18,700 ft 31 miles out."""
+    down = _feet(raw) - arrival.platform_ft - miles_to_run(position, arrival.final_nm, vector.stage) * DESCENT_FT_PER_NM
+    return down > FAR_TOO_HIGH_FT and position.along_nm < LOSES_HEIGHT_BY_NM
+
+
 def _off_the_descend_via(engine, airport: Airport, raw: dict, safe: float) -> int | None:
     """The level to keep for an aircraft that was coming down its arrival's own altitudes to the approach and is taken
     off it (vectors asked for, another approach, another runway); None for any other. The level it was cleared down
@@ -1817,6 +1888,9 @@ def _initial_fix(engine, airport, arrival, raw, position, floor: float = 0):
         if not joined and locate(*where, arrival.threshold, arrival.course_true).along_nm < 3:
             continue  # beyond the runway, with no arrival leading there: the long way round, over the airport
         track = _track_nm(procedure_points(engine, approach, fix, airport), arrival.threshold) if joined else out
+        all_the_way = distance_nm(raw["lat"], raw["lon"], *where) + max(out, track)
+        if _feet(raw) - airport.elev_ft > all_the_way * DESCENT_FT_PER_NM + FAR_TOO_HIGH_FT:
+            continue  # not to be lost on the way in by that fix: vectors, out and down first
         if max(crossing or arrival.platform_ft, held) - airport.elev_ft > max(out, track) * IAF_FT_PER_NM:
             continue  # held at the sector altitude to the fix, the flight could not get down from it in time
         miles = distance_nm(raw["lat"], raw["lon"], *where)
@@ -2255,28 +2329,47 @@ def _runway_change(engine, station, issue, raw, callsign):
     return _reply(engine, f"{callsign}, runway change, expect {new.words()}", {"runway": new.runway})
 
 
-def _divert(engine, intent, station, raw, variation, callsign, hello):
-    """A diversion: cleared to the alternate (or the airport asked for) on a heading and a level, then handed on."""
+def divert(engine, intent, station, raw, variation, callsign, lead: str, hello: str = ""):
+    """A diversion: cleared to the alternate, the nearest suitable airport or the one asked for, and handed on. From far
+    enough out it is by way of the arrival that leads in from there; nearer, or in an emergency, on a heading. Once that
+    is read back the pilot is told the approach to expect, and asked what the controllers there will want to know."""
+    from . import emergency, reroute
+
     flight, plan = engine.flight, engine.flight.plan
     asked = " ".join((intent.destination or "").split())
+    emergency.note(flight, intent, engine.now())
+    offered = engine.db.airport(flight.offered) if flight.offered else None
+    if NEAREST.search(asked.lower()) or (not asked and flight.emergency and flight.offered):
+        near = None if flight.offered else emergency.suitable(engine, raw)
+        asked = flight.offered or (near[1].ident if near else "")
+        if not asked:
+            return _reply(engine, f"{callsign}, {hello}no suitable airport within range, say intentions")
     alternate = engine.db.airport(plan.alternate) if plan and plan.alternate else None
     # Named, it is that airport or a question, never another one; "request diversion" alone is to the alternate filed.
     target = engine._destination_airport(asked) if asked else alternate
+    if offered and asked.lower() in (offered.ident.lower(), offered.spoken_name.lower()):
+        target = offered  # also one whose code or name would not be enough by itself
     if target is None and alternate and (asked.lower() in (alternate.spoken_name.lower(), "alternate", "the alternate")):
         target = alternate
     if target is None or "lat" not in raw:
-        return _reply(engine, f"{callsign}, {hello}roger, say the four letter code of the airport you are diverting to")
+        return _reply(engine, f"{callsign}, {lead}say the four letter code of the airport you are diverting to")
     faa = _faa(station)
     feet = _feet(raw)
     miles = distance_nm(raw["lat"], raw["lon"], target.lat, target.lon)
-    safe = (engine.navfix.grid_safe_ft(raw["lat"], raw["lon"]) if engine.navfix else None) or 0
+    safe = _safe_toward(engine, raw, target, miles)
     level = max(miles * 150 + target.elev_ft + 3000, safe + 1000)
     level = int(max(min(math.ceil(level / 1000) * 1000, DIVERSION_TOP_FT), math.ceil(safe / 1000) * 1000))
+    on_vectors = flight.emergency or (station.kind == "center" and station.center.oceanic)
+    way = None if on_vectors else reroute.way_in(engine, raw, target)
+    if way and feet > level:
+        level = int(round(feet / 1000) * 1000)  # the descent is the arrival's, when it comes to it
+    elif flight.emergency and flight.nature in emergency.CABIN and flight.cleared_ft:
+        level = min(level, max(flight.cleared_ft, int(math.ceil(safe / 1000) * 1000)))  # not back up without its cabin
     left_from = station.airport.ident if station.airport else (plan.destination if plan else None)
     base = plan or _blank_plan()
     flight.plan = replace(
-        base, origin=left_from, destination=target.ident, route=[], sid=None, star=None, departure_runway=None,
-        arrival_runway=None, cruise_ft=level, alternate=None,
+        base, origin=left_from, destination=target.ident, route=[way[1][0]] if way else [], sid=None,
+        star=way[0].name if way else None, departure_runway=None, arrival_runway=None, cruise_ft=level, alternate=None,
     )  # fmt: skip
     # On a frequency several airports share, it is now this one's station that is meant.
     prefer_airports([left_from, target.ident])
@@ -2286,6 +2379,7 @@ def _divert(engine, intent, station, raw, variation, callsign, hello):
     if station.airport:
         flight.origin_ident = station.airport.ident
     flight.cleared_ft = level
+    flight.descent_given = way is None and level < feet - 500  # the centre's next one is below it, not from up here
     heading = round(((bearing(raw["lat"], raw["lon"], target.lat, target.lon) + variation) % 360) / 5) * 5 % 360 or 360
     current = raw.get("heading_mag", heading)
     turn = "fly" if abs((heading - current + 180) % 360 - 180) < 8 else f"turn {turn_direction(current, heading)}"
@@ -2297,8 +2391,39 @@ def _divert(engine, intent, station, raw, variation, callsign, hello):
         vertical = f"{'descend and maintain' if faa else 'descend'} {spoken}"
     else:
         vertical = f"maintain {spoken}"
-    text = f"{callsign}, {hello}roger, cleared to {target.spoken_name}, {turn} heading {say.heading(heading)}, {vertical}"
-    return _reply(engine, text, {"heading": heading, "altitude": level})
+    if way:
+        star, first = way
+        flight.route_points, flight.direct_to = [first], first[0]
+        _star(engine, target)
+        flight.star = star.name
+        named = spoken_name(star, engine.navaids, target.lat, target.lon)
+        route, expect = f"via direct {_fix_word(engine, *first)}, {named} arrival", {"altitude": level}
+    else:
+        route, expect = f"{turn} heading {say.heading(heading)}", {"heading": heading, "altitude": level}
+    reply = _reply(engine, f"{callsign}, {lead}cleared to {target.spoken_name}, {route}, {vertical}", expect)
+    reply.on_correct = _after_divert(engine, target, raw)
+    return reply
+
+
+def _safe_toward(engine, raw, target, miles: float) -> int:
+    """The level that clears the terrain here and over the next miles of a straight line to `target`."""
+    steps = [min(step, miles) / max(miles, 1.0) for step in (0, *DIVERSION_CLEARS_NM)]
+    along = [(raw["lat"] + (target.lat - raw["lat"]) * part, raw["lon"] + (target.lon - raw["lon"]) * part) for part in steps]
+    here = max(safe_floor_ft(engine, {"lat": lat, "lon": lon}) for lat, lon in along)
+    round_it = (engine.navfix.airport_safe_ft(target.ident) if engine.navfix and miles <= MSA_RADIUS_NM + 5 else None) or 0
+    return max(here, round_it)
+
+
+NEAREST = re.compile(r"\b(nearest|closest)\b")
+
+
+def _after_divert(engine, target, raw) -> str:
+    """Said once the new clearance is read back: the approach to expect there, and what is still to be told."""
+    from . import answers, emergency
+
+    expected = answers.expected_approach(engine, target, None, raw)
+    wanted = emergency.ask(engine.flight)
+    return ", ".join(([f"expect {expected}"] if expected else []) + ([wanted] if wanted else []))
 
 
 def vectors_again(engine, station, issue, raw, variation, callsign, hello):
@@ -2366,12 +2491,12 @@ def _blank_plan():
     return FlightPlan()
 
 
-def _leave_hold(engine, station, issue, raw, variation, callsign):
+def _leave_hold(engine, station, issue, raw, variation, callsign, lead: str = ""):
     """End the hold and go straight to vectors."""
     arrival = engine.flight.arrival
     arrival.hold, arrival.stage = None, None
-    reply = _vector(engine, station, issue, raw, variation, callsign, "leave the hold, ", first=False)
-    return reply or _reply(engine, f"{callsign}, leave the hold, expect vectors")
+    reply = _vector(engine, station, issue, raw, variation, callsign, f"{lead}leave the hold, ", first=False)
+    return reply or _reply(engine, f"{callsign}, {lead}leave the hold, expect vectors")
 
 
 def go_around(engine, station, callsign, here: bool = False, order: str = ""):
@@ -2851,6 +2976,13 @@ def tick(engine, station, issue, raw, variation, callsign):
     if noticed:
         return noticed
     faa = _faa(station)
+    if flight.hold and part != "arrival":
+        if part == "center" and not station.center.contains(raw["lat"], raw["lon"]):
+            # The waypoint lies in the next centre's airspace: it keeps the flight in the hold, and ends it.
+            over = _centre_handoff(engine, raw, callsign, exclude=station.center, khz=station.khz)
+            if over:
+                return over
+        return holding.progress_en_route(engine, station, raw, callsign)  # nothing else until it is on its way again
 
     if part == "departure":
         airport = station.airport
@@ -3136,6 +3268,16 @@ def suggestions(engine, station, raw, add, callsign) -> None:
         add("Deviate right", "request deviation right of track due weather", "request_deviation", direction="right")
     if part == "center" and plan and plan.destination:
         add("Destination weather", "request the weather at destination", "request_weather")
+    if part == "center" and flight.descent_given and plan and plan.destination and flight.requested_approach != "visual":
+        add("Request visual approach", "request the visual approach", "request_visual")
+    if plan and plan.destination and flight.rules != "VFR":
+        if flight.hold:
+            add("Ready to proceed", "ready to proceed", "cancel_hold")
+        else:
+            add("Request hold", "request holding at the next waypoint", "request_hold")
+        if not flight.told_approach:
+            add("Direct to…", "request direct {fix}", "request_direct", needs="fix")
+            add("New route…", "request reroute via {route}", "request_reroute", needs="route")
     fixes = route_fixes(plan.route) if plan else []
     if fixes and flight.direct_to != fixes[-1]:
         word = _fix_word(engine, fixes[-1], raw.get("lat", 0.0), raw.get("lon", 0.0))

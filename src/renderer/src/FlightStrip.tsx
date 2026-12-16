@@ -36,9 +36,11 @@ export function stripCells(engine: EngineState | null): { label: string; value: 
 export function stripAlert(engine: EngineState | null): string {
   const flight = engine?.flight
   if (flight?.emergency) return flight.emergency.toUpperCase()
+  if (flight?.radio_failure) return 'RADIO FAILURE'
   if (flight?.hold_short) return `HOLD SHORT ${flight.hold_short}`
   if (flight?.holding_for_traffic) return 'HELD FOR TRAFFIC'
   if (flight?.holding) return `HOLD ${flight.holding}`
+  if (flight?.minimum_fuel) return 'MINIMUM FUEL'
   return ''
 }
 

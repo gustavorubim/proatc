@@ -10,7 +10,8 @@ export interface Suggestion {
   label: string
   text: string
   intent: Record<string, unknown>
-  needs?: 'destination'
+  /** What the app asks for before the call is made, and puts in place of its name in braces in `text`. */
+  needs?: 'destination' | 'fix' | 'route'
   primary?: boolean
 }
 
@@ -346,6 +347,11 @@ export interface EngineState {
     holding?: string
     next_frequency?: string
     emergency?: string
+    /** What is wrong, or why the flight diverted: "engine failure". */
+    trouble?: string
+    minimum_fuel?: boolean
+    /** The transponder says 7600: the controllers send instructions and wait for no readback. */
+    radio_failure?: boolean
     stand?: string
     hold_short?: string
     service?: string

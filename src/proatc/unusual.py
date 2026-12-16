@@ -12,6 +12,8 @@ the controller says, as the others do, and must still reach a stand, at the airp
 - after a go-around, a diversion or an emergency somebody has an instruction for the flight within `WAY_FORWARD_S`;
 - a hand-off decided and not heard, because the pilot called first, is given again;
 - a flight that diverts is cleared to the airport it asked for, and is not held to the route it had;
+- a hold asked for on the way is given, and ends; a waypoint off the route is cleared, and the way on from it with it;
+- an emergency in the air is offered an airport, wherever there is one;
 - a runway given has a departure (SID) that leaves from it.
 """
 
@@ -41,6 +43,9 @@ EVENTS = {
     "diverts by name": 1,
     "declares an emergency and cancels it": 1,
     "declares an emergency and lands": 1,
+    "declares an emergency and takes the nearest airport": 1,
+    "holds on the way": 1,
+    "asks for a waypoint off the route": 1,
     "asks for another departure runway": 1,
     "wind turns before taxi": 1,
     "wind turns at the holding point": 1,
@@ -49,8 +54,11 @@ EVENTS = {
 # Two of these in one flight are two changes of the same thing, and say nothing more than one does.
 EITHER = (
     ("goes around", "goes around before the landing clearance", "runway occupied on short final", "runway occupied on two approaches"),
-    ("diverts by code", "diverts by name"),
-    ("declares an emergency and cancels it", "declares an emergency and lands"),
+    ("diverts by code", "diverts by name", "declares an emergency and takes the nearest airport"),
+    ("declares an emergency and cancels it", "declares an emergency and lands",
+     "declares an emergency and takes the nearest airport"),
+    ("holds on the way", "asks for a waypoint off the route", "diverts by code", "diverts by name",
+     "declares an emergency and takes the nearest airport"),
     ("asks for another departure runway", "wind turns before taxi", "wind turns at the holding point"),
 )  # fmt: skip
 ASKED_FIRST = (("request the altimeter", "request_weather"), ("request lower", "request_descent"))
@@ -59,6 +67,11 @@ OCCUPIED_NM = 3.0  # and where an aircraft turns up on the runway
 WAY_FORWARD_S = 240.0  # after something unusual, this long without an instruction is too long
 DIVERT_NM = (45.0, 160.0)  # how far from where it is the pilot asks to go
 DESCENT_FT_PER_NM = 350.0  # what an airliner loses in a mile at most
+OFF_ROUTE_NM = (25.0, 90.0)  # how far ahead a waypoint off the route, or one to hold at, is
+OFF_ROUTE_DEG = 25.0  # and how far to the side of the way there
+HOLD_MIN = 10  # a hold is asked for this long
+HANDED_WITHIN_S = 120.0  # diverted to an airport this close, the flight is with its controller by then
+HELD_TOO_LONG_S = 2400.0
 TAILWIND_KT = 10.0  # more behind than this is too much for any airliner
 TURNED_KT = 20.0
 LEADS_ON = ("heading", "altitude", "frequency", "runway")
@@ -82,6 +95,9 @@ class UnusualPilot(GateToGate):
         self.round_again = False
         self.given_runway: str | None = None  # the departure runway as first given
         self.emergency_at = 0.0
+        self.offer_asked = False  # an emergency declared, and the airport offered still to be asked for
+        self.held_since: float | None = None
+        self.diverted_at = -HANDED_WITHIN_S
         super().__init__(db, shared, origin_ident, destination_ident)
         self._file_a_departure()
         self.began_on = self.engine._standing_on(self.origin, self._raw())  # a flight begun on a runway leaves from it
@@ -228,6 +244,11 @@ class UnusualPilot(GateToGate):
 
     def _check(self, station, issue, raw, reply) -> None:
         text, plane = reply.text, self.plane
+        if self.held_since is not None and "holding cancelled" in text:
+            self.held_since = None
+            self.lateral = ("route", [(self.destination.lat, self.destination.lon)])
+        elif self.held_since is not None and self.t - self.held_since > HELD_TOO_LONG_S:
+            self.problem("a hold that does not end", text, stop=True)
         if self.around and "cleared to land" in text:
             self.problem("cleared to land while going around", text, stop=True)
         if re.search(r"cleared [^,]*approach", text):
@@ -308,15 +329,21 @@ class UnusualPilot(GateToGate):
     def _ground_instruction(self, reply) -> None:
         """A change of runway after the taxi has begun: the new route, from where the aircraft is."""
         airport = self._ground_airport()
-        if self.stage in ("ready", "taxi out") and airport is self.origin and re.search(r"\btaxi (?:via|to holding)", reply.text):
+        if (
+            self.stage in ("ready", "taxi out")
+            and airport is self.origin
+            and re.search(r"\btaxi(?: via| to holding|,)", reply.text)
+        ):
             super()._ground_instruction(reply)
             runway = next(
                 (end for rw in airport.runways for end in (rw.end1, rw.end2) if reply.expect.get("runway") == end), None
             )
             runway = runway or self.engine.flight.runway
             if runway != self.departure_runway or self.stage == "ready":
-                self.departure_runway = runway
+                self.departure_runway, crossing = runway, self.crossing_cleared
                 self._start_taxi("runway")
+                # "Taxi to ..., cross runway one two right": the crossing came with the new route.
+                self.crossing_cleared = crossing if "cross runway" in reply.text else set()
             return
         super()._ground_instruction(reply)
 
@@ -332,6 +359,14 @@ class UnusualPilot(GateToGate):
                 self.lateral = ("own", None)
         super()._fly_in_the_air()
 
+    def _wanted_heading(self) -> float:
+        """Its own way to final from far above the path, as after an emergency in the cruise: round and round, down."""
+        plane, there = self.plane, self.destination
+        high = plane.feet - there.elev_ft - 4000
+        if self.lateral[0] == "own" and high > DESCENT_FT_PER_NM * distance_nm(plane.lat, plane.lon, there.lat, there.lon):
+            return (plane.heading + 90) % 360
+        return super()._wanted_heading()
+
     def _ready_to_report_final(self) -> bool:
         return not self.around and super()._ready_to_report_final()
 
@@ -345,6 +380,29 @@ class UnusualPilot(GateToGate):
         if station.kind != "center" or plane.feet < 10000 or getattr(station.center, "oceanic", False):
             return None
         left = distance_nm(plane.lat, plane.lon, self.destination.lat, self.destination.lon)
+        if self.offer_asked:
+            return self._takes_the_offer(station, raw)
+        if self.held_since is not None:
+            return None
+        near = "declares an emergency and takes the nearest airport"
+        if near in self.plan and left < self.total * 0.7 and self._due(near):
+            self._make(near)
+            self.offer_asked = True
+            return self._say(station, raw, "mayday, mayday, mayday, engine failure", intent="mayday", nature="engine")
+        for event in ("holds on the way", "asks for a waypoint off the route"):
+            if event in self.plan and OFF_ROUTE_NM[1] + 60 < left < self.total * 0.8 and not self.in_emergency:
+                there = self._waypoint_ahead()
+                if there is None:
+                    del self.plan[event]
+                    return None
+                self._make(event, there[0])
+                if event == "holds on the way":
+                    self.held_since = self.t
+                    self._holds_at(there[1:])
+                    return self._say(station, raw, f"request hold at {there[0]}", intent="request_hold", fix=there[0],
+                                     minutes=HOLD_MIN)  # fmt: skip
+                self.lateral = ("route", [there[1:], (self.destination.lat, self.destination.lon)])
+                return self._say(station, raw, f"request direct {there[0]}", intent="request_direct", fix=there[0])
         for event in ("declares an emergency and cancels it", "declares an emergency and lands"):
             if event in self.plan and left < self.total * 0.8 and self._due(event):
                 self._make(event)
@@ -361,6 +419,44 @@ class UnusualPilot(GateToGate):
                 said = other.ident if event.endswith("code") else other.spoken_name
                 return self._say(station, raw, f"request diversion to {said}", intent="request_diversion", destination=said)
         return None
+
+    def _takes_the_offer(self, station, raw) -> dict | None:
+        """The airport the controller offered, asked for. With none in reach the flight goes on to its own."""
+        self.offer_asked = False
+        offered = self.engine.flight.offered
+        airport = self.db.airport(offered) if offered else None
+        tower = self.db.station_of(airport, "tower") if airport else None
+        if (
+            tower is None or vfr.service(tower) is not None or airport.ident in (self.origin.ident, self.destination.ident)
+        ):  # no controller there
+            return None
+        self._diverts_to(airport)
+        return self._say(station, raw, f"request diversion to {offered}", intent="request_diversion", destination=offered)
+
+    def _waypoint_ahead(self) -> tuple[str, float, float] | None:
+        """A waypoint ahead, to one side of the way there: a name only one place near here has."""
+        plane, navfix = self.plane, self.engine.navfix
+        onward = bearing(plane.lat, plane.lon, self.destination.lat, self.destination.lon)
+        found = []
+        for name, places in navfix.fixes.items() if navfix else ():
+            if not (len(name) == 5 and name.isalpha()):
+                continue
+            for lat, lon in places:
+                if (
+                    abs(lat - plane.lat) > 1.6
+                    or not OFF_ROUTE_NM[0] <= distance_nm(plane.lat, plane.lon, lat, lon) <= OFF_ROUTE_NM[1]
+                ):
+                    continue
+                turn = abs((bearing(plane.lat, plane.lon, lat, lon) - onward + 180) % 360 - 180)
+                if 5 < turn < OFF_ROUTE_DEG and navfix.position(name, plane.lat, plane.lon) == (lat, lon):
+                    found.append((name, lat, lon))
+        return self.rng.choice(sorted(found)) if found else None
+
+    def _holds_at(self, fix: tuple[float, float]) -> None:
+        """To the waypoint and round it, until the further clearance comes."""
+        plane = self.plane
+        back = (bearing(plane.lat, plane.lon, *fix) + 180) % 360
+        self.lateral = ("route", [fix, *[point for _ in range(40) for point in (_moved(*fix, back, 12), fix)]])
 
     def _somewhere_else(self, by_name: bool):
         plane, found = self.plane, []
@@ -392,11 +488,16 @@ class UnusualPilot(GateToGate):
         # The alternate filed is another airport again: the one asked for is the one to be cleared to.
         plan = self.engine.flight.plan
         self.engine.flight.plan = replace(plan, alternate=self.origin.ident)
-        self.destination = airport
+        self.destination, self.diverted_at = airport, self.t
         self._forget_the_approach()
         self.expected_runway, self.stars, self.star_seen, self.vectors, self.arrival_nm = None, False, None, 0, 0.0
         self.lateral = ("route", [(airport.lat, airport.lon)])
         self._waits()
+
+    def _check_destination_controller(self) -> None:
+        # Diverted to an airport a few miles off: the hand-off comes with the next instructions, not at that moment.
+        if self.t - self.diverted_at > HANDED_WITHIN_S:
+            super()._check_destination_controller()
 
     def _forget_the_approach(self) -> None:
         self.approach_runway = self.landing_runway = self.landing_cleared = None
@@ -406,6 +507,13 @@ class UnusualPilot(GateToGate):
         if f"cleared to {self.destination.spoken_name}" not in text:
             detail = f"asked for {self.destination.ident}: {text}"
             self.problem("cleared to another airport than the one asked for", detail, stop=True)
+
+    def _flies_the_arrival(self, text: str) -> None:
+        """Cleared by way of an arrival: its track, from the waypoint it begins at."""
+        flight = self.engine.flight
+        if " arrival, " in text and flight.star_fixes:
+            points = [*(point[1:] for point in self.engine.route()), *(point[1:] for point in flight.star_fixes)]
+            self.lateral = ("route", [*dict.fromkeys(points), (self.destination.lat, self.destination.lon)])
 
     def _transmit(self, station, issue, raw, call: dict) -> None:
         if BAD_TEXT.search(call["text"]):
@@ -418,6 +526,13 @@ class UnusualPilot(GateToGate):
         if reply.text:
             if call["intent"]["intent"] == "request_diversion":
                 self._heads_for_it(reply.text)
+                self._flies_the_arrival(reply.text)
+            if call["intent"]["intent"] == "request_hold" and "expect further clearance" not in reply.text:
+                self.problem("a hold on the way is not given", reply.text, stop=True)
+            if call["intent"]["intent"] == "request_direct" and "unable" in reply.text:
+                self.problem("a waypoint ahead is not given", reply.text, stop=True)
+            if call["intent"]["intent"] == "mayday" and "nearest suitable airport" not in reply.text:
+                self.note("event", f"no airport offered: {reply.text}")
             if call["intent"]["intent"] == "cancel_emergency" and self.engine.flight.squawk != self.code_before:
                 self.problem("the emergency code is kept after the emergency", f"{self.engine.flight.squawk}: {reply.text}")
             if not self.stopped:

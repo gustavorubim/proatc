@@ -611,6 +611,22 @@ class AirportDB:
         ranked = sorted((distance_nm(lat, lon, a_lat, a_lon), ident) for ident, a_lat, a_lon in rows)
         return [(dist, self.airport(ident)) for dist, ident in ranked[:limit] if dist <= radius_nm]
 
+    def with_runway(self, lat: float, lon: float, radius_nm: float, length_m: float, limit: int = 12):
+        """(miles, airport) of the nearest airports with a paved runway at least this long, nearest first. One marked
+        closed in the scenery ("[X] Old Field"), and a heliport or a seaplane base ("[H]", "[S]"), is not one of them."""
+        from .atis import SOFT_SURFACES
+
+        dlat = radius_nm / 60
+        west_side, east_side = lon_bands(lon, dlat / max(math.cos(math.radians(lat)), 0.05))
+        rows = self.db.execute(
+            "SELECT DISTINCT a.ident, a.name, a.lat, a.lon FROM airports a JOIN runways r ON r.ident = a.ident "
+            "WHERE a.lat BETWEEN ? AND ? AND (a.lon BETWEEN ? AND ? OR a.lon BETWEEN ? AND ?) AND r.length_m >= ? "
+            f"AND r.surface NOT IN ({','.join(str(code) for code in sorted(SOFT_SURFACES))})",
+            (lat - dlat, lat + dlat, *west_side, *east_side, length_m),
+        ).fetchall()
+        ranked = sorted((distance_nm(lat, lon, *at), ident) for ident, name, *at in rows if not name.startswith("["))
+        return [(miles, self.airport(ident)) for miles, ident in ranked[:limit] if miles <= radius_nm]
+
     def _near_on(self, khz: int, lat: float, lon: float) -> list[tuple]:
         """(ident, lat, lon, kHz, kind, label, elevation) of the airports listing this frequency within a degree or so
         of the position: the ones `station` weighs."""

@@ -273,7 +273,8 @@ def test_mayday_is_acknowledged_and_the_landing_is_cleared_at_once(tmp_path):
     cruising = at(51.0, 0.0, feet=20000, heading=90)
     assert parse_json('{"intent": "mayday"}').intent == "mayday"
     assert engine.handle(Intent("mayday"), west, None, cruising).text == (
-        f"{CALLSIGN}, Westland Control, roger mayday, squawk seven seven zero zero, say intentions"
+        f"{CALLSIGN}, Westland Control, roger mayday, squawk seven seven zero zero, nearest suitable airport Westfield, "
+        "at your six o'clock, three eight miles, longest runway two thousand seven hundred metres, say intentions"
     )
     assert engine.summary()["emergency"] == "mayday" and engine.flight.squawk == "7700"
 

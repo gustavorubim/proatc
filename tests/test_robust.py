@@ -163,7 +163,8 @@ def one_flight(make, stations, seed: int, steps: int = 40) -> int:
             check_text(said.text, f"{where} unprompted")
         for item in engine.suggestions(station, issue, raw):
             assert item["label"] and item["text"] and item["intent"]["intent"] in INTENTS, where
-            check_text(item["text"].replace("{destination}", "Paris"), f"{where} button {item['label']}")
+            blank = f"{{{item.get('needs')}}}"  # {destination}, {fix}, {route}: filled in by the pilot
+            check_text(item["text"].replace(blank, "Paris"), f"{where} button {item['label']}")
         if rng.random() < 0.25:
             # Any button the app shows can be clicked, with or without a readback outstanding.
             buttons = engine.suggestions(station, issue, raw)

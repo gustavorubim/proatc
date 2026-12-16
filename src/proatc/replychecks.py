@@ -98,7 +98,7 @@ class ReplyWatch:
             # The taxiways said: "Alfa, Bravo and Charlie", up to whatever follows them.
             edges = engine.network(airport).both_ways.values()
             known = {say.taxiway(edge.name) for joined in edges for edge in joined if edge.name}
-            unknown = [name for name in re.split(r", | and ", via.group(1)) if name not in known]
+            unknown = [name for name in re.split(r", | and ", via.group(1).split(", altimeter ")[0]) if name not in known]
             if flight.taxi_airport != airport.ident or unknown:
                 self.problem("a taxi route of another airport", f"at {airport.ident}, {', '.join(unknown)}: {text}")
         if "departure" in text and flight.sid and not flight.has_been_airborne:

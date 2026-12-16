@@ -38,6 +38,10 @@ DATAREFS = {
     "tail_number": "sim/aircraft/view/acf_tailnum",
     "aircraft_type": "sim/aircraft/view/acf_ICAO",
     "paused": "sim/time/paused",
+    # For an emergency: how long the fuel lasts, and the ident button, which answers for a radio that has failed.
+    "fuel_kg": "sim/flightmodel/weight/m_fuel_total",
+    "fuel_flow_kg_s": "sim/cockpit2/engine/indicators/fuel_flow_kg_sec",
+    "ident": "sim/cockpit2/radios/indicators/transponder_id",
     "heading_true": "sim/flightmodel/position/true_psi",
     "com_selection": "sim/cockpit2/radios/actuators/audio_com_selection",  # 6 = COM1, 7 = COM2
     # The audio panel: which radios are being listened to, and how loud.

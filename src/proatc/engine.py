@@ -17,7 +17,7 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 
-from . import answers, chart, fitting, ifr, questions, traffic, vfr
+from . import answers, chart, emergency, fitting, ifr, questions, traffic, vfr
 from . import phraseology as say
 from .atis import (
     RUNWAY_TAILWIND_KT,
@@ -206,6 +206,18 @@ class Flight:
     low_altitude_called: bool = False
     emergency: str | None = None  # "mayday" or "pan pan"
     code_before: str | None = None  # the squawk the flight had before it was given 7700
+    # What an emergency or a diversion is about (see emergency.py)
+    nature: str | None = None  # what is wrong, or the reason for the diversion: one of emergency.NATURES
+    fuel_min: int | None = None  # the fuel the pilot said it has, in minutes, and when
+    fuel_at: float = 0.0
+    people: int | None = None  # on board, as the pilot said
+    minimum_fuel: bool = False  # declared: no delay is given
+    offered: str | None = None  # the nearest suitable airport, as offered when the emergency was declared
+    no_radio: bool = False  # squawks 7600: nothing it says is heard, and nothing it is told is read back
+    ident_seen: bool = False
+    code_asked: str | None = None  # the code for trouble the controller has remarked on
+    code_since: tuple | None = None  # (7600 or 7700, since when it has been set)
+    hold: object | None = None  # holding.HoldState: a hold on the way, given by a centre
     services_told: bool = False
     following: bool = False  # VFR flight following
     waiting_takeoff: bool = False  # held short for traffic; the takeoff clearance follows
@@ -303,14 +315,15 @@ OF_THE_WAY_THERE = (
     "handoffs_held_until", "heading_assigned", "requested_runway", "requested_approach", "requested_variant", "pending",
     "pending_at", "pending_key", "pending_khz", "unsaid", "linked", "reminded", "question", "waiting_takeoff", "backtrack",
     "backtracking", "crossings", "crossing_given", "crossing_refused", "taxi_goal", "taxi_route", "taxi_airport", "stand",
-    "circuits", "transit", "transit_inside", "low_altitude_called", "services_told",
+    "circuits", "transit", "transit_inside", "low_altitude_called", "services_told", "offered", "hold",
 )  # fmt: skip
 KEPT_ON_THE_WAY = (
     "phase", "said_rules", "rules", "destination", "squawk", "squawk_asked", "has_been_airborne", "origin", "origin_ident",
     "contacted", "last_said", "last_instruction", "calls", "told_departure", "told_leaving", "plan", "cleared_ft", "handoffs",
     "away_from", "emergency", "code_before", "service", "following", "atis_seen", "bust_called_for", "level_seen",
     "level_from_ft", "seen_ft", "off_level_since", "diverting", "vfr_from", "special_vfr", "airspace_called", "last_note",
-    "last_event", "seen_at",
+    "last_event", "seen_at", "nature", "fuel_min", "fuel_at", "people", "minimum_fuel", "no_radio", "ident_seen",
+    "code_asked", "code_since",
 )  # fmt: skip
 
 
@@ -830,6 +843,12 @@ class Engine:
         """The answer to a pilot's call. An instruction decided and not heard yet is put aside while it is worked out,
         and stands again after it, unless the call brought another or changed what the first was about."""
         with self.lock:
+            cut_off = self.flight.no_radio
+            reply = self._answer(intent, station, issue, raw, variation)
+            return emergency.heard_again(self, intent, reply, self._callsign(raw, intent)) if cut_off else reply
+
+    def _answer(self, intent: Intent, station: Station, issue: Issue | None, raw: dict, variation: float) -> Reply | None:
+        with self.lock:
             flight, unheard = self.flight, self._unheard
             if unheard is None or flight.unsaid is None:
                 return self._handle(intent, station, issue, raw, variation)
@@ -872,11 +891,16 @@ class Engine:
             if intent.intent == "acknowledge":
                 return Reply("", note=ACKNOWLEDGED)  # "thank you", "good day", "standby": nothing to answer
             if intent.intent in ("mayday", "pan_pan", "cancel_emergency"):
-                reply = self._emergency(intent, station, callsign)
-                if reply and reply.text:
-                    self.flight.last_said[key] = reply.text
-                    questions.record(self, key, reply)
-                return reply
+                hello = self._greeting(station)
+                if intent.intent == "cancel_emergency":
+                    return self._said(emergency.cancel(self, callsign, hello), key)
+                return self._said(emergency.declare(self, intent, station, raw, variation, callsign, hello), key)
+            if intent.intent in ("minimum_fuel", "report_details"):
+                questions.settle(self, intent, station)
+                hello = self._greeting(station)
+                if intent.intent == "report_details":
+                    return self._said(emergency.details(self, intent, raw, callsign, hello), key)
+                return self._said(emergency.minimum_fuel(self, station, issue, raw, variation, callsign, hello), key)
 
             self._reached(station, raw)
             reply = self._check_readback(intent, callsign, station, raw)
@@ -1049,24 +1073,6 @@ class Engine:
         stand = nearest_parking(self.network(airport), raw["lat"], raw["lon"])
         near = lambda lat, lon: distance_nm(raw["lat"], raw["lon"], lat, lon) < ON_STAND_NM  # noqa: E731
         return stand is not None and near(stand.lat, stand.lon) and near(*flight.origin) and not self.on_runway(airport, raw)
-
-    def _emergency(self, intent: Intent, station: Station, callsign: str) -> Reply | None:
-        """Mayday and pan-pan: acknowledged at once, on any frequency, and the flight gets priority."""
-        flight = self.flight
-        if intent.intent == "cancel_emergency":
-            if not flight.emergency:
-                return Reply(f"{callsign}, {self._greeting(station)}roger")  # nothing declared: nothing to cancel
-            flight.emergency, flight.squawk, flight.code_before = None, flight.code_before, None
-            if not flight.squawk:
-                return Reply(f"{callsign}, roger, emergency cancelled")
-            code = f"squawk {say.digits(flight.squawk)}"
-            return self._said(Reply(f"{callsign}, roger, emergency cancelled, {code}", {"squawk": flight.squawk}), station.key)
-        if not flight.emergency:
-            flight.code_before = flight.squawk
-        flight.emergency = "mayday" if intent.intent == "mayday" else "pan pan"
-        flight.squawk, flight.services_told = "7700", False
-        hello = self._greeting(station)
-        return Reply(f"{callsign}, {hello}roger {flight.emergency}, squawk seven seven zero zero, say intentions")
 
     def waiting_on(self, station: Station, raw: dict) -> bool:
         """Whether the controller on frequency is the one waiting for a readback: the station that gave the
@@ -1276,10 +1282,14 @@ class Engine:
             )
             self._airport_names(airport, route, exclude=runway, start=(raw["lat"], raw["lon"]))
         via = self._route_words(route)
-        flight.taxi_goal, flight.crossings = ("runway", runway), list(route.crossings) if route else []
+        crossings = list(route.crossings) if route else []
+        over = None
+        if crossings and (self._offset_nm(airport, crossings[0], raw) or 1.0) < ON_RUNWAY_NM:
+            over = crossings.pop(0)  # on that runway now, sent to another one: there is nothing to hold short of
+        flight.taxi_goal, flight.crossings = ("runway", runway), crossings
         flight.taxi_route, flight.taxi_airport = route, airport.ident
         flight.backtrack, flight.backtracking = bool(route and route.backtrack), False
-        limit = self._limit()
+        limit = (f", cross runway {say.runway(over.split('/')[0])}" if over else "") + self._limit()
         if flight.backtrack:
             limit = f"{limit}, expect {'back-taxi' if faa else 'backtrack'}"  # the tower clears it at the runway
         # From an intersection, the pilot is told so and how much runway is left: they may refuse it.
@@ -1682,6 +1692,12 @@ class Engine:
                 runway = flight.runway or self._departure_runway(airport, issue, raw)
                 if not runway:
                     return None
+                on = self._standing_on(airport, raw)
+                elsewhere = on is not None and self._runway_named(airport, on) is not self._runway_named(airport, runway)
+                if elsewhere and not flight.taxi_goal:
+                    # Began the flight on one runway and asked for another: sent there, not cleared to go from here.
+                    # Not after a taxi: a holding point where two runways cross can lie on the other one.
+                    return self._taxi_out(station, issue, raw, callsign, f"{hello}runway change, ", faa, pressure_tail)
                 if not flight.backtracking and self._better_runway(airport, issue, raw):
                     return self._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
                 if self._still_to_cross(airport, runway, raw):
@@ -2005,6 +2021,13 @@ class Engine:
             reply = None
             if flight.away_from == key:
                 return None  # the pilot has stepped away from this frequency and will call back
+            if station.kind in (*ifr.RADAR_KINDS, "tower") and (airport is None or vfr.service(station) is None):
+                reply = emergency.watch(self, station, raw, callsign)
+                cut_off = reply is not None
+                if reply is None:
+                    cut_off, reply = emergency.blind(self, station, issue, raw, magnetic_variation(raw), callsign)
+                if cut_off:
+                    return self._said(reply, key) if reply is not None and reply.text else None
             # A new ATIS: tell an aircraft on frequency, as a controller would broadcast it.
             if airport is not None and issue is not None:
                 heard = flight.atis_seen.get(airport.ident)
@@ -2252,6 +2275,8 @@ class Engine:
                 return items
             if station.kind in ifr.RADAR_KINDS:
                 ifr.suggestions(self, station, raw, add, callsign)
+                if not on_ground:
+                    emergency.suggestions(self, raw, add)
                 if flight.pending:
                     add("Unable", "unable", "unable")  # the controller cancels the instruction or gives another
                 if flight.last_said.get(key):
@@ -2449,6 +2474,7 @@ class Engine:
 
     def _summary(self) -> dict:
         flight = self.flight
+        hold = (flight.arrival.hold if flight.arrival else None) or flight.hold
         facts = {
             "phase": flight.phase.value,
             "flight_rules": flight.rules,
@@ -2470,8 +2496,11 @@ class Engine:
             "speed_kt": flight.arrival.speed_kt if flight.arrival else None,
             "direct_to": flight.direct_to,
             "emergency": flight.emergency,
+            "trouble": emergency.NATURES[flight.nature][0] if flight.nature else None,
+            "minimum_fuel": flight.minimum_fuel,
+            "radio_failure": flight.no_radio,
             "next_frequency": flight.next_frequency,
-            "holding": flight.arrival.hold.fix if flight.arrival and flight.arrival.hold else None,
+            "holding": hold.fix if hold else None,
             "service": flight.service if flight.following else None,
             "cleared_level": self._level_label(flight),
             "stand": flight.stand.name if flight.stand and flight.stand.name else None,

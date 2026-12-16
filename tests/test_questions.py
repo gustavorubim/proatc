@@ -234,7 +234,7 @@ def test_say_intentions_after_an_emergency_offers_the_ways_on(world):
     asked = engine.handle(Intent("mayday"), radar, ISSUE, raw)
     assert asked.text.endswith("say intentions") and engine.flight.question.kind == "intentions"
     calls = engine.suggestions(radar, ISSUE, raw)
-    assert [call["label"] for call in calls[:3]] == ["Return to EGXX", "Divert to EGXX", "Continue to LFXX"]
+    assert [call["label"] for call in calls[:2]] == ["Return to EGXX", "Continue to LFXX"]
     saved = copy.deepcopy(engine.flight)
     assert click(engine, radar, raw, "Continue to LFXX").text == (f"{CALLSIGN}, roger, advise if you require further assistance")
     engine.flight = saved

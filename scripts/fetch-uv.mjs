@@ -52,12 +52,27 @@ if (existsSync(binary) && existsSync(stamp) && readFileSync(stamp, 'utf8').trim(
 
 const url = `https://github.com/astral-sh/uv/releases/download/${VERSION}/${archive.name}`
 console.log(`Downloading ${url}`)
-const response = await fetch(url)
-if (!response.ok) {
-  console.error(`Download failed: HTTP ${response.status}`)
-  process.exit(1)
+/** The file, asked for again a few times: GitHub now and then answers with a 504, and a release build ends there. */
+async function download(tries) {
+  for (let left = tries - 1; ; left--) {
+    let problem
+    try {
+      const response = await fetch(url)
+      if (response.ok) return Buffer.from(await response.arrayBuffer())
+      problem = `HTTP ${response.status}`
+      if (response.status < 500 && response.status !== 429) left = 0 // not there: asking again changes nothing
+    } catch (error) {
+      problem = error.message
+    }
+    if (left <= 0) {
+      console.error(`Download failed: ${problem}`)
+      process.exit(1)
+    }
+    console.log(`Download failed (${problem}), trying again`)
+    await new Promise((again) => setTimeout(again, 10_000))
+  }
 }
-const bytes = Buffer.from(await response.arrayBuffer())
+const bytes = await download(4)
 const actual = createHash('sha256').update(bytes).digest('hex')
 if (actual !== archive.sha256) {
   console.error(`Checksum mismatch for ${archive.name}: expected ${archive.sha256}, got ${actual}`)

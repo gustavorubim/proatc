@@ -24,7 +24,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from .intents import FIELDS, INTENTS, Intent, parse_json
+from .intents import FIELDS, INTENTS, Intent, in_words, parse_json
 from .llm import LlmError
 
 CONVERSATION = 12  # the last few exchanges on this frequency
@@ -33,7 +33,7 @@ MAX_TOKENS = 400
 # Never acted on from a second reading alone: a misreading would declare an emergency, send the flight elsewhere
 # or take it off the frequency.
 ALWAYS_CONFIRM = {
-    "mayday", "pan_pan", "cancel_emergency", "request_diversion", "request_return", "report_leaving",
+    "mayday", "pan_pan", "cancel_emergency", "minimum_fuel", "request_diversion", "request_return", "report_leaving",
     "cancel_flight_following", "going_around",
 }  # fmt: skip
 # Questions that change nothing: answered even when the reading was unsure and they cannot be asked back.
@@ -146,7 +146,7 @@ def read(controller, about: dict, transcript: str) -> Reading:
     why = re.sub(r"\s+", " ", str(answer.get("why") or "")).strip()[:240]
     if decision not in ("act", "confirm") or not isinstance(call, dict) or call.get("intent") not in INTENTS:
         return Reading("unclear", None, why)
-    intent = parse_json(json.dumps(call))
+    intent = in_words(parse_json(json.dumps(call)), transcript)
     if intent.intent in NOT_A_CALL:
         return Reading("unclear", None, why)
     if intent.intent in ALWAYS_CONFIRM:
