@@ -392,6 +392,7 @@ class AtisBroadcaster(threading.Thread):
         if self._unsaid is None:
             return None
         key, reply = self._unsaid
+        same = key == station.key
         if reply.expect:
             with self.engine.lock:
                 pending = self.engine.flight.pending
@@ -401,10 +402,14 @@ class AtisBroadcaster(threading.Thread):
                 self._unsaid = None
                 self._not_said(station.callsign, reply, "dropped: another instruction or a readback came first")
                 return None
-            if key != station.key:
+            # Two controllers may share a frequency, and which of them answers on it changes as the aircraft flies on:
+            # the pilot has not touched the radio, and hears it.
+            given_on = self.engine.flight.pending_khz
+            same = same or (given_on is not None and abs(given_on - station.khz) <= 5)
+            if not same:
                 return None  # kept for when that controller is tuned again: an instruction nobody heard is not lost
         self._unsaid = None
-        return reply if key == station.key else None
+        return reply if same else None
 
     def _saying(self, reply, event: dict, began: float | None = None) -> None:
         """The call is heard from now: it goes in the log, and the wait for its readback starts now."""

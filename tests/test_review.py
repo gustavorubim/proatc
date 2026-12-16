@@ -90,7 +90,10 @@ def test_a_runway_occupied_after_the_landing_clearance_means_go_around(tmp_path)
     intruder = (51.0, 5.36, 300.0, 270.0, True)
     short_final = with_traffic(at(51.0, 5.39, feet=400, heading=270), intruder)
     around = engine.tick(tower, ISSUE, short_final)
-    assert around.text == f"{CALLSIGN}, go around, I say again, go around, traffic on the runway"
+    assert (
+        around.text
+        == f"{CALLSIGN}, go around, I say again, go around, traffic on the runway, rejoin the circuit runway two seven, report downwind"
+    )
     assert around.event == "go_around" and engine.flight.phase == Phase.AIRBORNE
     assert engine.tick(tower, ISSUE, short_final) is None  # once
 
@@ -234,7 +237,7 @@ def test_a_go_around_ordered_by_the_tower_is_not_a_missed_readback():
         entry = {"t": t, "type": "atc", "station": "Eastfield Tower", "text": text, "unprompted": unprompted}
         return {**entry, "event": event} if event else entry
 
-    said = "Golf Alfa Bravo Charlie Delta, go around, I say again, go around, traffic on the runway"
+    said = "Golf Alfa Bravo Charlie Delta, go around, I say again, go around, traffic on the runway, rejoin the circuit runway two seven, report downwind"
     pilot = {"t": 1000.0, "type": "pilot", "text": "final", "source": "voice"}
     for records in ([pilot, atc(1010.0, said, "go_around")], [pilot, atc(1010.0, said)]):  # a new log, and an old one
         result = review(records)

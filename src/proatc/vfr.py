@@ -230,7 +230,7 @@ def afis(engine, intent, station, issue, raw, variation, callsign, hello: str):
     spoken = say.runway(runway)
     seen = _traffic_words(engine, airport, runway, raw)
     if name == "going_around":
-        flight.phase = Phase.AIRBORNE
+        flight.go_around()
         return Reply(f"{callsign}, roger, report downwind")
     if name in ("request_transit", "report_leaving"):
         tail = "report leaving the area" if name == "request_transit" else "roger"
@@ -241,7 +241,7 @@ def afis(engine, intent, station, issue, raw, variation, callsign, hello: str):
         return Reply(f"{callsign}, {hello}{', '.join(told)}") if told else None
     final = name in ("established", "request_touch_and_go", "request_low_approach") or intent.position == "final"
     if name in ("position_report", "established", "request_touch_and_go", "request_low_approach") and final:
-        flight.phase = Phase.LANDING_CLEARED
+        flight.clear_to_land(runway)
         free = "runway free" if seen == "no reported traffic" else seen
         return Reply(f"{callsign}, {hello}{', '.join([free, *([wind] if wind else []), 'land at your discretion'])}")
     if name == "position_report":

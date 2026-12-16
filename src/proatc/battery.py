@@ -2,7 +2,8 @@
 
 Each sweep of `verify-flights` finds a different kind of fault: the climb and the hand-offs, a whole flight gate to
 gate with another seed (another final, another pace on the way in), a filed arrival flown as published, the pilot who
-asks, traffic kept on final, other aircraft types, and the pilot who makes mistakes. The battery runs them all, each
+asks, traffic kept on final, other aircraft types, the pilot who makes mistakes and the one who goes around, diverts or
+declares an emergency. The battery runs them all, each
 from every airport with a tower (the mistakes on fewer flights), one after another with every core, and writes into
 the folder, for each sweep, its report (`<sweep>.txt`) and one line a flight (`<sweep>.jsonl`), and a table of them
 all (`battery.txt`).
@@ -24,6 +25,7 @@ from . import flown
 from .flights import fly_recorded, full_summary, pick_flights, sweep_flights, sweep_full
 from .mistakes import fly_mistaken, mistakes_summary
 from .navdata import AirportDB
+from .unusual import fly_unusual, unusual_summary
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,7 @@ class Sweep:
     how: dict = field(default_factory=dict)  # what `GateToGate` takes: seed, asks, stream, stars, aircraft
     climb: bool = False  # `verify-flights`: from the climb to the destination's controller
     mistakes: int | None = None  # the seed of the pilot who makes mistakes
+    unusual: int | None = None  # the seed of the pilot to whom unusual things happen
     flights: int | None = None  # None: from every airport
 
 
@@ -44,6 +47,10 @@ SWEEPS = (
     Sweep("stream", "three other aircraft kept on final", {"stream": 3}),
     Sweep("mixed", "one of several aircraft types for each flight", {"aircraft": "mixed"}),
     *(Sweep(f"mistakes-{seed}", f"a pilot who makes mistakes, seed {seed}", mistakes=seed, flights=1000) for seed in (1, 2)),
+    *(
+        Sweep(f"unusual-{seed}", f"go-arounds, diversions, emergencies, seed {seed}", unusual=seed, flights=1000)
+        for seed in (1, 2)
+    ),
 )
 
 
@@ -66,13 +73,16 @@ def run_sweep(db: AirportDB, sweep: Sweep, workers: int, progress=None) -> tuple
         records = [{"flight": name, "problems": sorted(found)} for name, found in kinds.items()]
         return report.summary().replace(" airports,", " flights,", 1), records, report.seconds
     pairs = pick_flights(db, sweep.flights, towered=True)  # both ends on the ground, with a tower to talk to
-    fly = partial(fly_mistaken, seed=sweep.mistakes) if sweep.mistakes is not None else partial(fly_recorded, **sweep.how)
+    if sweep.unusual is not None:
+        fly, measures = partial(fly_unusual, seed=sweep.unusual), unusual_summary
+    elif sweep.mistakes is not None:
+        fly, measures = partial(fly_mistaken, seed=sweep.mistakes), mistakes_summary
+    else:
+        fly, measures = partial(fly_recorded, **sweep.how), None
     records: list[dict] = []
     results, seconds = sweep_full(db, pairs, progress=progress, fly=fly, records=records, workers=workers)
     text = (
-        full_summary(results, seconds)
-        + "\n"
-        + (mistakes_summary(results) if sweep.mistakes is not None else flown.measures_summary(records))
+        full_summary(results, seconds) + "\n" + (measures(results) if measures is not None else flown.measures_summary(records))
     )
     return text, records, seconds
 

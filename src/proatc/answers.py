@@ -572,7 +572,7 @@ def unable(engine, station, raw, callsign, hello, faa: bool, intent=None):
             return relief
     landing_here = tower and flight.runway and flight.runway in {e for rw in station.airport.runways for e, _ in rw.ends()}
     if flight.phase == Phase.LANDING_CLEARED and _airborne(raw) and landing_here and "runway" in expect:
-        flight.phase, flight.awaiting_landing = Phase.AIRBORNE, False
+        flight.landing_over()
         return _reply(engine, f"{callsign}, {hello}roger, landing clearance cancelled, say intentions")
     if not expect or "frequency" in expect:
         return _reply(engine, f"{callsign}, {hello}say again")  # nothing outstanding from this controller
@@ -819,7 +819,10 @@ def runway_request(engine, intent, station, issue, raw, callsign, hello, faa: bo
     flight.waiting_takeoff = False
     if flight.taxi_goal and flight.phase == Phase.TAXI_OUT and station.kind in ("ground", "tower"):
         return engine._taxi_out(station, issue, raw, callsign, hello, faa, "")  # a new route to the new runway
-    return _reply(engine, f"{callsign}, {hello}roger, expect runway {spoken}")
+    recleared, expect = ifr.reclear(engine, airport, wanted, faa)  # and a departure that leaves from it
+    return _reply(
+        engine, f"{callsign}, {hello}roger, expect runway {spoken}{recleared}", {"runway": wanted, **expect} if expect else {}
+    )
 
 
 def approach_to_runway(engine, intent, station, issue, raw, callsign, hello, faa: bool, expected: str | None):

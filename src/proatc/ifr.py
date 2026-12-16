@@ -32,7 +32,7 @@ from . import atis as atis_text
 from . import phraseology as say
 from .atis import RunwaysInUse, split_runways, uses_faa_style
 from .intents import Intent
-from .navdata import Airport, bearing, distance_nm, expect_station
+from .navdata import Airport, bearing, distance_nm, expect_station, prefer_airports
 from .procedures import (
     APPROACH_FAMILIES,
     choose_approach,
@@ -404,27 +404,10 @@ def clearance(engine, station, issue, raw, callsign, hello, faa, atis_part, on_c
 
     flight, plan, airport = engine.flight, engine.flight.plan, station.airport
     runway = engine._departure_runway(airport, issue, raw)  # the one asked for, else the plan's where the wind allows
-    procedures = engine.procedures(airport.ident)
-    sid = choose_sid(procedures, runway, plan.route, plan.sid)
     destination = engine.db.airport(plan.destination)
     where = destination.spoken_name if destination else say.spoken_callsign(plan.destination)
-
-    # The initial climb is to the first level the SID holds the flight down to on the legs it will fly;
-    # failing that, the SID's highest such restriction; failing that, a standard initial altitude.
-    flown = sid.chain("SID", runway, route_fixes(plan.route)) if sid else []
-    held = next((leg.altitude_ft for leg in flown if leg.altitude_ft and leg.alt_descr in ("", "@", "-", "B")), None)
-    initial = held or (sid.top_altitude() if sid else None) or standard_initial_ft(airport, faa)
-    if plan.cruise_ft:
-        initial = min(initial, plan.cruise_ft)
+    sid, initial = _departure_from(engine, airport, runway, faa)
     flight.rules, flight.destination, flight.runway = "IFR", where, runway
-    flight.sid, flight.cleared_ft = (sid.name if sid else None), initial
-    fixes = route_fixes(plan.route)
-    flight.sid_constraints = restrictions.build_sid(engine, sid, airport, runway, fixes) if sid else []
-    flight.sid_fixes = restrictions.named_path(engine, sid, "SID", airport, runway, fixes) if sid else []
-    track = [(lat, lon) for _, lat, lon in flight.sid_fixes]
-    # Only the SID's own waypoints. A departure usually begins on a heading (runway heading, then a turn to
-    # intercept): a straight line from the airport to the first waypoint is not where it goes.
-    flight.sid_path = track
     flight.squawk = flight.squawk if flight.squawk and flight.squawk not in ("1200", "7000") else _squawk(engine._rng)
 
     level = _level(engine, initial, airport.ident, faa)
@@ -443,6 +426,44 @@ def clearance(engine, station, issue, raw, callsign, hello, faa, atis_part, on_c
         joiner = " via the " if sid else " "
         text = f"{callsign}, {hello}cleared to {where}{joiner}{route}{runway_part}, climb {level}, {squawk}"
     return Reply(f"{text}{atis_part}", {"squawk": flight.squawk, "altitude": initial}, on_correct)
+
+
+def _departure_from(engine, airport: Airport, runway: str | None, faa: bool) -> tuple:
+    """The departure (SID) of a cleared flight from this runway, and the level it climbs to first."""
+    flight, plan = engine.flight, engine.flight.plan
+    sid = choose_sid(engine.procedures(airport.ident), runway, plan.route, plan.sid)
+    # The initial climb is to the first level the SID holds the flight down to on the legs it will fly;
+    # failing that, the SID's highest such restriction; failing that, a standard initial altitude.
+    flown = sid.chain("SID", runway, route_fixes(plan.route)) if sid else []
+    held = next((leg.altitude_ft for leg in flown if leg.altitude_ft and leg.alt_descr in ("", "@", "-", "B")), None)
+    initial = held or (sid.top_altitude() if sid else None) or standard_initial_ft(airport, faa)
+    if plan.cruise_ft:
+        initial = min(initial, plan.cruise_ft)
+    flight.sid, flight.cleared_ft, flight.clearance_runway = (sid.name if sid else None), initial, runway
+    fixes = route_fixes(plan.route)
+    flight.sid_constraints = restrictions.build_sid(engine, sid, airport, runway, fixes) if sid else []
+    flight.sid_fixes = restrictions.named_path(engine, sid, "SID", airport, runway, fixes) if sid else []
+    track = [(lat, lon) for _, lat, lon in flight.sid_fixes]
+    # Only the SID's own waypoints. A departure usually begins on a heading (runway heading, then a turn to
+    # intercept): a straight line from the airport to the first waypoint is not where it goes.
+    flight.sid_path = track
+    return sid, initial
+
+
+def reclear(engine, airport: Airport, runway: str, faa: bool) -> tuple[str, dict]:
+    """What another departure runway changes in a clearance already given: (", amended clearance, the Testa two
+    departure, climb and maintain five thousand", what to read back), or nothing when the departure and its first level
+    are the same. A departure that does not leave from the new runway is not left standing."""
+    flight = engine.flight
+    if flight.rules != "IFR" or not flight.plan or not flight.clearance_runway or flight.clearance_runway == runway:
+        return "", {}
+    before = flight.sid, flight.cleared_ft
+    sid, initial = _departure_from(engine, airport, runway, faa)
+    if (flight.sid, initial) == before:
+        return "", {}
+    route = f"{spoken_name(sid, engine.navaids, airport.lat, airport.lon)} departure" if sid else "as filed"
+    word = "amended clearance" if faa else "recleared"
+    return f", {word}, {route}, {climb_words(engine, initial, airport.ident, faa)}", {"altitude": initial}
 
 
 # ---- who is this controller to us -------------------------------------------
@@ -495,6 +516,8 @@ def handle(engine, intent, station, issue, raw, variation, callsign, hello):
     elif intent.intent == "request_vectors" and part != "arrival":
         reply = _center(engine, intent, station, raw, callsign, hello) if part == "center" else None
         reply = reply or _vectors_to_track(engine, station, raw, variation, callsign, hello, part)
+    elif engine.flight.rules == "VFR" and part != "arrival" and intent.intent in CHECK_IN:
+        reply = _visual_check_in(engine, station, callsign, hello)
     elif part == "departure":
         reply = _departure(engine, intent, station, raw, callsign, hello)
     elif part == "center":
@@ -511,6 +534,16 @@ def handle(engine, intent, station, issue, raw, variation, callsign, hello):
     else:
         reply = _arrival(engine, intent, station, issue, raw, variation, callsign, hello)
     return _with_squawk_check(engine, reply, raw, hello)
+
+
+def _visual_check_in(engine, station, callsign, hello):
+    """A visual flight that calls a radar controller is given no levels to climb to: it is known to a controller that
+    gives it a service, and asked what it wants by one that does not."""
+    faa = _faa(station)
+    if not hello:
+        return _reply(engine, f"{callsign}, roger")
+    word = _contact_word(faa) if engine.flight.following else "go ahead" if faa else "pass your message"
+    return _reply(engine, f"{callsign}, {hello}{word}")
 
 
 def _with_squawk_check(engine, reply, raw, hello):
@@ -553,7 +586,7 @@ def _level_request(engine, intent, station, raw, callsign, lead: str, faa: bool,
     when it is above the terrain and within what this controller works, else 'unable' and the level to keep."""
     flight, feet = engine.flight, _feet(raw)
     ident = station.airport.ident if station.airport else None
-    if flight.rules != "IFR" and not flight.plan:
+    if flight.rules == "VFR" or (flight.rules != "IFR" and not flight.plan):
         # A visual flight is not assigned levels outside controlled airspace: its altitude is its own.
         word = "altitude" if faa else "level"
         return _reply(engine, f"{callsign}, {lead}{word} at your discretion, maintain V F R")
@@ -936,8 +969,25 @@ def _direct(engine, intent, station, raw, callsign, part: str):
         return None
     if part == "arrival" and flight.arrival and flight.arrival.stage in ("downwind", "base", "intercept"):
         return _reply(engine, f"{callsign}, unable direct, continue present heading")
+    if _passed(engine, fix, raw):
+        word = _fix_word(engine, fix, raw["lat"], raw["lon"])
+        return _reply(engine, f"{callsign}, unable direct {word}, it is behind you on your route, say intentions")
     flight.direct_to, flight.heading_assigned = fix, None
     return _reply(engine, f"{callsign}, route direct {_fix_word(engine, fix, raw.get('lat', 0.0), raw.get('lon', 0.0))}")
+
+
+def _passed(engine, fix: str, raw: dict) -> bool:
+    """Whether a waypoint of the route has been flown past: before the next one ahead, and behind the aircraft."""
+    from .airways import next_point
+
+    points = [tuple(point) for point in engine.route()]
+    index = next((i for i, point in enumerate(points) if point[0] == fix), None)
+    if index is None or "lat" not in raw or "heading_true" not in raw:
+        return False
+    ahead = next_point(points, raw["lat"], raw["lon"])
+    if ahead is not None and tuple(ahead) in points and points.index(tuple(ahead)) <= index:
+        return False
+    return _apart(bearing(raw["lat"], raw["lon"], *points[index][1:3]), raw["heading_true"]) > 90
 
 
 # ---- weather ----------------------------------------------------------------
@@ -1922,9 +1972,16 @@ def _not_established(engine, arrival: Arrival, callsign: str):
 def _to_tower(engine, station, callsign):
     arrival = engine.flight.arrival
     arrival.stage = "tower"
+    engine.flight.going_around = False  # the next approach, if the last was flown away from
     target = engine._handoff(station.airport, "tower", to_aircraft=True)
     if not target:
-        return None
+        # Nobody to clear it to land: released to the airport's own frequency, where pilots talk to each other.
+        advisory = engine._handoff(station.airport, "ctaf", to_aircraft=True) or engine._handoff(
+            station.airport, "unicom", to_aircraft=True
+        )
+        on = f" {advisory[1]}" if advisory else ""
+        text = f"{callsign}, radar service terminated, change to advisory frequency{on} approved"
+        return _reply(engine, text, {"frequency": advisory[2]} if advisory else {})
     return _reply(engine, f"{callsign}, contact {target[0]} {target[1]}", {"frequency": target[2]})
 
 
@@ -1936,9 +1993,6 @@ def _arrival(engine, intent, station, issue, raw, variation, callsign, hello):
     arrival = flight.arrival
     if arrival and arrival.airport == station.airport.ident and arrival.stage == "tower" and not flight.diverting:
         if intent.intent == "going_around":
-            from .engine import Phase
-
-            flight.phase, flight.go_around_told, flight.awaiting_landing = Phase.AIRBORNE, False, False
             return go_around(engine, station, callsign, here=True)
         if intent.intent in (*CHECK_IN, "established", "request_climb", "request_descent", "request_hold", "request_visual"):
             target = engine._handoff(station.airport, "tower")
@@ -2204,10 +2258,12 @@ def _runway_change(engine, station, issue, raw, callsign):
 def _divert(engine, intent, station, raw, variation, callsign, hello):
     """A diversion: cleared to the alternate (or the airport asked for) on a heading and a level, then handed on."""
     flight, plan = engine.flight, engine.flight.plan
-    asked = (intent.destination or "").strip().upper()
-    target = engine.db.airport(asked) if len(asked) == 4 and asked.isalnum() else None
-    if target is None and plan and plan.alternate:
-        target = engine.db.airport(plan.alternate)
+    asked = " ".join((intent.destination or "").split())
+    alternate = engine.db.airport(plan.alternate) if plan and plan.alternate else None
+    # Named, it is that airport or a question, never another one; "request diversion" alone is to the alternate filed.
+    target = engine._destination_airport(asked) if asked else alternate
+    if target is None and alternate and (asked.lower() in (alternate.spoken_name.lower(), "alternate", "the alternate")):
+        target = alternate
     if target is None or "lat" not in raw:
         return _reply(engine, f"{callsign}, {hello}roger, say the four letter code of the airport you are diverting to")
     faa = _faa(station)
@@ -2215,19 +2271,18 @@ def _divert(engine, intent, station, raw, variation, callsign, hello):
     miles = distance_nm(raw["lat"], raw["lon"], target.lat, target.lon)
     safe = (engine.navfix.grid_safe_ft(raw["lat"], raw["lon"]) if engine.navfix else None) or 0
     level = max(miles * 150 + target.elev_ft + 3000, safe + 1000)
-    level = int(min(math.ceil(level / 1000) * 1000, DIVERSION_TOP_FT))
+    level = int(max(min(math.ceil(level / 1000) * 1000, DIVERSION_TOP_FT), math.ceil(safe / 1000) * 1000))
     left_from = station.airport.ident if station.airport else (plan.destination if plan else None)
     base = plan or _blank_plan()
     flight.plan = replace(
         base, origin=left_from, destination=target.ident, route=[], sid=None, star=None, departure_runway=None,
         arrival_runway=None, cruise_ft=level, alternate=None,
     )  # fmt: skip
+    # On a frequency several airports share, it is now this one's station that is meant.
+    prefer_airports([left_from, target.ident])
     engine.share_plan_runways()  # the new plan names no runway: the old one's no longer sets any airport's runways
-    flight.rules, flight.destination = "IFR", target.spoken_name
-    flight.arrival, flight.star, flight.star_procedure, flight.constraints = None, None, None, None
-    flight.told_approach, flight.told_sector, flight.descent_given, flight.direct_to = False, None, False, None
-    flight.sector_ahead = None
-    flight.runway, flight.awaiting_landing, flight.diverting = None, False, True
+    flight.new_destination()
+    flight.rules, flight.destination, flight.diverting = "IFR", target.spoken_name, True
     if station.airport:
         flight.origin_ident = station.airport.ident
     flight.cleared_ft = level
@@ -2319,26 +2374,38 @@ def _leave_hold(engine, station, issue, raw, variation, callsign):
     return reply or _reply(engine, f"{callsign}, leave the hold, expect vectors")
 
 
-def go_around(engine, station, callsign, here: bool = False):
-    """Tower's reply to an instrument flight going around: climb, back to approach for new vectors. `here`: said by
-    approach itself, to a flight it had sent to the tower: it keeps the flight."""
+def go_around(engine, station, callsign, here: bool = False, order: str = ""):
+    """Tower's reply to an instrument flight going around: climb, back to approach for new vectors. `order`: the
+    tower's own, which sends it around. `here`: said by approach itself, to a flight it had sent to the tower: it
+    keeps the flight. So does a tower with no approach controller, where the pilot flies the approach again."""
     flight, airport = engine.flight, station.airport
-    arrival = flight.arrival
+    arrival = flight.arrival if flight.arrival and flight.arrival.airport == airport.ident else None
     target = None if here else engine._handoff(airport, "approach", to_aircraft=True)
-    if not arrival or not (target or here):
-        return None
     faa = uses_faa_style(airport.ident)
-    arrival.stage, arrival.heading, arrival.speed_kt, arrival.extended = None, None, None, False
-    arrival.via, flight.direct_to = None, None
-    arrival.go_arounds += 1
-    flight.go_arounds = arrival.go_arounds
+    said_before = flight.going_around  # ordered a moment ago, and now the pilot says it too: one go-around, not two
+    flight.go_around()
+    flight.direct_to = None
+    if arrival:
+        arrival.stage, arrival.heading, arrival.speed_kt, arrival.extended = None, None, None, False
+        arrival.via = None
+        arrival.go_arounds += 0 if said_before else 1
+        flight.go_arounds = arrival.go_arounds
     # The published missed approach when the sim's data has one, otherwise straight ahead to the joining altitude.
-    published = bool(arrival.missed_ft) and arrival.approach != "visual"
-    feet = max(arrival.missed_ft, arrival.platform_ft) if published else arrival.platform_ft
-    flight.cleared_ft, flight.awaiting_landing = feet, False
-    level = _level(engine, feet, airport.ident, faa)
+    if arrival:
+        missed_ft = arrival.missed_ft if arrival.approach != "visual" else None
+        feet = max(missed_ft or 0, arrival.platform_ft)
+    else:
+        # Never with an approach controller: the pilot's own approach, to the runway the tower gave.
+        approach = choose_approach(engine.procedures(airport.ident), flight.runway) if flight.runway else None
+        missed_ft = approach.missed_ft if approach else None
+        feet = missed_ft or int(math.ceil((airport.elev_ft + 3000) / 1000) * 1000)
+    published = bool(missed_ft)
     # From where the aircraft is: a go-around called high (above the missed approach altitude) is not told to climb.
     now_ft = _feet(engine.last_raw)
+    # And on its way there from here, also when it is the level it left for the approach: not a level it has bust.
+    flight.cleared_ft = flight.level_seen = feet
+    flight.level_from_ft, flight.bust_called_for = now_ft, None
+    level = _level(engine, feet, airport.ident, faa)
     if now_ft > feet + 300:
         verb = "descend and maintain" if faa else "descend"
     elif now_ft > feet - 300:
@@ -2352,7 +2419,10 @@ def go_around(engine, station, callsign, here: bool = False):
     flight.heading_assigned = None
     if here:
         return _reply(engine, f"{callsign}, roger, {how}, {verb} {level}", {"altitude": feet})
-    text = f"{callsign}, roger, {how}, {verb} {level}, contact {target[0]} {target[1]}"
+    if not target:
+        again = f", report final runway {say.runway(flight.runway)}" if flight.runway else ", report final"
+        return _reply(engine, f"{callsign}, {order or 'roger'}, {how}, {verb} {level}{again}", {"altitude": feet})
+    text = f"{callsign}, {order or 'roger'}, {how}, {verb} {level}, contact {target[0]} {target[1]}"
     return _reply(engine, text, {"altitude": feet, "frequency": target[2]})
 
 
@@ -2741,7 +2811,9 @@ def _safety(engine, station, raw, callsign):
             return _reply(engine, text, event="level_bust")  # a prompt to correct, not an instruction to read back
     height = raw["agl_m"] / 0.3048 if "agl_m" in raw else None
     if height is not None:
-        on_approach = cleared_approach
+        # Going around, it is low because it was landing: no alert unless it goes on down from there.
+        climbing_away = flight.going_around and flight.level_from_ft is not None and feet > flight.level_from_ft - BUST_FT
+        on_approach = cleared_approach or climbing_away
         if height > 2.5 * LOW_AGL_FT:
             flight.low_altitude_called = False
         elif height < LOW_AGL_FT and rate < -500 and not on_approach and not flight.low_altitude_called:
@@ -2853,6 +2925,8 @@ def tick(engine, station, issue, raw, variation, callsign):
                 return handed
         cruise = plan.cruise_ft if plan else None
         cleared = flight.cleared_ft or 0
+        if flight.rules == "VFR":
+            return None  # its levels are its own
         if not _in_airspace(station, raw):
             return None  # a centre gives no level to an aircraft outside its airspace
         if not flight.descent_given and cruise and cleared < cruise and _near_cleared(engine, raw):

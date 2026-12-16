@@ -159,7 +159,7 @@ def test_an_arrival_is_cleared_to_land_past_a_plugins_aircraft_holding_short_and
     assert told == f"{CALLSIGN}, Eastfield Tower, runway two seven, cleared to land, {WIND}"
     for miles in (1.9, 1.2, 0.7, 0.3):
         assert engine.tick(tower, ISSUE, with_traffic(approaching(miles), holding, parked)) is None, miles
-    assert not engine.flight.go_around_told
+    assert not engine.flight.going_around
     # One that taxis onto the runway does send the arrival around.
     on_it = drawn(*beside(0.4, 0.0, EAST_27), feet=300.0, heading=270.0)
     assert engine.tick(tower, ISSUE, with_traffic(approaching(0.6), on_it)).text == GO_AROUND
