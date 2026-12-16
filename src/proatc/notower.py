@@ -102,7 +102,7 @@ def working(engine, station, issue, raw: dict):
     flight, plan = engine.flight, engine.flight.plan
     if station.kind != "center" or station.center.oceanic or not plan or not plan.destination or "lat" not in raw:
         return station, issue
-    if flight.rules == "VFR" or flight.hold or not flight.has_been_airborne:
+    if (flight.rules == "VFR" and not flight.emergency) or flight.hold or not flight.has_been_airborne:
         return station, issue
     airport = engine.db.airport(plan.destination)
     if airport is None or not uncontrolled(engine, airport) or not _works(engine, station, airport):
@@ -185,6 +185,12 @@ def cancel(engine, station, issue, raw, callsign: str, hello: str):
     code = say.digits(flight.squawk) if faa else "seven thousand"
     radar = "radar service terminated, " if faa else ""
     return Reply(f"{callsign}, {hello}{said}, {radar}squawk {code}, frequency change approved", {"squawk": flight.squawk})
+
+
+def on_its_own(flight) -> bool:
+    """Closed its I F R flight plan in the air, and needs nothing: not an arrival to bring in. In an emergency, or sent to
+    another airport since, it is brought in like any other."""
+    return flight.ifr_cancelled and flight.rules == "VFR" and not flight.emergency and not flight.diverting
 
 
 # ---- a clearance in the air ------------------------------------------------------------------------------------------

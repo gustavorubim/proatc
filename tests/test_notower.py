@@ -186,6 +186,18 @@ def test_cancelled_in_the_air_it_is_a_visual_flight_and_left_alone(plains):
     assert world.says(centre, inbound, "cancel_ifr", None).endswith("you are V F R already")
 
 
+def test_after_cancelling_an_emergency_is_still_brought_in(plains):
+    world = plains("KXBB", "KXAA")
+    inbound, centre = arriving(world, lon=-98.0), world.centre
+    world.says(centre, inbound, "check_in", None)
+    world.says(centre, inbound, "cancel_ifr", None)
+    assert "mayday" in world.says(centre, inbound, "mayday", None, nature="engine")
+    world.says(centre, inbound, "request_diversion", None, destination="KXBB")
+    place = {**at(40.1, -99.3, feet=6000), **WIND}
+    heard = " / ".join([world.says(centre, place, "request_descent", None), world.hears(centre, place, None)])
+    assert "Deltaville Approach" in heard or "descend" in heard, heard
+
+
 def test_outside_the_united_states_the_time_is_given_and_the_squawk_is_seven_thousand(plains):
     world = plains("KXBB", "ESXX")
     arriving(world)

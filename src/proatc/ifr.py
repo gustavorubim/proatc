@@ -480,7 +480,7 @@ def role(engine, station, intent=None) -> str:
     flight, ident = engine.flight, station.airport.ident
     if intent is not None and intent.intent in ("inbound", "established"):
         return "arrival"
-    if flight.ifr_cancelled and flight.rules == "VFR":
+    if notower.on_its_own(flight):
         return "passing"  # its flight plan is closed: not an arrival to vector
     if flight.arrival and flight.arrival.airport == ident:
         return "arrival"
@@ -2991,7 +2991,7 @@ def tick(engine, station, issue, raw, variation, callsign):
     noticed = _watch(engine, station, raw, callsign)
     if noticed:
         return noticed
-    if flight.ifr_cancelled and flight.rules == "VFR":
+    if notower.on_its_own(flight):
         return None  # its levels, its way and whom it calls next are its own
     faa = _faa(station)
     if flight.hold and part != "arrival":
