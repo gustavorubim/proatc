@@ -1311,7 +1311,9 @@ def _only_speed(
         _speed(arrival, arrival.stage, raw, faa, to_run, _feet(raw) - airport.elev_ft) if arrival.stage != "intercept" else None
     )
     if speed:
-        return _reply(engine, f"{callsign}, {lead}{speed}")
+        # A speed is read back as a level or a heading is (ICAO Doc 4444, 4.5.7.5.1): without it in `expect`, nobody
+        # waited for the readback and the copilot never gave one.
+        return _reply(engine, f"{callsign}, {lead}{speed}", {"speed": arrival.speed_kt})
     return None if not first else _reply(engine, f"{callsign}, {lead.rstrip(', ')}") if lead else None
 
 

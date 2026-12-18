@@ -99,6 +99,8 @@ def test_downwind_is_extended_for_traffic_on_final(tmp_path):
     # Held out there, with the miles to run it is slowed at: the speed, on its own. Then nothing more.
     slowed = engine.tick(approach, ISSUE, with_traffic(turning_point, other_on_final))
     assert slowed.text.startswith(f"{CALLSIGN}, reduce speed two ") and slowed.text.endswith(" zero knots")
+    assert set(slowed.expect) == {"speed"}
+    engine.flight.pending = None  # read back, as a level is
     assert engine.tick(approach, ISSUE, with_traffic(turning_point, other_on_final)) is None  # said once
     base = engine.tick(approach, ISSUE, with_traffic(turning_point))
     assert "heading one eight zero" in base.text and engine.flight.arrival.stage == "base"

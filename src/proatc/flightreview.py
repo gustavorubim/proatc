@@ -35,6 +35,8 @@ QUIET_S = 360  # airborne with approach or the tower and nothing said, by anyone
 REPEATS = 3  # the same unprompted call this many times
 FEED_STOPPED_S = 180  # the real-traffic feed not answering for this long, while the flight goes on
 FEED_OLD_S = 180  # an answer older than this is not an answer
+LATE_LANDING_FT = 700  # an instrument arrival cleared to land lower than this above the ground: about two miles out
+READBACK_WAIT_S = 45  # an instruction with no answer from the pilot this long after it was given
 
 TITLES = {
     **health.TITLES,
@@ -47,6 +49,8 @@ TITLES = {
     "odd_level": "A level nobody is cleared to",
     "feed_stopped": "Real-world traffic stopped answering",
     "never_heard": "Calls decided and never heard",
+    "late_landing_clearance": "A landing clearance given very late",
+    "no_readback": "Instructions the copilot did not read back",
 }
 
 TO_TOWER = re.compile(r"\bcontact (?P<name>[A-Za-z][A-Za-z' -]*?\bTower)\b")
@@ -68,6 +72,12 @@ DIGIT = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six":
 BUILT = ("copilot", "clicked")  # a pilot's call the app wrote: its words are the app's, not the microphone's
 PASSING = re.compile(r"\b(passing|leaving|through|out of)\s*$", re.I)  # before a level: where the aircraft is now
 AGAIN = re.compile(r"\bI say again, ", re.I)
+# Words of an instruction that is read back. "Radar contact" is not one; "contact Tampa Ground" is.
+READ_BACK = re.compile(
+    r"\b(climb|descend|turn (left|right)|fly heading|reduce speed|increase speed|maintain \w+( \w+)* knots|squawk|"
+    r"cleared (to land|for takeoff|I L S|R N A V|visual|approach)|(?<!radar )contact [A-Z])",
+    re.I,
+)
 
 STAND_IN = "N123AB"  # the callsign of every shared flight
 SHARED_README = """Pro ATC: a flight shared for review
@@ -111,6 +121,8 @@ def review(records, locate=None) -> list[dict]:
         + odd_levels(records)
         + feed_stopped(records, clock)
         + never_heard(records)
+        + late_landing_clearance(records)
+        + no_readback(records)
     )
     return sorted(findings, key=lambda f: f["t"])
 
@@ -321,6 +333,63 @@ def feed_stopped(records: list[dict], clock: dict) -> list[dict]:
 def _feed(record: dict) -> dict:
     note = (record.get("context") or {}).get("traffic")
     return note if isinstance(note, dict) else {}
+
+
+def _rules(record: dict) -> str:
+    flight = (record.get("context") or {}).get("flight") or {}
+    return str(flight.get("flight_rules") or "")
+
+
+def late_landing_clearance(records: list[dict]) -> list[dict]:
+    """An instrument arrival cleared to land only a mile or two from the runway: a tower that held the clearance
+    back for traffic long after a real one would have given it. Circuits and visual flights are cleared lower."""
+    findings, rules = [], ""
+    for record in records:
+        rules = _rules(record) or rules
+        if record.get("type") != "atc" or not LANDING_CLEARANCE.search(record.get("text", "")):
+            continue
+        feet = _agl(record) if _agl(record) is not None else _agl(_near(records, record))
+        if rules != "IFR" or not _airborne(record) or feet is None or feet >= LATE_LANDING_FT or feet <= 0:
+            continue
+        findings.append(_finding(
+            "late_landing_clearance", record["t"],
+            f"Cleared to land at {round(feet / 10) * 10:,.0f} ft above the ground.",
+            by=record.get("station", ""), said=record.get("text", ""), position=_where(record),
+        ))  # fmt: skip
+    return findings
+
+
+def _near(records: list[dict], record: dict) -> dict:
+    """The trace nearest in time to a record, for what the record itself does not say."""
+    traces = [r for r in records if r.get("type") == "trace"]
+    return min(traces, key=lambda r: abs(r["t"] - record["t"])) if traces else {}
+
+
+def no_readback(records: list[dict]) -> list[dict]:
+    """With the copilot on, an instruction nobody read back: the copilot did not see that it was waited for."""
+    session = next((r for r in records if r.get("type") == "session"), {})
+    if session.get("copilot") in (None, "", "off"):
+        return []
+    missed = []
+    for index, record in enumerate(records):
+        if record.get("type") != "atc" or not READ_BACK.search(record.get("text", "")) or not _airborne(record):
+            continue
+        answered = False
+        for later in records[index + 1 :]:
+            if later["t"] - record["t"] > READBACK_WAIT_S or later.get("type") == "atc":
+                break
+            if later.get("type") == "pilot":
+                answered = True
+                break
+        if not answered and not any(r.get("type") == "atc" for r in records[index + 1 :] if r["t"] - record["t"] <= 3):
+            missed.append(record)
+    if not missed:
+        return []
+    count = "One instruction was" if len(missed) == 1 else f"{len(missed)} instructions were"
+    return [_finding(
+        "no_readback", missed[0]["t"], f"{count} not read back by the copilot.",
+        first=missed[0].get("text", ""), by=missed[0].get("station", ""), times=", ".join(_clock(r["t"]) for r in missed[:6]),
+    )]  # fmt: skip
 
 
 def never_heard(records: list[dict]) -> list[dict]:

@@ -138,6 +138,42 @@ def test_a_flight_that_never_spoke_to_a_tower_or_spoke_to_an_information_officer
     assert kinds(moved) == []
 
 
+def ifr(record: dict) -> dict:
+    record["context"]["flight"]["flight_rules"] = "IFR"
+    return record
+
+
+def test_an_instrument_arrival_cleared_to_land_a_mile_or_two_out_is_reported():
+    late = high(ifr(atc(25, "119.100", TOWER, "runway two seven, cleared to land, wind calm", at=NEAR)), 520)
+    found = review([ifr(trace(0, "119.100", TOWER, at=NEAR)), late])
+    assert [f["kind"] for f in found] == ["late_landing_clearance"]
+    assert found[0]["text"] == "Cleared to land at 520 ft above the ground."
+    in_time = high(ifr(atc(25, "119.100", TOWER, "runway two seven, cleared to land, wind calm", at=NEAR)), 1800)
+    assert kinds([ifr(trace(0, "119.100", TOWER, at=NEAR)), in_time]) == []
+    circuit = high(atc(25, "119.100", TOWER, "runway two seven, cleared to land, wind calm", at=NEAR), 520)
+    assert kinds([trace(0, "119.100", TOWER, at=NEAR), circuit]) == []  # a visual circuit is cleared on final
+
+
+def with_copilot(*records: dict, mode: str = "full") -> list[dict]:
+    return [{"t": T0 - 5, "type": "session", "copilot": mode}, *records]
+
+
+def test_an_instruction_the_copilot_never_read_back_is_reported():
+    speed = atc(0, "124.300", APPROACH, "reduce speed to two one zero", unprompted=True)
+    descent = atc(60, "124.300", APPROACH, "descend and maintain three thousand", unprompted=True)
+    read_back = pilot(70, "124.300", APPROACH, "descend and maintain three thousand")
+    found = review(with_copilot(speed, descent, read_back))
+    assert [f["kind"] for f in found] == ["no_readback"]
+    assert found[0]["text"] == "One instruction was not read back by the copilot."
+    assert found[0]["detail"]["first"].endswith("reduce speed to two one zero")
+    assert kinds(with_copilot(speed, descent, read_back, mode="off")) == []  # the pilot's own radio: not the copilot's
+    answered = pilot(10, "124.300", APPROACH, "reduce speed to two one zero")
+    assert kinds(with_copilot(speed, answered, descent, read_back)) == []
+    radar = atc(0, "124.300", APPROACH, "Eastfield Approach, radar contact", unprompted=True)
+    traffic = atc(0, "124.300", APPROACH, "traffic, twelve o'clock, two miles, same direction", unprompted=True)
+    assert kinds(with_copilot(radar)) == [] and kinds(with_copilot(traffic)) == []
+
+
 # ---- the same call again and again -----------------------------------------------------------------------------------
 
 

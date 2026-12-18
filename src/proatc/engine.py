@@ -64,17 +64,26 @@ from .unheard import Unheard, decided
 from .vectors import established, locate
 
 READBACK_WAIT_S = 30  # how long an instruction waits for a readback before it is repeated
+# A speed on its own holds the next instruction back only this long: time for the readback, but a descent or a turn
+# is not kept waiting for a speed nobody read back.
+SPEED_HOLDS_S = 15
 # With nothing ahead and the runway clear a tower clears an arrival to land well out, often on first contact; with
 # something ahead the clearance waits for it, however near the aircraft comes (down to GO_AROUND_NM).
 CONTINUE_BEYOND_NM = 10  # further out than this, tower says "continue approach"
 CLEAR_TO_LAND_NM = 9.5  # and the landing clearance follows, unasked, from here in
 GO_AROUND_NM = 1.0  # still no landing clearance this close in: go around
+# In the United States the clearance need not wait for the aircraft ahead to be off the runway, if the controller sees
+# that it will be by the time the next crosses the threshold (FAA JO 7110.65, 3-10-6, anticipating separation): "number
+# two, follow the traffic on a three mile final, runway one left, cleared to land". Given when this far behind the one
+# ahead, the usual spacing on final; closer than that the clearance waits, as everywhere else.
+ANTICIPATE_GAP_NM = 3.0
 BACKTRACK_BLOCKS_NM = 8  # traffic on final this close keeps a backtrack off the runway: it holds it for minutes
 LINED_UP_NM = 0.22  # this near the threshold (400 m), on the centreline and pointing down the runway, is lined up
 LINED_UP_DEG = 20
 EXIT_AHEAD_NM = 0.03  # a taxiway joining the runway this far ahead of the aircraft is still a way off it
 LATE_GO_AROUND_NM = 2.0  # a runway that becomes occupied after the landing clearance: go around from this close in
 # What must be read back. A readback that leaves one of these out is asked for once more.
+SPEED_READBACK_KT = 5  # a speed read back this far off the one given is corrected
 CRITICAL = ("runway", "squawk", "frequency", "altitude", "heading", "hold_short", "crossing")
 READBACK_WORDS = {
     "runway": "the runway",
@@ -228,6 +237,7 @@ class Flight:
     atis_seen: dict[str, str] = field(default_factory=dict)  # airport -> information letter last heard
     # The landing: changed only by `clear_to_land`, `continue_approach`, `landing_over` and `go_around` below.
     awaiting_landing: bool = False  # told to continue approach; landing clearance still to come
+    cleared_behind: bool = False  # cleared to land behind an aircraft still on final (ANTICIPATE_GAP_NM)
     going_around: bool = False  # going around, told to or not, until the next approach reaches the tower
     touched: bool = False  # the wheels of a touch and go have been on the runway
     squawk_asked: bool = False
@@ -281,20 +291,20 @@ class Flight:
     qnh_told: bool = False  # the destination's pressure was given with a descent to an altitude
     route_points: list | None = None  # the filed route, waypoint by waypoint; None until worked out
 
-    def clear_to_land(self, runway: str) -> None:
-        self.runway, self.phase = runway, Phase.LANDING_CLEARED
+    def clear_to_land(self, runway: str, behind: bool = False) -> None:
+        self.runway, self.phase, self.cleared_behind = runway, Phase.LANDING_CLEARED, behind
         self.awaiting_landing = self.going_around = False
 
     def continue_approach(self, runway: str) -> None:
         """No clearance to land yet: it follows unasked."""
         if self.phase == Phase.LANDING_CLEARED:
             self.phase = Phase.AIRBORNE
-        self.runway, self.awaiting_landing, self.going_around = runway, True, False
+        self.runway, self.awaiting_landing, self.going_around, self.cleared_behind = runway, True, False, False
 
     def landing_over(self) -> None:
         """Nothing is left of the landing: no clearance, none to come, and what was asked for has to be asked again."""
         self.phase, self.pending = Phase.AIRBORNE, None
-        self.awaiting_landing = self.touch_and_go = self.low_approach = self.touched = False
+        self.awaiting_landing = self.touch_and_go = self.low_approach = self.touched = self.cleared_behind = False
 
     def go_around(self) -> None:
         self.landing_over()
@@ -312,7 +322,7 @@ class Flight:
 # What a flight that diverts forgets, and what it keeps. Every field is in one of the two: a new one is put in one
 # knowingly (tests/test_unusual.py), not left over from the old route because nobody thought of diversions.
 OF_THE_WAY_THERE = (
-    "runway", "touch_and_go", "touched", "low_approach", "awaiting_landing", "going_around", "go_arounds", "told_vacate",
+    "runway", "touch_and_go", "touched", "low_approach", "awaiting_landing", "cleared_behind", "going_around", "go_arounds", "told_vacate",
     "sid", "sid_constraints", "sid_path", "sid_fixes", "clearance_runway", "star", "star_procedure", "star_path", "star_fixes",
     "star_runway", "constraints", "route_points", "direct_to", "on_track", "off_route_since", "off_route_called",
     "shortcut_decided", "deviating", "arrival", "descent_given", "descent_discretion", "via_arrival", "via_to_ft", "qnh_told",
@@ -330,6 +340,13 @@ KEPT_ON_THE_WAY = (
     "last_event", "seen_at", "nature", "fuel_min", "fuel_at", "people", "minimum_fuel", "no_radio", "ident_seen",
     "code_asked", "code_since", "ifr_cancelled", "released_by", "release_ends",
 )  # fmt: skip
+
+
+def anticipates_separation(ident: str) -> bool:
+    """Whether this airport's tower clears an arrival to land behind one still ahead (ANTICIPATE_GAP_NM): the United
+    States and its territories. Not Canada, which otherwise speaks as the FAA does."""
+    ident = ident.upper()
+    return len(ident) == 4 and (ident[0] == "K" or ident[:2] in ("PA", "PH", "PG", "TJ"))
 
 
 def _end(ident: str) -> str:
@@ -764,6 +781,7 @@ class Engine:
             "qnh": intent.qnh,
             "altitude": intent.altitude,
             "heading": intent.heading,
+            "speed": intent.speed,
             "hold_short": intent.runway,
             "crossing": intent.runway,
         }
@@ -790,6 +808,8 @@ class Engine:
         # Heading zero is north, not a missing value.
         if "heading" in expect and intent.heading is not None and abs((intent.heading - expect["heading"] + 180) % 360 - 180) > 2:
             errors.append("heading")
+        if "speed" in expect and intent.speed is not None and abs(intent.speed - expect["speed"]) > SPEED_READBACK_KT:
+            errors.append("speed")
         return errors
 
     @staticmethod
@@ -817,7 +837,7 @@ class Engine:
             return None
         if not self.waiting_on(station, raw):
             return None  # read back to someone else: the controller who gave the instruction has not heard it
-        values = (intent.runway, intent.squawk, intent.frequency, intent.qnh, intent.altitude, intent.heading)
+        values = (intent.runway, intent.squawk, intent.frequency, intent.qnh, intent.altitude, intent.heading, intent.speed)
         if intent.intent != "readback" and all(value is None for value in values):
             return None
         errors = self._readback_errors(pending.expect, intent, self.flight.runway)
@@ -1616,7 +1636,7 @@ class Engine:
         for end in (runway, self._other_end(airport, runway)):
             final = self.fit.final(raw, airport, end, reach, fitting.DEPARTURE) if end else None
             if final is not None:
-                return f"traffic on a {traffic.miles_word(final)} mile final"
+                return f"traffic on {traffic.mile_final(final)}"
         return "traffic on the runway" if self.fit.occupied(raw, airport, runway, fitting.DEPARTURE) else ""
 
     def _departure_blocked(self, airport: Airport, runway: str, raw: dict) -> str:
@@ -1625,7 +1645,7 @@ class Engine:
             return ""
         final = self.fit.final(raw, airport, runway, traffic.FINAL_BLOCKS_NM, fitting.DEPARTURE)
         if final is not None:
-            return f"traffic on a {traffic.miles_word(final)} mile final"
+            return f"traffic on {traffic.mile_final(final)}"
         return "traffic on the runway" if self.fit.occupied(raw, airport, runway, fitting.DEPARTURE) else ""
 
     @staticmethod
@@ -1739,11 +1759,7 @@ class Engine:
                     final = self.fit.final(raw, airport, runway, traffic.FINAL_BLOCKS_NM, fitting.DEPARTURE)
                     if final is not None or self.fit.occupied(raw, airport, runway, fitting.DEPARTURE):
                         flight.runway, flight.waiting_takeoff = runway, True
-                        why = (
-                            f"traffic on a {traffic.miles_word(final)} mile final"
-                            if final is not None
-                            else "traffic on the runway"
-                        )
+                        why = f"traffic on {traffic.mile_final(final)}" if final is not None else "traffic on the runway"
                         if self._standing_on(airport, raw) == runway:
                             return Reply(f"{callsign}, {hello}hold position, {why}")  # on it already
                         return Reply(f"{callsign}, {hello}hold short runway {say.runway(runway)}, {why}", {"runway": runway})
@@ -1829,7 +1845,7 @@ class Engine:
             flight.runway, flight.extended = runway, False
             ahead = self.fit.final(raw, airport, runway, traffic.FINAL_NM, fitting.INFO) if self.traffic_enabled else None
             if ahead is not None:
-                follow = f"number two, follow the traffic on a {traffic.miles_word(ahead)} mile final"
+                follow = f"number two, follow the traffic on {traffic.mile_final(ahead)}"
                 return Reply(f"{callsign}, {hello}{follow}, report final runway {spoken}", {"runway": runway})
             return Reply(f"{callsign}, {hello}number one, report final runway {spoken}", {"runway": runway})
         landing_calls = ("position_report", "inbound", "request_touch_and_go", "established", "check_in", "request_low_approach")
@@ -1843,19 +1859,21 @@ class Engine:
                 else None
             )
             far = miles > CONTINUE_BEYOND_NM and (flight.rules == "IFR" or flight.arrival) and not flight.touch_and_go
-            if (far and not flight.emergency and not cleared) or occupied or ahead is not None:
+            behind = miles <= CLEAR_TO_LAND_NM and not far and self._anticipates(airport, miles, ahead)
+            if not behind and ((far and not flight.emergency and not cleared) or occupied or ahead is not None):
                 flight.continue_approach(runway)
                 number = "number two, " if ahead is not None else ""
                 reason = ", traffic on the runway" if occupied else wind_tail
                 return Reply(f"{callsign}, {hello}{number}continue approach runway {spoken}{reason}", {"runway": runway})
-            flight.clear_to_land(runway)
+            flight.clear_to_land(runway, behind)
             cleared = "cleared touch and go" if flight.touch_and_go else "cleared to land"
+            follow = f"number two, follow the traffic on {traffic.mile_final(ahead)}, " if behind else ""
             if flight.low_approach:
                 cleared, flight.low_approach, flight.phase = "cleared low approach", False, Phase.AIRBORNE
             services = ""
             if flight.emergency and not flight.services_told:
                 flight.services_told, services = True, ", emergency services standing by"
-            return Reply(f"{callsign}, {hello}runway {spoken}, {cleared}{wind_tail}{services}", {"runway": runway})
+            return Reply(f"{callsign}, {hello}{follow}runway {spoken}, {cleared}{wind_tail}{services}", {"runway": runway})
         return None
 
     def _not_this_towers(self, station: Station, raw: dict, callsign: str, hello: str) -> Reply | None:
@@ -2091,7 +2109,9 @@ class Engine:
                 )  # fmt: skip
             if station.kind in ifr.RADAR_KINDS:
                 linked = flight.pending is not None and flight.pending is flight.linked  # by datalink: wilco is awaited
-                if (waiting or linked) and self.now() - flight.pending_at <= READBACK_WAIT_S:
+                only_speed = flight.pending is not None and set(flight.pending.expect) == {"speed"}
+                holds = SPEED_HOLDS_S if only_speed else READBACK_WAIT_S
+                if (waiting or linked) and self.now() - flight.pending_at <= holds:
                     # One instruction at a time: the next waits for the readback of the last, or a new one would
                     # take its place and that readback would never be asked for. Not for ever: once the last has
                     # been said again and still not answered, the controller carries on. What needs no readback
@@ -2146,7 +2166,7 @@ class Engine:
                 and airborne
                 and occupied
                 and miles is not None
-                and miles <= LATE_GO_AROUND_NM
+                and miles <= (GO_AROUND_NM if flight.cleared_behind else LATE_GO_AROUND_NM)
             ):
                 # Cleared to land, and now something is on the runway: the clearance does not stand.
                 reply = self._send_around(station, callsign)
@@ -2158,14 +2178,21 @@ class Engine:
                     event="takeoff_cancelled",
                 )
             elif flight.awaiting_landing and airborne and miles is not None and miles <= CLEAR_TO_LAND_NM:
-                blocked = self.traffic_enabled and (
-                    self.fit.occupied(raw, airport, flight.runway, fitting.LANDING, miles)
-                    or self.fit.final(raw, airport, flight.runway, max(miles - 0.5, 0.0), fitting.LANDING, miles) is not None
+                ahead = (
+                    self.fit.final(raw, airport, flight.runway, max(miles - 0.5, 0.0), fitting.LANDING, miles)
+                    if self.traffic_enabled
+                    else None
                 )
-                if not blocked:
-                    flight.clear_to_land(flight.runway)
+                blocked = self.traffic_enabled and (
+                    self.fit.occupied(raw, airport, flight.runway, fitting.LANDING, miles) or ahead is not None
+                )
+                behind = blocked and self._anticipates(airport, miles, ahead)
+                if not blocked or behind:
+                    flight.clear_to_land(flight.runway, behind)
+                    follow = f"number two, follow the traffic on {traffic.mile_final(ahead)}, " if behind else ""
                     reply = Reply(
-                        f"{callsign}, runway {say.runway(flight.runway)}, cleared to land{wind_tail}", {"runway": flight.runway}
+                        f"{callsign}, {follow}runway {say.runway(flight.runway)}, cleared to land{wind_tail}",
+                        {"runway": flight.runway},
                     )
                 elif miles <= GO_AROUND_NM:
                     reply = self._send_around(station, callsign)
@@ -2227,13 +2254,20 @@ class Engine:
                         else None
                     )
                     if final is not None:
-                        vacate += f", expedite, traffic on a {traffic.miles_word(final)} mile final"
+                        vacate += f", expedite, traffic on {traffic.mile_final(final)}"
                 reply = Reply(f"{callsign}, {vacate}{tail}", expect)
             if reply:
                 flight.last_said[key] = reply.text
                 if reply.expect:
                     self._await_readback(reply, key)
             return reply
+
+    @staticmethod
+    def _anticipates(airport: Airport, miles: float, ahead: float | None) -> bool:
+        """Whether a US tower clears this arrival to land behind the aircraft ahead on final, before that one is down
+        and off the runway (ANTICIPATE_GAP_NM). Whatever is on the runway now will be gone before the one ahead
+        lands. Not with nobody ahead: what is on the runway may be a departure still to roll, or one going nowhere."""
+        return ahead is not None and miles - ahead >= ANTICIPATE_GAP_NM and anticipates_separation(airport.ident)
 
     def _send_around(self, station: Station, callsign: str) -> Reply:
         """The tower sends an arrival around, and says with it where to go: the missed approach and whom to call, or back
