@@ -464,6 +464,14 @@ export function SettingsDialog({
           >
             <Toggle on={values.tts.vary_voices} onChange={(on) => change('tts', 'vary_voices', on)} />
           </Row>
+          {values.tts.vary_voices && values.tts.engine === 'kokoro' && (
+            <Row
+              label="Local accents"
+              hint="Controllers in France, Spain and Latin America, Portugal and Brazil, Italy, India, Japan and China speak English with the local accent"
+            >
+              <Toggle on={values.tts.local_accents} onChange={(on) => change('tts', 'local_accents', on)} />
+            </Row>
+          )}
           {(
             [
               ['voice', values.tts.vary_voices ? 'Controllers (when not varied)' : 'Controllers'],
