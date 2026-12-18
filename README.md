@@ -30,6 +30,7 @@ These links always give the newest version. [All releases](https://github.com/gu
 - **When the plan changes.** Declare an emergency and the controller offers the nearest airport the aircraft can land at. Divert, hold at a waypoint, go direct to one off your route, or ask for a new route. [How it works](docs/how-it-works.md).
 - **Small airfields and circuits.** An IFR clearance and release from a field with no tower, an approach worked by the centre into one, IFR cancelled or picked up in the air, and circuits with the tower: extend downwind, orbit, short approach, taxi back.
 - **Review my flight.** After a flight, the app reads its own record of it and tells you in plain words what went wrong: a controller that went quiet, a hand-off far too early, a clearance that never came.
+- **Controllers who sound local.** Each controller keeps a voice of their own: British in the UK, American in the US, and with "Local accents" a French, Spanish, Portuguese, Italian, Indian, Japanese or Chinese accent in those countries.
 - **Free.** Voices and speech recognition run on your computer. Understanding what you said uses your own [OpenRouter](https://openrouter.ai) key (about a cent per flight) or a free local model.
 
 ## Get started

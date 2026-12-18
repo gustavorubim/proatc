@@ -18,7 +18,7 @@ from collections.abc import Iterator
 import numpy as np
 
 from .config import MODELS_DIR, Tts
-from .voices import language, voice_for
+from .voices import LOCAL_VOICES, language, voice_for
 
 KOKORO_DIR = MODELS_DIR / "kokoro"
 MODEL_FILE = KOKORO_DIR / "kokoro-v1.0.onnx"
@@ -77,6 +77,10 @@ class Kokoro:
     def voices(self) -> list[str]:
         """The English voices installed: American (a) and British (b), women (f) and men (m)."""
         return sorted(voice for voice in self.engine.get_voices() if voice[:2] in ("af", "am", "bf", "bm"))
+
+    def local_voices(self) -> list[str]:
+        """The voices of other languages installed that may speak for a controller with a local accent (`voices.py`)."""
+        return sorted(voice for voice in self.engine.get_voices() if voice in LOCAL_VOICES)
 
     def pieces(self, text: str, voice: str, speed: float) -> Iterator[np.ndarray]:
         samples, rate = self.engine.create(text, voice=voice, speed=speed, lang=language(voice))
@@ -192,7 +196,9 @@ class TextToSpeech:
         taken = [
             resolve(name, self.voices(), self.backend.name) for name in (self.settings.atis_voice, self.settings.pilot_voice)
         ]
-        chosen = voice_for(key, ident, self.voices(), (*taken, *self.backend.novelty))
+        local = getattr(self.backend, "local_voices", None)  # Phonon has English voices only
+        accents = tuple(local()) if local and self.settings.local_accents else ()
+        chosen = voice_for(key, ident, self.voices(), (*taken, *self.backend.novelty), accents)
         return {"voice": chosen[0], "speed": self.settings.speed + chosen[1]} if chosen else {}
 
 

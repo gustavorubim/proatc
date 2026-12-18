@@ -393,6 +393,7 @@ export interface EngineState {
         speed: number
         speak_pilot_text: boolean
         vary_voices: boolean
+        local_accents: boolean
       }
       llm: { model: string; provider: string; local_url: string; local_model: string }
       radio: { enabled: boolean }

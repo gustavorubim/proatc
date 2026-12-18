@@ -82,6 +82,7 @@ class Tts:
     pilot_voice: str = "am_adam"  # reads typed, clicked and copilot calls aloud
     speak_pilot_text: bool = True
     vary_voices: bool = True  # every controller has a voice of their own; off: they all use `voice`
+    local_accents: bool = True  # in France, Spain, Italy, India, Japan, China...: controllers with the local accent
 
 
 @dataclass
@@ -156,6 +157,7 @@ EDITABLE: dict[str, dict[str, object]] = {
         "speed": (int, float),
         "speak_pilot_text": bool,
         "vary_voices": bool,
+        "local_accents": bool,
     },  # fmt: skip
     "llm": {"model": str, "provider": PROVIDERS, "local_url": str, "local_model": str},
     "radio": {"enabled": bool},
