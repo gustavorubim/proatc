@@ -93,7 +93,7 @@ def handle(engine, intent, station, issue, raw, callsign: str, hello: str, faa: 
     # A short approach: turned in from where it is, when nobody is in the way.
     ahead = _on_final_nm(engine, airport, runway, raw)
     if ahead is not None:
-        why = f"traffic on a {traffic.miles_word(ahead)} mile final"
+        why = f"traffic on {traffic.mile_final(ahead)}"
         return Reply(
             f"{callsign}, {hello}unable short approach, {why}, number two, report final runway {spoken}", {"runway": runway}
         )
@@ -118,7 +118,7 @@ def spaced(engine, intent, station, raw, callsign: str, hello: str, faa: bool, r
     ahead = _on_final_nm(engine, airport, runway, raw)
     if ahead is None:
         return None
-    seen = f"traffic on a {traffic.miles_word(ahead)} mile final"
+    seen = f"traffic on {traffic.mile_final(ahead)}"
     if intent.position == "downwind" and MEETS_FROM_NM <= ahead <= MEETS_TO_NM:
         if _past_threshold_nm(engine, airport, runway, raw) > BASE_BY_NM - 1:
             return None  # as far out as it goes already
@@ -147,7 +147,7 @@ def watch(engine, station, raw, callsign: str):
     if ahead is not None and ahead > max(out, 0.0) - 0.5 and out < BASE_BY_NM:
         return None  # still to come past
     flight.extended = False
-    follow = f"number two, follow the traffic on a {traffic.miles_word(ahead)} mile final" if ahead is not None else "number one"
+    follow = f"number two, follow the traffic on {traffic.mile_final(ahead)}" if ahead is not None else "number one"
     return Reply(f"{callsign}, turn base, {follow}, report final runway {say.runway(runway)}", {"runway": runway})
 
 

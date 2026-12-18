@@ -101,7 +101,7 @@ def _traffic_words(engine, airport: Airport, runway: str | None, raw: dict) -> s
     if engine.fit.occupied(raw, airport, runway, fitting.INFO):
         return "runway occupied"
     final = engine.fit.final(raw, airport, runway, traffic.FINAL_NM, fitting.INFO)
-    return f"traffic on a {traffic.miles_word(final)} mile final" if final is not None else "no reported traffic"
+    return f"traffic on {traffic.mile_final(final)}" if final is not None else "no reported traffic"
 
 
 def _position_words(airport: Airport, raw: dict) -> str:

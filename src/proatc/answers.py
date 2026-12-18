@@ -564,8 +564,7 @@ def unable(engine, station, raw, callsign, hello, faa: bool, intent=None):
         return _reply(engine, f"{callsign}, {hello}roger, hold position")
     if "frequency" in expect and flight.next_frequency == expect["frequency"]:
         return _unable_handoff(engine, station, callsign, hello)  # a hand-off not made yet
-    # A speed on its own asks for no readback of a value, so it is not kept as an open instruction: it is what
-    # this controller said last.
+    # A speed is what this controller said last, or the instruction still open.
     last = text or flight.last_said.get(station.key, "")
     if ifr.speed_said(last) and not expect.keys() & {"altitude", "heading"} and _airborne(raw):
         # The instruction was a speed, or the approach clearance with one: it is the speed the pilot cannot fly.

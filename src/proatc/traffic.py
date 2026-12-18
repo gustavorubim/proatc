@@ -310,3 +310,9 @@ def on_runway(raw: dict, airport: Airport, ident: str, real: bool | None = None)
 
 def miles_word(miles: float) -> str:
     return say.digits(max(1, math.ceil(miles)))
+
+
+def mile_final(miles: float) -> str:
+    """'a three mile final', and 'an eight mile final'."""
+    word = miles_word(miles)
+    return f"{'an' if word.startswith('eight') else 'a'} {word} mile final"
