@@ -31,13 +31,13 @@ These links always give the newest version. [All releases](https://github.com/gu
 - **Small airfields and circuits.** An IFR clearance and release from a field with no tower, an approach worked by the centre into one, IFR cancelled or picked up in the air, and circuits with the tower: extend downwind, orbit, short approach, taxi back.
 - **Review my flight.** After a flight, the app reads its own record of it and tells you in plain words what went wrong: a controller that went quiet, a hand-off far too early, a clearance that never came.
 - **Controllers who sound local.** Each controller keeps a voice of their own: British in the UK, American in the US, and with "Local accents" a French, Spanish, Portuguese, Italian, Indian, Japanese or Chinese accent in those countries.
-- **Free.** Voices and speech recognition run on your computer. Understanding what you said uses your own [OpenRouter](https://openrouter.ai) key (about a cent per flight) or a free local model.
+- **Free.** Voices and speech recognition run on your computer. Understanding what you said uses your own [OpenRouter](https://openrouter.ai) key (about a cent per flight), or a small model the app can download and run on your computer, free and with nothing sent out.
 
 ## Get started
 
 1. Download the file for your system from the table above and install it. The app is not signed, so the system warns the first time ([what to do](docs/install.md)).
 2. Open Pro ATC and wait for the first-time setup (a few minutes, about 3 GB).
-3. Click "Add OpenRouter key" and paste a key from [openrouter.ai/keys](https://openrouter.ai/keys).
+3. Click "Add OpenRouter key" and paste a key from [openrouter.ai/keys](https://openrouter.ai/keys), or choose the built-in model under Settings, Language model.
 4. Start X-Plane 12, load a flight, click a frequency in the app and hold right Ctrl to talk.
 
 Needs X-Plane 12.4 or newer. Works with SimBrief and Navigraph. No plugin to install.

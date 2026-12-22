@@ -50,7 +50,7 @@ Speech-to-text runs on an NVIDIA graphics card when one is present (about 0.3 s 
 uv run proatc setup-models
 ```
 
-Then copy `.env.example` to `.env` and paste your OpenRouter key. Without a key the calls to click work, and spoken and typed calls are not understood. With X-Plane closed and no key, the app reads your words back, which is enough to test the audio chain.
+Then copy `.env.example` to `.env` and paste your OpenRouter key. Without a key the calls to click, standard calls and exact readbacks work, and other spoken and typed calls are not understood. With X-Plane closed and no key, the app reads your words back, which is enough to test the audio chain.
 
 ## Commands
 
@@ -81,6 +81,9 @@ Most settings are changed in the app's settings screen and remembered in `settin
 - `src/proatc/radio.py`: station on the tuned frequency, controller briefing, ATIS broadcast thread
 - `src/proatc/stt.py`, `tts.py`, `radio_fx.py`, `audio_io.py`, `ptt.py`: audio chain
 - `src/proatc/llm.py`: OpenRouter or local-model client and the free-form controller prompt
+- `src/proatc/heard.py`: what a call says by its words alone: standard calls, readbacks, every value in it
+- `src/proatc/smallmodel.py`: reading a call with a small model on this computer
+- `src/proatc/builtin.py`: the built-in models: their download, and the server that runs them
 - `src/proatc/vfr.py`, `airspace.py`: visual flying, and control zones and restricted areas from the sim's airspace file
 - `src/proatc/voices.py`, `chatter.py`, `debrief.py`: a voice per controller, other aircraft on the frequency, the post-flight review
 - `src/proatc/traffic.py`, `realtraffic.py`, `fitting.py`: the sim's other aircraft, the real ones around from adsb.lol (off by default), and how a controller fits the flight in among aircraft that never give way

@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from functools import partial
 from multiprocessing import get_context
 
-from . import flown, ifr, restrictions, vfr
+from . import flown, heard, ifr, restrictions, vfr
 from . import phraseology as say
 from .airways import open_airways
 from .atis import Issue
@@ -347,7 +347,26 @@ def jet_descent_fpm(above_ft: float) -> float:
 # an aircraft needs, its stand) meet a heavy, a new narrowbody, a turboprop, a business jet and a light single. The
 # model aircraft flies the same whatever it says it is: only what the controllers are told changes.
 MIXED_AIRCRAFT = ("A20N", "B77W", "B38M", "AT76", "C25C", "C172")
+
+
 # Events by which a controller says the pilot did something wrong. A pilot that does as told should hear none.
+def misheard(expect: dict) -> list[tuple[str, object]]:
+    """Each item to read back with another value than was given: what the pilot said is then wrong."""
+    wrong: list[tuple[str, object]] = []
+    for key, value in expect.items():
+        if key in ("runway", "hold_short", "crossing"):
+            wrong.append((key, "17C" if "17C" not in str(value) else "05"))
+        elif key == "squawk":
+            wrong.append((key, "0000" if value != "0000" else "7777"))
+        elif key in ("altitude", "speed", "qnh", "frequency", "heading"):
+            step = {"altitude": 1000, "speed": 10, "heading": 10, "frequency": 0.025, "qnh": 0.01 if float(value) < 100 else 1}[
+                key
+            ]
+            changed = float(value) + step
+            wrong.append((key, f"{changed:.3f}" if isinstance(value, str) else changed))
+    return wrong
+
+
 COMPLAINTS = ("readback_missed", "readback_incomplete", "level_bust", "heading_not_flown", "off_route",
               "runway_incursion", "low_altitude", "restriction_missed")  # fmt: skip
 
@@ -529,6 +548,7 @@ class GateToGate:
         self.descents: list[tuple[str, float, float, float, float]] = []
         self.joined: tuple[float, float] | None = None  # (miles out, feet) where final was joined
         self.above_path_ft: float | None = None  # above a three degree path when cleared for the approach
+        self.spoken: set[tuple] = set()  # calls whose words have been read once (_said_aloud)
         self.high_said = 0  # "you appear well above the glide path"
         self.landed = False
         self.plane = self._parked_at_origin()
@@ -810,7 +830,32 @@ class GateToGate:
         for call in calls:
             if BAD_TEXT.search(call["text"].replace(f"{{{call.get('needs')}}}", "")):  # {fix}: filled in by the pilot
                 self.problem("a suggested call reads wrong", call["text"])
+        self._said_aloud(calls, station, raw)
         return {call["label"]: call for call in calls}
+
+    def _said_aloud(self, calls: list[dict], station, raw) -> None:
+        """What the words of these calls say by themselves (heard.py), when the pilot speaks them and does not click. They
+        may be too little, and are then left to a language model; they must not be taken for another call."""
+        names = {"callsign": self.engine._callsign(raw), "station": station.callsign}
+        question = any(call.get("answers") for call in calls)
+        for call in calls:
+            kind = (call.get("intent") or {}).get("intent")
+            if call.get("needs") or kind in (None, "readback") or (kind, call["label"], question) in self.spoken:
+                continue
+            self.spoken.add((kind, call["label"], question))
+            read = heard.plainly(call["text"], calls, question=question, known=[], **names)
+            if read is not None and read["intent"] != kind:
+                self.problem("a spoken call is taken for another", f"'{call['text']}': {read['intent']}, not {kind}")
+
+    def _read_aloud(self, text: str, reply, station, raw) -> None:
+        """A readback spoken: never taken for a right one when one item in it is wrong."""
+        names = {"callsign": self.engine._callsign(raw), "station": station.callsign}
+        read = heard.plainly(text, (), reply.text, reply.expect, known=[], **names)
+        if read is not None and read["intent"] != "readback":
+            self.problem("a spoken call is taken for another", f"'{text}': {read['intent']}, not a readback")
+        for key, wrong in misheard(reply.expect):
+            if heard.plainly(text, (), reply.text, {**reply.expect, key: wrong}, known=[], **names) is not None:
+                self.problem("a wrong readback is taken for a right one", f"{key} {wrong}: {text}")
 
     def _transmit(self, station, issue, raw, call: dict) -> None:
         self.note("pilot", call["text"])
@@ -847,6 +892,7 @@ class GateToGate:
             self.problem("no way forward", f"no 'Read back' offered for: {reply.text}", stop=True)
             return
         self.note("pilot", readback["text"])
+        self._read_aloud(readback["text"], reply, station, raw)
         answer = self.watch.handle(Intent.from_dict(readback["intent"]), station, issue, raw)
         if answer is not None and answer.text:
             self.note(station.callsign, answer.text)

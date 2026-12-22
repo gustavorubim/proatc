@@ -56,7 +56,7 @@ export function RadioBar({ store, send, viewKey, onFull, onExit, onKeyboard }: R
   const light = xplaneLight(engine)
   const tone = !ready || light.ok === 'wait' ? 'wait' : light.ok ? 'ok' : 'bad'
   const next = engine?.flight?.next_frequency
-  const needsKey = ready && engine?.status.provider !== 'local' && !engine?.status.has_key
+  const needsKey = ready && (engine?.status.provider ?? 'openrouter') === 'openrouter' && !engine?.status.has_key
   const back = `Back to the full window${viewKey ? ` (${viewKey})` : ''}`
   const activity = ACTIVITY_LABEL[store.activity]
 

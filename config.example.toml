@@ -57,7 +57,8 @@ real_traffic = false
 real_traffic_radius_nm = 40
 # real_traffic_file = "C:/somewhere/klax.jsonl"   # a feed saved with `proatc traffic record`, played instead
 
-# The language model on your own machine instead of OpenRouter (Ollama, LM Studio): under [llm] set
+# The language model on this computer instead of OpenRouter. The built-in ones are downloaded and switched on in the
+# app's settings. For a server of your own (Ollama, LM Studio), under [llm] set
 #   provider = "local"
 #   local_model = "llama3.1"
 #   local_url = "http://localhost:11434/v1/chat/completions"

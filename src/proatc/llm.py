@@ -7,6 +7,7 @@ From phase 3 the model only parses pilot intent and a rules engine decides clear
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
 import time
@@ -14,6 +15,7 @@ from contextlib import contextmanager
 
 import httpx
 
+from .builtin import FREE_SLOT
 from .config import Llm, safe_url
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -151,19 +153,43 @@ def check_key(key: str) -> tuple[bool | None, str]:
 
 
 class Controller:
-    def __init__(self, settings: Llm, api_key: str | None, usage: dict | None = None):
+    def __init__(self, settings: Llm, api_key: str | None, usage: dict | None = None, builtin: tuple[str, str] | None = None):
+        """`builtin`: the address and the key of the built-in model's server (builtin.py), when that is the one to ask."""
         self.settings = settings
-        self.local = settings.provider == "local"  # a model behind an OpenAI-compatible address: no key, no cost
+        self.builtin = builtin is not None
+        self.local = self.builtin or settings.provider == "local"  # on this computer or network: no OpenRouter key, no cost
+        self.url = builtin[0] if builtin else settings.local_url
         # Running totals for this session, as OpenRouter reports them with each answer.
         self.usage = usage if usage is not None else {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0}
         headers = {} if self.local else {"Authorization": f"Bearer {api_key}", "X-Title": "Pro ATC"}
-        self.client = httpx.Client(timeout=60 if self.local else 30, headers=headers)
+        if builtin:
+            headers = {"Authorization": f"Bearer {builtin[1]}"}
+        # The built-in one is on this computer: a proxy set for the network has nothing to do with it.
+        self.client = httpx.Client(timeout=60 if self.local else 30, headers=headers, trust_env=not self.builtin)
         self.histories: dict[str, list[dict]] = {}
+        self.formless = False  # whether the local server has refused an answer's form
 
     def complete(
-        self, system: str, user: str, history: list[dict] | None = None, max_tokens: int | None = None, temperature: float = 0.3
+        self,
+        system: str,
+        user: str,
+        history: list[dict] | None = None,
+        max_tokens: int | None = None,
+        temperature: float = 0.3,
+        answer: dict | None = None,
     ) -> str:
-        """One chat completion, with retries and fallback models."""
+        """One chat completion, with retries and fallback models. `answer`: what else is sent to a model on this
+        computer to hold its answer to a form."""
+        return self._ask(system, user, history, max_tokens, temperature, answer)[0]
+
+    def pick(self, system: str, user: str, answer: dict, max_tokens: int) -> tuple[str, float]:
+        """One short answer of the built-in model, and how sure it was of it: how likely it held those words, from 0 to 1,
+        before it was held to the form."""
+        text, choice = self._ask(system, user, None, max_tokens, 0, {**answer, "logprobs": True, "top_logprobs": 1})
+        told = (choice.get("logprobs") or {}).get("content") or []
+        return text, math.exp(sum(float(token.get("logprob") or 0.0) for token in told)) if told else 1.0
+
+    def _ask(self, system, user, history, max_tokens, temperature, answer) -> tuple[str, dict]:
         body = {
             # OpenRouter tries these in order when a provider is rate-limited or down.
             "models": [self.settings.model, *self.settings.fallback_models],
@@ -176,14 +202,22 @@ class Controller:
         }
         url, name = URL, "OpenRouter"
         if self.local:
-            url, name = self.settings.local_url, "The local model"
+            url, name = self.url, "The built-in language model" if self.builtin else "The local model"
             body = {"model": self.settings.local_model, "messages": body["messages"], "max_tokens": body["max_tokens"],
                     "temperature": temperature, "stream": False}  # fmt: skip
+            if self.builtin:
+                body["id_slot"] = FREE_SLOT  # unless `answer` names another: a long text does not push out the short ones
+            if answer and not self.formless:
+                body.update(answer)
         until = getattr(_call, "until", None) or time.monotonic() + (LOCAL_LIMIT_S if self.local else LIMIT_S)
         for attempt in range(3):
             try:
                 response = _within(until - time.monotonic(), lambda: self.client.post(url, json=body))
             except httpx.HTTPError as error:
+                if self.builtin:
+                    raise LlmError(
+                        "The built-in language model did not answer. It is started again if it has stopped."
+                    ) from error
                 if self.local:
                     # The address may carry a password or a token: errors are shown, logged and reported without it.
                     shown = safe_url(url)
@@ -192,6 +226,9 @@ class Controller:
                         f"({str(error).replace(url, shown)})"
                     ) from error
                 raise LlmError(f"OpenRouter request failed: {error}") from error
+            if self.local and response.status_code in (400, 422) and body.pop("response_format", None):
+                self.formless = True  # a server that knows no schemas: the answer is read as it comes
+                continue
             if response.status_code not in (429, 502, 503) or attempt == 2:
                 break
             time.sleep(min(0.6 * (attempt + 1), max(until - time.monotonic(), 0.0)))
@@ -203,7 +240,7 @@ class Controller:
         text = (choice["message"]["content"] or "").strip()
         if not text:
             raise LlmError(f"The model returned no text (finish reason: {choice.get('finish_reason')}).")
-        return text
+        return text, choice
 
     def _count(self, used: dict) -> None:
         self.usage["calls"] += 1
