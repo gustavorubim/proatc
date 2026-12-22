@@ -8,6 +8,7 @@ import { CallsignForm } from './CallsignForm'
 import { FlightStrip } from './FlightStrip'
 import { FolderDialog } from './FolderDialog'
 import { KeyDialog } from './KeyDialog'
+import { builtinLight } from './LanguageModel'
 import { controllers, formatLevel, KIND_LABEL, type Layout, rememberLayout, savedLayout } from './layout'
 import { downloadMb } from './loading'
 import { PlanCycle, PlanWarning } from './PlanAirac'
@@ -909,6 +910,8 @@ export function App() {
             <Pill {...xplaneLight(engine)} />
             {engine?.status.provider === 'local' ? (
               <Pill ok label="Local model" detail={engine.status.model} />
+            ) : engine?.status.provider === 'builtin' ? (
+              <Pill {...builtinLight(engine)} />
             ) : (
               inApp && (
                 <button className="pill-button" onClick={() => setKeyOpen(true)}>

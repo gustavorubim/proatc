@@ -1,20 +1,9 @@
-import { useState } from 'react'
 import type { Command, ComputerCheck, Datalink, EngineState, SoundCheckEvent } from '../../shared/protocol'
+import { LanguageModel } from './LanguageModel'
 import { type Layout, LAYOUTS } from './layout'
+import { Row, Toggle } from './Row'
 
 type Send = (command: Command) => void
-
-function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <div className="setting">
-      <div>
-        <div className="setting-label">{label}</div>
-        {hint && <div className="setting-hint">{hint}</div>}
-      </div>
-      <div className="setting-control">{children}</div>
-    </div>
-  )
-}
 
 /** Said under a device that is chosen and not there. */
 export function missing(chosen: string | null, devices: { name: string }[]): string | undefined {
@@ -47,20 +36,6 @@ export function DeviceChoice({
       ))}
       {chosen && !names.includes(chosen) && <option value={chosen}>{chosen}</option>}
     </select>
-  )
-}
-
-function Toggle({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      className={on ? 'toggle on' : 'toggle'}
-      role="switch"
-      aria-checked={on}
-      onClick={() => onChange(!on)}
-    >
-      <span />
-    </button>
   )
 }
 
@@ -286,10 +261,6 @@ export function SettingsDialog({
   onLayout: (layout: Layout) => void
 }) {
   const { values, options, capturing } = engine.settings
-  const [model, setModel] = useState(values.llm.model)
-  const [localModel, setLocalModel] = useState(values.llm.local_model)
-  const [localUrl, setLocalUrl] = useState(values.llm.local_url)
-  const local = values.llm.provider === 'local'
   const remote = engine.remote
   const change = (section: string, key: string, value: unknown): void =>
     send({ cmd: 'settings', changes: { [section]: { [key]: value } } })
@@ -530,62 +501,7 @@ export function SettingsDialog({
           </Row>
 
           <h3>Language model</h3>
-          {inApp && (
-            <Row
-              label="Where the model runs"
-              hint={
-                local
-                  ? 'On this computer or network, through Ollama or LM Studio: no key, no cost'
-                  : 'OpenRouter, with your own key'
-              }
-            >
-              <select value={values.llm.provider} onChange={(e) => change('llm', 'provider', e.target.value)}>
-                <option value="openrouter">OpenRouter</option>
-                <option value="local">Local model</option>
-              </select>
-            </Row>
-          )}
-          {inApp && local && (
-            <>
-              <Row label="Local model" hint="As the local server names it, for example llama3.1 or qwen2.5:7b">
-                <input
-                  value={localModel}
-                  spellCheck={false}
-                  onChange={(e) => setLocalModel(e.target.value)}
-                  onBlur={() =>
-                    localModel.trim() &&
-                    localModel !== values.llm.local_model &&
-                    change('llm', 'local_model', localModel.trim())
-                  }
-                />
-              </Row>
-              <Row label="Address" hint="An OpenAI-compatible chat address">
-                <input
-                  value={localUrl}
-                  spellCheck={false}
-                  onChange={(e) => setLocalUrl(e.target.value)}
-                  onBlur={() =>
-                    localUrl.trim() && localUrl !== values.llm.local_url && change('llm', 'local_url', localUrl.trim())
-                  }
-                />
-              </Row>
-            </>
-          )}
-          {inApp && !local && (
-            <>
-              <Row label="OpenRouter model" hint="Used to understand what you say">
-                <input
-                  value={model}
-                  spellCheck={false}
-                  onChange={(e) => setModel(e.target.value)}
-                  onBlur={() => model.trim() && model !== values.llm.model && change('llm', 'model', model.trim())}
-                />
-              </Row>
-              <Row label="OpenRouter key" hint={engine.status.has_key ? 'A key is saved' : 'No key yet'}>
-                <button onClick={onKey}>{engine.status.has_key ? 'Replace…' : 'Add…'}</button>
-              </Row>
-            </>
-          )}
+          {inApp && <LanguageModel engine={engine} send={send} onKey={onKey} />}
           <Row
             label="Spent this session"
             hint={`${cost.calls} requests · ${(cost.prompt_tokens + cost.completion_tokens).toLocaleString('en-US')} tokens`}

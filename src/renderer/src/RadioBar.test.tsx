@@ -118,5 +118,8 @@ describe('the radio bar', () => {
   it('says that the key is missing', () => {
     expect(draw(heard(state({ status: { sim: true, has_key: false } })))).toContain('Add OpenRouter key')
     expect(draw(heard(state({ status: { sim: true, has_key: false, provider: 'local' } })))).not.toContain('OpenRouter')
+    expect(draw(heard(state({ status: { sim: true, has_key: false, provider: 'builtin' } })))).not.toContain(
+      'OpenRouter'
+    )
   })
 })

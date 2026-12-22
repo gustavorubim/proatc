@@ -6,6 +6,9 @@ import argparse
 import json
 import sys
 import time
+from contextlib import contextmanager
+
+from .config import BUILTIN_MODELS
 
 
 def cmd_check(config) -> int:
@@ -636,6 +639,33 @@ def cmd_traffic(config, args) -> int:
     return 0
 
 
+@contextmanager
+def language_model(config, builtin: str = ""):
+    """The language model of the settings, or a built-in one by its name, for a benchmark; None when there is none."""
+    from .builtin import Builtin
+    from .config import openrouter_key
+    from .llm import Controller
+
+    key, server = openrouter_key(), None
+    if builtin or config.llm.provider == "builtin":
+        server = Builtin()
+        server.use(builtin or config.llm.builtin_model, config.llm.builtin_graphics)
+        while server.state == "starting":
+            time.sleep(0.1)
+    try:
+        if server:
+            address = server.address()
+            model = Controller(config.llm, None, None, address) if address else None
+        else:
+            model = Controller(config.llm, key) if key or config.llm.provider == "local" else None
+        if model is None:
+            print(server.note or "This model has not been downloaded." if server else "No language model: nothing to measure.")
+        yield model
+    finally:
+        if server:
+            server.close()
+
+
 def main() -> int:
     from .config import load_config
     from .tts import ModelsMissing
@@ -688,7 +718,11 @@ def main() -> int:
     sub.add_parser(
         "bench-off-script", help="measure how off-script calls are understood, with the second reading (uses the model)"
     )
-    sub.add_parser("bench-intents", help="measure how well the language model understands a fixed set of calls (uses the model)")
+    intents = sub.add_parser(
+        "bench-intents", help="measure how well the language model understands fixed sets of calls (uses the model)"
+    )
+    intents.add_argument("--set", choices=("ordinary", "own-words", "held-out"), help="only this set of calls")
+    intents.add_argument("--builtin", metavar="MODEL", choices=BUILTIN_MODELS, help="a built-in model, downloaded in the app")
     real_check = sub.add_parser(
         "bench-real", help="fly given city pairs and set the engine's flights beside real ones (needs a file of your own)"
     )
@@ -810,26 +844,17 @@ def main() -> int:
             return 0
         if args.command == "bench-off-script":
             from .bench import bench_off_script
-            from .config import openrouter_key
-            from .llm import Controller
 
-            key = openrouter_key()
-            if not key and config.llm.provider != "local":
-                print("No OpenRouter key and no local model: nothing to measure.")
-                return 1
-            counts = bench_off_script(Controller(config.llm, key))
-            return 1 if counts["wrong_act"] else 0
+            with language_model(config) as model:
+                return 1 if model is None or bench_off_script(model)["wrong_act"] else 0
         if args.command == "bench-intents":
-            from .bench import bench_intents
-            from .config import openrouter_key
-            from .llm import Controller
+            from .bench import SETS, bench_intents
 
-            key = openrouter_key()
-            if not key and config.llm.provider != "local":
-                print("No OpenRouter key and no local model: nothing to measure.")
-                return 1
-            right, total, _ = bench_intents(Controller(config.llm, key))
-            return 0 if right >= total * 0.9 else 1
+            with language_model(config, args.builtin) as model:
+                if model is None:
+                    return 1
+                found = [bench_intents(model, rows=rows, name=name) for name, rows in SETS.items() if name in (args.set or name)]
+                return 0 if all(right >= total * 0.9 for right, total, _ in found) else 1
         if args.command == "verify-flights":
             return cmd_verify_flights(
                 config, args.flights, args.show, args.full, args.mistakes, args.unusual, args.alone, args.seed, args.asks, args.stream, args.stars,

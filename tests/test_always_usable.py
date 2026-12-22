@@ -326,7 +326,7 @@ def test_a_call_nobody_read_is_asked_for_again_and_changes_nothing(tmp_path):
     before = json.dumps(engine.summary(), default=str)
     tts, player = FakeTts(), FakePlayer()
     call = Keyed(khz=132555, audio=np.full(16000, 0.2, dtype=np.float32), recording=True, ended_at=time.perf_counter())
-    voice_loop._exchange(Config(), FakeBridge(state), db, voice_loop.AtisBook(), FakeStt("ready for departure"), tts, Silent(),
+    voice_loop._exchange(Config(), FakeBridge(state), db, voice_loop.AtisBook(), FakeStt("we are all set to leave you"), tts, Silent(),
                          player, FakePtt(), call, engine, Parser(), events.append)  # fmt: skip
     kinds = [event["type"] for event in events]
     assert kinds[:4] == ["pilot", "error", "atc", "coach"]

@@ -23,7 +23,8 @@ MODELS_DIR = PROJECT_DIR / "models"
 HOLDING = ("never", "sometimes", "always")
 COPILOT = ("off", "readbacks", "full")
 CHATTER = ("off", "some", "busy")
-PROVIDERS = ("openrouter", "local")
+PROVIDERS = ("openrouter", "builtin", "local")
+BUILTIN_MODELS = ("gemma-4-e2b", "nanbeige-4.3-3b", "qwen-3.5-2b")  # what they are: builtin.py
 
 
 @dataclass
@@ -65,11 +66,14 @@ class Llm:
     model: str = "anthropic/claude-haiku-5.5"
     fallback_models: list[str] = field(default_factory=lambda: ["google/gemini-2.5-flash-lite"])
     max_tokens: int = 200
-    # "openrouter" (your key, any model) or "local": a model on this machine or network behind an
-    # OpenAI-compatible address, such as Ollama or LM Studio. No key, no cost, nothing leaves the machine.
+    # "openrouter" (your key, any model); "builtin": a small model the app downloads and runs itself; or "local": a
+    # model on this machine or network behind an OpenAI-compatible address, such as Ollama or LM Studio. The last two
+    # need no key and cost nothing, and nothing leaves the machine.
     provider: str = "openrouter"
     local_url: str = "http://localhost:11434/v1/chat/completions"
     local_model: str = "llama3.1"
+    builtin_model: str = ""  # one of BUILTIN_MODELS, once it is downloaded
+    builtin_graphics: bool = False  # run it on the graphics card: faster, with memory the sim may want
 
 
 @dataclass
@@ -161,7 +165,14 @@ EDITABLE: dict[str, dict[str, object]] = {
         "local_accents": bool,
         "threads": int,
     },  # fmt: skip
-    "llm": {"model": str, "provider": PROVIDERS, "local_url": str, "local_model": str},
+    "llm": {
+        "model": str,
+        "provider": PROVIDERS,
+        "local_url": str,
+        "local_model": str,
+        "builtin_model": BUILTIN_MODELS,
+        "builtin_graphics": bool,
+    },  # fmt: skip
     "radio": {"enabled": bool},
     "atc": {
         "holding": HOLDING,

@@ -22,12 +22,13 @@ from pathlib import Path
 
 import numpy as np
 
-from . import airac, audio_io, flightreview, phrasing, questions, realtraffic, resolver, soundcheck, system_check
+from . import airac, audio_io, flightreview, heard, phrasing, questions, realtraffic, resolver, soundcheck, system_check
 from . import report as problem_report
 from .airspace import open_airspace
 from .airways import open_airways
 from .atis import AtisBook, forget_observed, real_summary
 from .audio_io import MIC_RATE, Player, Recorder
+from .builtin import Builtin
 from .centers import CenterIndex
 from .clock import REAL, Clock
 from .config import (
@@ -51,7 +52,7 @@ from .engine import Engine
 from .events import Emit, console
 from .flightlog import WITH_CONTEXT, FlightLog
 from .health import check, for_app
-from .intents import Intent, IntentParser
+from .intents import Intent, IntentParser, _clean, in_words
 from .joystick import JoystickButtons
 from .llm import Controller, LlmError, one_call
 from .metar import MetarStore
@@ -63,6 +64,7 @@ from .ptt import PushToTalk
 from .radio import AtisBroadcaster, SecondRadio, SimClock, briefing, current_station, observe, station_voice, transmit
 from .replay import load as load_log
 from .replay import snapshot
+from .smallmodel import ENOUGH, SmallParser
 from .startup import Startup
 from .stt import SpeechToText
 from .stt import fetch as fetch_speech_model
@@ -70,8 +72,8 @@ from .tts import TextToSpeech, download_models, models_present
 from .xpbridge import SimUnavailable, XPBridge, describe, magnetic_variation, same_channel, transmit_radio, tuned_khz
 
 log = logging.getLogger(__name__)
-NO_MODEL = "Without a language model spoken and typed calls are not understood. The calls to click work."
-ADD_KEY = "Add an OpenRouter key under Settings, Language model."
+NO_MODEL = "Without a language model only standard calls and exact readbacks are understood. The calls to click work."
+ADD_KEY = "Add an OpenRouter key or a model on this computer under Settings, Language model."
 MAX_TRANSMISSION_S = 90  # the longest a transmission records: a full clearance readback takes about twenty
 
 MIN_SECONDS = 0.4
@@ -159,6 +161,10 @@ class Session:
         self.busy = threading.Event()
         self.ready = False
         self.controller = self.parser = None
+        self.builtin = Builtin(changed=self._builtin_changed, tell=lambda kind, text: self.emit({"type": kind, "text": text}))
+        self._histories: dict[str, list[dict]] = {}  # what was said with each station, for the language model
+        self._builtin_seen: tuple[str, str] | None = None  # its address, as last connected to
+        self.model_test: dict | None = None  # how the user's own local model did with a few calls (smallmodel.QUICK_TEST)
         self.download_models = False  # the desktop app fetches missing voice files itself
         self.ask_folder = False  # and asks for the X-Plane folder when it is not found
         self._folder_given = threading.Event()
@@ -347,7 +353,7 @@ class Session:
         startup.step("sim")
 
         self.set_key(openrouter_key())
-        if not self.controller:
+        if not self.controller and self.builtin.state != "starting":
             emit({"type": "info", "text": f"{NO_MODEL} {ADD_KEY}"})
 
         self.bridge = XPBridge(config.sim.host, config.sim.port)
@@ -507,9 +513,67 @@ class Session:
 
     def set_key(self, key: str | None) -> None:
         """Use this OpenRouter key from now on (None: only the calls to click work). A local model needs no key."""
-        usable = key or self.config.llm.provider == "local"
-        self.controller = Controller(self.config.llm, key, self.usage) if usable else None
-        self.parser = IntentParser(self.controller) if self.controller else None
+        llm = self.config.llm
+        if llm.provider == "builtin":
+            self.builtin.use(llm.builtin_model, llm.builtin_graphics)
+        else:
+            self.builtin.stop()
+        self._connect(key)
+
+    def _connect(self, key: str | None) -> None:
+        """Have calls read by the model that is set, if it can be asked now."""
+        llm = self.config.llm
+        builtin, usable = None, key or llm.provider == "local"
+        if llm.provider == "builtin":
+            builtin = self.builtin.address()
+            usable = builtin is not None
+        self._builtin_seen = builtin
+        controller = Controller(llm, key, self.usage, builtin) if usable else None
+        if controller is not None:
+            controller.histories = self._histories  # the same conversations, whoever reads them
+        parser = None
+        if controller is not None:
+            parser = SmallParser(controller) if controller.local else IntentParser(controller)
+        self.controller, self.parser = controller, parser
+        self.model_test = None
+        if parser is not None and controller.local:
+            threading.Thread(target=self._try_model, args=(parser,), name="model-test", daemon=True).start()
+
+    def _try_model(self, parser: SmallParser) -> None:
+        """Get a model on this computer ready for its first call; one the user chose is also tried with a few calls."""
+        try:
+            parser.warm()
+            if parser.controller.builtin or self.parser is not parser:
+                return  # those on the list have been measured
+            right, of = parser.test()
+        except LlmError as error:
+            if self.parser is parser and not parser.controller.builtin:
+                self.model_test = {"right": 0, "of": 0, "enough": False, "error": str(error)}
+            return
+        if self.parser is parser:
+            self.model_test = {"right": right, "of": of, "enough": right >= of * ENOUGH, "error": ""}
+
+    def _builtin_changed(self) -> None:
+        """The built-in model's server is ready, is being started again, or has failed; or a download went on."""
+        if self.config.llm.provider == "builtin" and self.builtin.address() != self._builtin_seen:
+            self._connect(None)
+
+    def builtin_model(self, do: str, model: str) -> None:
+        """What was asked of the built-in language models in the app. One that is not here yet is downloaded, and is used
+        from when it is; until then things stay as they are."""
+        if do == "use":
+            self.builtin.install(
+                model, lambda found: self.apply_settings({"llm": {"provider": "builtin", "builtin_model": found.key}})
+            )
+        elif do == "cancel":
+            self.builtin.cancel()
+        elif do == "remove":
+            in_use = self.config.llm.provider == "builtin" and self.config.llm.builtin_model == model
+            if in_use:
+                self.apply_settings({"llm": {"provider": "openrouter"}})
+            self.builtin.remove(model)
+        else:
+            raise ValueError("Unknown request for the built-in language model.")
 
     # ---- settings -----------------------------------------------------------
 
@@ -518,7 +582,7 @@ class Session:
         cleaned = validate(changes)
         _apply(self.config, cleaned)
         save_overrides(cleaned)
-        if {"provider", "local_url", "local_model"} & set(cleaned.get("llm", {})):
+        if {"provider", "local_url", "local_model", "builtin_model", "builtin_graphics"} & set(cleaned.get("llm", {})):
             self.set_key(openrouter_key())
         if not self.ready:
             return
@@ -1170,6 +1234,7 @@ class Session:
         self.emit({"type": "coach", "text": answer})
 
     def close(self) -> None:
+        self.builtin.close()
         if not self.ready:
             return
         self.broadcaster.stop()
@@ -1338,7 +1403,7 @@ def _respond(transcript, source, intent, started, config, bridge, db, book, tts,
     emit({"type": "pilot", "text": transcript, "source": source})
     unread = False
     try:
-        with one_call(local=config.llm.provider == "local"):
+        with one_call(local=config.llm.provider != "openrouter"):
             answer = _answer(transcript, intent, context, station_key, station, issue, raw, controller, engine, parser, emit)
     except LlmError as error:
         emit({"type": "error", "text": str(error)})
@@ -1400,23 +1465,57 @@ def _second_reading(transcript, station_key, station, issue, raw, controller, en
     return engine.handle(reading.intent, station, issue, raw, magnetic_variation(raw))
 
 
+def _read(transcript, station_key, station, issue, raw, controller, engine, parser) -> tuple[Intent | None, str]:
+    """What the pilot meant, and who told: "words" when the words of the call are enough, else "model". None when they are
+    not and there is no model."""
+    flight, known = engine.flight, known_names(engine)
+    try:
+        offers = engine.suggestions(station, issue, raw)
+    except Exception:  # a help, not a condition
+        log.exception("could not list the calls that fit, to read one against")
+        offers = []
+    waiting = engine.waiting_on(station, raw)
+    said = flight.pending.text if waiting else flight.last_said.get(station_key, "")
+    question = any(offer.get("answers") for offer in offers)
+    names = {"callsign": engine._callsign(raw), "station": station.callsign}
+    data = heard.plainly(
+        transcript, offers, said, flight.pending.expect if waiting else None, known=known, question=question, **names
+    )
+    if data is None and parser is None:
+        kind = heard.likely(transcript, said, waiting, question, **names)
+        data = heard.with_values(kind, transcript, said, known, **names) if kind else None
+    if data is not None:
+        return in_words(_clean(data), transcript), "words"
+    if parser is None:
+        return None, ""
+    if getattr(parser, "small", False):
+        return parser.parse(transcript, said, known, on_ground=bool(raw.get("on_ground", True)), offers=offers,
+                            question=said if question else "", waiting=waiting, **names), "model"  # fmt: skip
+    # The first reading is given the situation too: what the flight is doing, the controller's open question,
+    # the last few exchanges. "We'll head back" after a mayday is a return, not a request for vectors.
+    history = controller.histories.get(station_key, []) if controller is not None else []
+    try:
+        about = resolver.brief(resolver.situation(engine, station, issue, raw, history))
+    except Exception:  # the context is a help, not a condition: the call is still read without it
+        log.exception("could not describe the situation for the first reading")
+        about = ""
+    intent = parser.parse(transcript, flight.last_said.get(station_key, ""), known, about)
+    if intent.intent == "radio_check" and not heard.sounds_like("radio_check", transcript):
+        intent = Intent("other")  # what a model says that does not know: "read you five" is no answer to a request
+    return intent, "model"
+
+
 def _answer(transcript, intent, context, station_key, station, issue, raw, controller, engine, parser, emit: Emit) -> str:
     """The controller's words: from the rules engine when it covers the request, else a free-form reply."""
     # A clicked call carries its own intent: it needs no language model at all.
-    if station and engine and (intent is not None or parser):
-        if intent is None:
-            # The first reading is given the situation too: what the flight is doing, the controller's open question,
-            # the last few exchanges. "We'll head back" after a mayday is a return, not a request for vectors.
-            history = controller.histories.get(station_key, []) if controller is not None else []
-            try:
-                about = resolver.brief(resolver.situation(engine, station, issue, raw, history))
-            except Exception:  # the context is a help, not a condition: the call is still read without it
-                log.exception("could not describe the situation for the first reading")
-                about = ""
-            intent = parser.parse(transcript, engine.flight.last_said.get(station_key, ""), known_names(engine), about)
-        emit({"type": "understood", "intent": intent.intent, "fields": _fields(intent)})
+    read_by, builtin = "", getattr(controller, "builtin", False)
+    if station and engine and intent is None:
+        intent, read_by = _read(transcript, station_key, station, issue, raw, controller, engine, parser)
+    if station and engine and intent is not None:
+        understood = {"type": "understood", "intent": intent.intent, "fields": _fields(intent)}
+        emit({**understood, "by": read_by} if read_by else understood)
         reply = engine.handle(intent, station, issue, raw, magnetic_variation(raw))
-        if reply is None and intent.intent == "other" and controller is not None:
+        if reply is None and intent.intent == "other" and controller is not None and not builtin:
             reply = _second_reading(transcript, station_key, station, issue, raw, controller, engine, emit)
         engine.flight.last_note = reply.note if reply is not None else ""
         engine.flight.last_event = reply.event if reply is not None else ""
@@ -1433,11 +1532,12 @@ def _answer(transcript, intent, context, station_key, station, issue, raw, contr
     if station and engine:
         # The rules engine has no answer. The model may inform or decline; it may not clear or instruct,
         # because nothing it says would be known to the engine or checked against the airport's data.
-        text = controller.reply(transcript, context, station_key, inform_only=True)
+        # The built-in one is too small for that: it reads calls and says nothing of its own.
+        text = "" if builtin else controller.reply(transcript, context, station_key, inform_only=True)
         context["fallback"] = True  # set after the model has read the context: it is for the journal
         # A controller without an instruction to give is a dead end for the pilot: say what would work here.
         calls = what_to_say(engine.suggestions(station, issue, raw))
         if calls:
             context["way_out"] = calls[0]["text"].replace("{destination}", "your destination")
-        return text if informational(text) else f"{engine._callsign(raw)}, unable, say again your request"
+        return text if text and informational(text) else f"{engine._callsign(raw)}, unable, say again your request"
     return controller.reply(transcript, context, station_key)

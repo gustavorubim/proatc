@@ -4,7 +4,19 @@ Download the file for your system from the [latest release](https://github.com/g
 
 On every system, the first start downloads Python, the speech libraries and the speech models: several minutes and about 3 GB of disk. The window says how much is being downloaded.
 
-Click "Add OpenRouter key" and paste a key from [openrouter.ai/keys](https://openrouter.ai/keys). The key is tested with OpenRouter when it is saved, and one it does not know is refused. Without a key the calls to click work and spoken and typed calls are not understood; the window says so.
+Click "Add OpenRouter key" and paste a key from [openrouter.ai/keys](https://openrouter.ai/keys). The key is tested with OpenRouter when it is saved, and one it does not know is refused. Without a key the calls to click, standard calls and exact readbacks work, and other spoken and typed calls are not understood; the window says so.
+
+### Without a key: the built-in model
+
+Under Settings, Language model, choose "Built-in model". Nothing is downloaded until "Download and use" is pressed on one of the three. The app then fetches the model and the program that runs it ([llama.cpp](https://github.com/ggml-org/llama.cpp)), checks both against their published checksums, and starts to use the model when it is ready. It runs on four processor cores, or on the graphics card if you switch that on. Nothing you say leaves the computer. "Remove" deletes it again.
+
+| Model | Download | Memory | A call, four cores | Understood, of 60 in unusual wording | Asked again | Taken for something else |
+|---|---|---|---|---|---|---|
+| Gemma 4 E2B (recommended) | 3.1 GB | 3.1 GB | 0.3 s | 44 | 7 | 9 |
+| Nanbeige 4.3 3B | 2.8 GB | 6.0 GB | 1.4 s | 35 | 10 | 15 |
+| Qwen 3.5 2B | 1.3 GB | 2.3 GB | 0.3 s | 32 | 22 | 6 |
+
+Standard calls, exact readbacks and the calls to click need no model, so they work the same with all three. A model from OpenRouter still understands free wording best.
 
 ## Windows 10 or 11
 

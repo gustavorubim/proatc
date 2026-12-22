@@ -18,7 +18,9 @@ import re
 import time
 from dataclasses import dataclass
 
-from .intents import Intent, IntentParser
+from . import heard
+from .intents import IntentParser, _clean
+from .smallmodel import SmallParser
 
 # ---- speech -------------------------------------------------------------------
 
@@ -246,12 +248,162 @@ UNDERSTOOD = (
 )  # fmt: skip
 
 
-def bench_intents(controller, report=print) -> tuple[int, int, list[str]]:
+# Calls written after the small models' examples (smallmodel.EXAMPLES), which were then improved with what went wrong here.
+# What a model scores with HELD_OUT below is the honest figure: those were never used for anything but the final score. Whether each is made on the ground is known, as in the app.
+FRESH = (
+    (True, "Boston Delivery, Speedbird 123 at gate 12, we'd like our clearance to Chicago with Delta", "", {"intent": "request_clearance"}),
+    (True, "looking for a VFR departure heading west please", "", {"intent": "request_clearance", "flight_rules": "VFR", "compass": "west"}),
+    (True, "we're all buttoned up, ready to push and fire up the engines", "", {"intent": "request_pushback"}),
+    (True, "request engine start", "", {"intent": "request_pushback"}),
+    (True, "Speedbird 123 ready to roll out to the runway, request taxi", "", {"intent": "request_taxi"}),
+    (True, "could we get taxi to the gate", "", {"intent": "request_taxi"}),
+    (True, "I think we took a wrong turn, can you guide us to the runway", "", {"intent": "request_progressive"}),
+    (True, "approaching runway one eight, can we cross", "", {"intent": "request_crossing", "runway": "18"}),
+    (True, "number one at the hold runway three three left, ready to go", "", {"intent": "ready_for_departure", "runway": "33L"}),
+    (True, "we need another five minutes before we can push", "", {"intent": "request_delay"}),
+    (True, "we have to go back to the gate, a passenger wants to get off", "", {"intent": "request_return"}),
+    (True, "Speedbird 123 is off the runway at Charlie", "", {"intent": "runway_vacated"}),
+    (True, "taxi via alfa and bravo, hold short of runway two two right", "Speedbird one two three, taxi via Alfa, Bravo, hold short runway two two right", {"intent": "readback", "runway": "22R"}),
+    (True, "squawking 2 7 4 1 and cleared to Denver", "Speedbird one two three, cleared to Denver, squawk two seven four one", {"intent": "readback", "squawk": "2741"}),
+    (True, "line up and wait one six left", "Speedbird one two three, runway one six left, line up and wait", {"intent": "readback", "runway": "16L"}),
+    (True, "could we use the other runway, one three would suit us better", "", {"intent": "request_runway", "runway": "13"}),
+    (True, "what's the surface wind right now", "", {"intent": "request_weather"}),
+    (True, "which taxiway did you want us on", "", {"intent": "request_information"}),
+    (True, "how are you hearing us", "", {"intent": "radio_check"}),
+    (True, "roger that", "Speedbird one two three, hold position", {"intent": "readback"}),
+    (False, "Seattle Center, Speedbird 123, level at three five zero", "", {"intent": "check_in"}),
+    (False, "good evening, Speedbird 123 with you out of one one thousand for one seven thousand", "", {"intent": "check_in", "altitude": 17000}),
+    (False, "any chance of three nine zero", "", {"intent": "request_climb"}),
+    (False, "we'd like to climb to flight level four zero zero", "", {"intent": "request_climb", "altitude": 40000}),
+    (False, "ready to start down when you are", "", {"intent": "request_descent"}),
+    (False, "could we have lower, say one two thousand", "", {"intent": "request_descent", "altitude": 12000}),
+    (False, "can you clear us straight to inpip", "", {"intent": "request_direct", "fix": "INPIP"}),
+    (False, "there's a big build up ahead, we need to go right about ten miles", "", {"intent": "request_deviation", "direction": "right"}),
+    (False, "we're past the weather, back on our own navigation", "", {"intent": "clear_of_weather"}),
+    (False, "is it alright if we keep our speed up", "", {"intent": "request_speed"}),
+    (False, "we'd like to come back to two two zero knots", "", {"intent": "request_speed", "speed": 220}),
+    (False, "we'd like to take a few turns in the hold while we run a checklist", "", {"intent": "request_hold"}),
+    (False, "we've finished our checklist and can leave the hold", "Speedbird one two three, hold at Inpip, advise ready for the approach", {"intent": "cancel_hold"}),
+    (False, "could we shoot the VOR approach today", "", {"intent": "request_approach", "approach": "VOR"}),
+    (False, "runway's in sight", "", {"intent": "request_visual"}),
+    (False, "we're on the localizer two five left", "", {"intent": "established", "runway": "25L"}),
+    (False, "fully established on the ILS", "Speedbird one two three, report established", {"intent": "established"}),
+    (False, "turning base for two seven", "", {"intent": "position_report", "position": "base", "runway": "27"}),
+    (False, "on short final, are we clear to land", "", {"intent": "position_report", "position": "final"}),
+    (False, "we're going around, unstable", "", {"intent": "going_around"}),
+    (False, "we want to change our destination to Glasgow", "", {"intent": "request_diversion"}),
+    (False, "what's the closest airport, we need to divert", "", {"intent": "request_diversion", "destination": "nearest"}),
+    (False, "Cessna 123AB, ten miles north east, planning to land with information Hotel", "", {"intent": "inbound", "compass": "north east", "atis": "H"}),
+    (False, "we'd like to stay in the circuit for a few landings", "", {"intent": "request_circuits"}),
+    (False, "next one will be a touch and go", "", {"intent": "request_touch_and_go"}),
+    (False, "request to cross your zone at two thousand feet", "", {"intent": "request_transit", "altitude": 2000}),
+    (False, "can we get flight following to Tampa", "", {"intent": "request_flight_following"}),
+    (False, "we don't need radar service anymore", "", {"intent": "cancel_flight_following"}),
+    (False, "we'd like to cancel our instrument plan and carry on visually", "", {"intent": "cancel_ifr"}),
+    (False, "mayday mayday, we have a fire in the cabin", "", {"intent": "mayday"}),
+    (False, "the smoke has cleared, we'd like to cancel the emergency", "", {"intent": "cancel_emergency"}),
+    (False, "we are minimum fuel", "", {"intent": "minimum_fuel"}),
+    (False, "one hour fifty of fuel, one hundred and four souls on board", "Speedbird one two three, say fuel remaining and persons on board", {"intent": "report_details"}),
+    (False, "what altitude did you give us", "", {"intent": "request_information", "item": "altitude"}),
+    (False, "what frequency was that for tower", "", {"intent": "request_information", "item": "frequency"}),
+    (False, "what's the weather doing at Edinburgh", "", {"intent": "request_weather"}),
+    (False, "sorry, could you repeat that", "Speedbird one two three, turn left heading two seven zero", {"intent": "say_again"}),
+    (False, "down to four thousand, left three four zero", "Speedbird one two three, turn left heading three four zero, descend and maintain four thousand", {"intent": "readback", "altitude": 4000, "heading": 340}),
+    (False, "over to approach on one two four decimal six five", "Speedbird one two three, contact Boston Approach one two four decimal six five", {"intent": "readback", "frequency": "124.650"}),
+    (False, "climbing five thousand", "Speedbird one two three, climb and maintain six thousand", {"intent": "readback", "altitude": 5000}),
+    (False, "one eight zero knots to five miles", "Speedbird one two three, maintain one eight zero knots until five mile final", {"intent": "readback", "speed": 180}),
+    (False, "yes, we are still following it", OFF_TRACK_SAID, {"intent": "affirm"}),
+    (False, "no, we've lost it", OFF_TRACK_SAID, {"intent": "negative"}),
+    (False, "we can't make that speed", "Speedbird one two three, maintain one six zero knots", {"intent": "unable"}),
+    (False, "thanks a lot, bye bye", "", {"intent": "acknowledge"}),
+    (False, "the view is lovely from up here", "", {"intent": "other"}),
+)  # fmt: skip
+
+
+HELD_OUT = (
+    (True, "hello Delivery, we have a flight plan on file to Zurich and need our clearance", "", {"intent": "request_clearance"}),
+    (True, "could we have the clearance now, information Lima on board", "", {"intent": "request_clearance", "atis": "L"}),
+    (True, "tug is connected, brakes released, waiting for your approval to push", "", {"intent": "request_pushback"}),
+    (True, "we'd like to start number two and push back from gate 7", "", {"intent": "request_pushback"}),
+    (True, "engines are running, we'd like to move to the runway", "", {"intent": "request_taxi"}),
+    (True, "just landed, where would you like us to park", "", {"intent": "request_taxi"}),
+    (True, "we don't know this airport, could you take us step by step", "", {"intent": "request_progressive"}),
+    (True, "are we allowed to cross three one", "", {"intent": "request_crossing", "runway": "31"}),
+    (True, "all set for takeoff on runway zero four", "", {"intent": "ready_for_departure", "runway": "04"}),
+    (True, "still waiting for the last bags, call you in ten minutes", "", {"intent": "request_delay"}),
+    (True, "we have a warning light and want to taxi back to the stand", "", {"intent": "request_return"}),
+    (True, "we have left the runway via Delta", "", {"intent": "runway_vacated"}),
+    (True, "hold short of two eight left at Kilo", "Speedbird one two three, taxi via Kilo, hold short runway two eight left", {"intent": "readback", "runway": "28L"}),
+    (True, "cleared for takeoff one zero right", "Speedbird one two three, wind zero nine zero at six, runway one zero right, cleared for takeoff", {"intent": "readback", "runway": "10R"}),
+    (True, "is there any chance of the northern runway", "", {"intent": "request_runway"}),
+    (True, "remind me of our squawk", "", {"intent": "request_information", "item": "squawk"}),
+    (True, "are you receiving this transmission clearly", "", {"intent": "radio_check"}),
+    (True, "what's the visibility like at the moment", "", {"intent": "request_weather"}),
+    (True, "didn't catch the last part, come again please", "Speedbird one two three, taxi to holding point runway two four via Bravo", {"intent": "say_again"}),
+    (True, "Cessna 123AB would like to do a few laps of the pattern", "", {"intent": "request_circuits"}),
+    (False, "hello Marseille, this is Speedbird 123 at flight level three one zero", "", {"intent": "check_in", "altitude": 31000}),
+    (False, "Speedbird 123 now on your frequency, climbing to one four thousand", "", {"intent": "check_in", "altitude": 14000}),
+    (False, "it's bumpy here, could we try flight level three seven zero", "", {"intent": "request_climb", "altitude": 37000}),
+    (False, "we are light enough now for a higher cruise", "", {"intent": "request_climb"}),
+    (False, "we are approaching top of descent", "", {"intent": "request_descent"}),
+    (False, "could you let us down to eight thousand", "", {"intent": "request_descent", "altitude": 8000}),
+    (False, "would a shortcut to bibax be possible", "", {"intent": "request_direct", "fix": "BIBAX"}),
+    (False, "we have a cell at twelve o'clock and want to pass it on the left", "", {"intent": "request_deviation", "direction": "left"}),
+    (False, "the storm is behind us, we can go back on course", "", {"intent": "clear_of_weather"}),
+    (False, "could we come back to one nine zero knots", "", {"intent": "request_speed", "speed": 190}),
+    (False, "we need to wait up here for ten minutes to work through a checklist", "", {"intent": "request_hold"}),
+    (False, "all done here, we can start the approach whenever you like", "Speedbird one two three, hold at Inpip, advise ready for the approach", {"intent": "cancel_hold"}),
+    (False, "we would rather fly the RNAV to two seven right", "", {"intent": "request_approach", "approach": "RNAV", "runway": "27R"}),
+    (False, "we have the field, can we do a visual", "", {"intent": "request_visual"}),
+    (False, "localizer and glideslope captured", "", {"intent": "established"}),
+    (False, "please point us towards the final approach course", "", {"intent": "request_vectors"}),
+    (False, "Cessna 123AB on right base for one six", "", {"intent": "position_report", "position": "base", "runway": "16"}),
+    (False, "we did not see the runway, climbing away", "", {"intent": "going_around"}),
+    (False, "we've decided to land in Lisbon instead", "", {"intent": "request_diversion"}),
+    (False, "get us to the closest airport please, we must divert", "", {"intent": "request_diversion", "destination": "nearest"}),
+    (False, "Cessna 123AB, twelve miles west of the field, would like to land, information Papa", "", {"intent": "inbound", "compass": "west", "atis": "P"}),
+    (False, "we'll touch down and take off again this time", "", {"intent": "request_touch_and_go"}),
+    (False, "we'd like to pass through your airspace at three thousand feet", "", {"intent": "request_transit", "altitude": 3000}),
+    (False, "could you keep an eye on us by radar to Savannah", "", {"intent": "request_flight_following"}),
+    (False, "we can take it visually from here, please close our IFR plan", "", {"intent": "cancel_ifr"}),
+    (False, "mayday mayday mayday, both engines have stopped", "", {"intent": "mayday"}),
+    (False, "the engine is running normally again, we no longer need priority", "", {"intent": "cancel_emergency"}),
+    (False, "we can't accept any more delay, minimum fuel", "", {"intent": "minimum_fuel"}),
+    (False, "fifty minutes of fuel and sixty two people", "Speedbird one two three, say fuel remaining and persons on board", {"intent": "report_details"}),
+    (False, "how far are we from the runway", "", {"intent": "request_information", "item": "distance"}),
+    (False, "which level were we cleared to", "", {"intent": "request_information", "item": "altitude"}),
+    (False, "how's the wind at Lyon", "", {"intent": "request_weather"}),
+    (False, "right heading zero six zero, up to nine thousand", "Speedbird one two three, turn right heading zero six zero, climb and maintain niner thousand", {"intent": "readback", "heading": 60, "altitude": 9000}),
+    (False, "down to flight level one three zero", "Speedbird one two three, descend flight level one two zero", {"intent": "readback", "altitude": 13000}),
+    (False, "going to Tower, one one nine decimal seven", "Speedbird one two three, contact Boston Tower one one niner decimal seven", {"intent": "readback", "frequency": "119.700"}),
+    (False, "cleared to land two two left", "Speedbird one two three, runway two two left, cleared to land", {"intent": "readback", "runway": "22L"}),
+    (False, "yep, we have it again", OFF_TRACK_SAID, {"intent": "affirm"}),
+    (False, "that is too fast for us", "Speedbird one two three, maintain two five zero knots", {"intent": "unable"}),
+    (False, "many thanks, have a nice evening", "", {"intent": "acknowledge"}),
+    (False, "my copilot is having a sandwich", "", {"intent": "other"}),
+)  # fmt: skip
+
+
+SETS = {"ordinary": UNDERSTOOD, "own-words": FRESH, "held-out": HELD_OUT}
+
+
+def bench_intents(controller, report=print, rows=UNDERSTOOD, name: str = "ordinary") -> tuple[int, int, list[str]]:
     """(calls with the right intent and values, calls, what went wrong)."""
-    parser = IntentParser(controller)
-    right, wrong = 0, []
-    for transcript, last, expected in UNDERSTOOD:
-        intent: Intent = parser.parse(transcript, last, ["BIBAX", "INPIP", "EGPF", "EGPH"])
+    small = controller.local  # read as in the app: the words first, then the model (voice_loop._read)
+    parser = SmallParser(controller) if small else IntentParser(controller)
+    known, who = ["BIBAX", "INPIP", "EGPF", "EGPH"], "Speedbird one two three"
+    right, asked, wrong, times = 0, 0, [], []
+    for row in rows:
+        ground, transcript, last, expected = row if len(row) == 4 else (None, *row)
+        began = time.perf_counter()
+        if small:
+            question = last if any(word in last for word in ("confirm", "advise", "say ")) else ""
+            plain = heard.plainly(transcript, (), last, None, who, "", known, question=bool(question))
+            intent = _clean(plain) if plain else parser.parse(
+                transcript, last, known, on_ground=ground, callsign=who, question=question, waiting=bool(last) and not question)  # fmt: skip
+        else:
+            intent = parser.parse(transcript, last, known)
+        times.append(time.perf_counter() - began)
         problems = []
         for key, want in expected.items():
             got = getattr(intent, key)
@@ -262,13 +414,16 @@ def bench_intents(controller, report=print) -> tuple[int, int, list[str]]:
             if not same:
                 problems.append(f"{key}: wanted {want!r}, got {got!r}")
         if problems:
+            asked += intent.intent == "other"
             wrong.append(f"{transcript!r}: {'; '.join(problems)}")
         else:
             right += 1
-    report(f"{right}/{len(UNDERSTOOD)} understood exactly ({right / len(UNDERSTOOD) * 100:.0f}%)")
+    slowest = max(times)
+    report(f"{name}: {right}/{len(rows)} understood exactly ({right / len(rows) * 100:.0f}%), {asked} not understood and asked "
+           f"again, {len(rows) - right - asked} taken for another call or value; slowest {slowest:.2f} s")  # fmt: skip
     for line in wrong:
         report(f"  wrong  {line}")
-    return right, len(UNDERSTOOD), wrong
+    return right, len(rows), wrong
 
 
 # ---- off-script calls: the first reading, then the second (resolver.py) ---------------------

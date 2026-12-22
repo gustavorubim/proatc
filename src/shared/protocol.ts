@@ -287,6 +287,34 @@ export interface XPlaneLink {
   problem: XPlaneProblem | null
 }
 
+export interface BuiltinModel {
+  key: string
+  name: string
+  size_gb: number
+  memory_gb: number
+  /** Of `measured_with` calls in unusual wording: understood, and asked again. */
+  right: number
+  asked: number
+  seconds: number
+  licence: string
+  page: string
+  installed: boolean
+}
+
+/** The small language models the app downloads and runs itself (builtin.py). */
+export interface BuiltinModels {
+  /** False where there is none for this kind of computer. */
+  available: boolean
+  state: 'off' | 'starting' | 'ready' | 'failed'
+  model: string | null
+  fetching: string | null
+  /** 0 to 1. */
+  progress: number
+  note: string
+  measured_with: number
+  models: BuiltinModel[]
+}
+
 export interface EngineState {
   datalink?: Datalink | null
   type: 'state'
@@ -397,7 +425,14 @@ export interface EngineState {
         /** Processor cores making speech may use at once; 0: all of them. */
         threads: number
       }
-      llm: { model: string; provider: string; local_url: string; local_model: string }
+      llm: {
+        model: string
+        provider: string
+        local_url: string
+        local_model: string
+        builtin_model: string
+        builtin_graphics: boolean
+      }
       radio: { enabled: boolean }
       atc: {
         holding: string
@@ -424,6 +459,9 @@ export interface EngineState {
   /** "This computer" in the settings. */
   computer?: ComputerCheck[]
   sound_check?: { running: boolean; last: string }
+  builtin?: BuiltinModels | null
+  /** How the user's own local model did with a few calls; null until it has been tried. */
+  model_test?: { right: number; of: number; enough: boolean; error: string } | null
   /** The app's screen in a browser on another device. */
   remote?: {
     available: boolean
@@ -568,6 +606,8 @@ export type Command =
   /** Lead an aircraft's datalink (CPDLC) to Pro ATC, or let it go. */
   | { cmd: 'lead_aircraft'; aircraft: 'zibo' | 'toliss'; on: boolean }
   | { cmd: 'sound_check' }
+  /** The built-in language models: download one and use it, stop the download, delete one. */
+  | { cmd: 'builtin'; do: 'use' | 'cancel' | 'remove'; model: string }
   /** null stops the check. */
   | { cmd: 'sound_check_answer'; heard: boolean | null }
   | { cmd: 'report'; hide: boolean }

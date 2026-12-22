@@ -44,6 +44,7 @@ from . import airac, leaving
 from . import phraseology as say
 from .airspace import CONTROLLED
 from .atis import decoded, pressure_shown, runways_in_use, uses_faa_style
+from .builtin import BY_KEY
 from .config import PROJECT_DIR, Config, editable_values, load_settings, save_settings, write_whole
 from .events import failure
 from .flightplan import PlanError, callsign_text, fetch_simbrief, manual
@@ -90,13 +91,13 @@ REMOTE_SLOW_COMMANDS = frozenset(("chart", "simbrief"))
 # Commands that wait for the network or read much from disk. Each connection does these one after another beside its
 # others: the talk button let go of while a plan is fetched was heard only when the plan had come.
 SLOW_COMMANDS = frozenset(("chart", "simbrief", "plan", "clear_plan", "set_key", "report", "review_flight", "share_flight",
-                           "save_log", "settings"))  # fmt: skip
+                           "save_log", "settings", "builtin"))  # fmt: skip
 SLOW_WAITING = 16  # of those, for one connection: beyond it, it is not read until one is done
 # Events for the computer's own window only: they name files on it.
 PRIVATE_EVENTS = frozenset(("log_saved", "report_saved", "flight_review", "flight_shared", "xplane_folder"))
 # Parts of the state a paired device is not sent: the SimBrief ID, the settings (a local model's address may
 # carry a password), this computer's checks, the pairing code, the sound check.
-PRIVATE_STATE = ("simbrief_user", "settings", "computer", "remote", "sound_check")
+PRIVATE_STATE = ("simbrief_user", "settings", "computer", "remote", "sound_check", "builtin", "model_test")
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -409,6 +410,14 @@ def connection(session: Session) -> dict | None:
     return found
 
 
+def model_name(session) -> str:
+    """The language model in use, as the app shows it."""
+    llm = session.config.llm
+    if llm.provider == "builtin":
+        return BY_KEY[llm.builtin_model].name if llm.builtin_model in BY_KEY else ""
+    return llm.local_model if llm.provider == "local" else llm.model
+
+
 def build_state(session: Session, db: AirportDB, failed: list | None = None) -> dict:
     """Everything the app shows that is not a one-off event."""
     config = session.config
@@ -418,7 +427,7 @@ def build_state(session: Session, db: AirportDB, failed: list | None = None) -> 
         "status": {
             "sim": bool(session.ready and session.bridge.connected),
             "has_key": session.controller is not None,
-            "model": config.llm.local_model if config.llm.provider == "local" else config.llm.model,
+            "model": model_name(session),
             "provider": config.llm.provider,
             "ptt_key": session.talk_key(),
             "stt_device": session.stt.device if session.ready else None,
@@ -441,6 +450,8 @@ def build_state(session: Session, db: AirportDB, failed: list | None = None) -> 
         "settings": {"values": editable_values(config), "options": session.options, "capturing": session.capturing},
         "cost": {**session.usage, "cost": round(session.usage["cost"], 5)},
         "computer": session.computer,
+        "builtin": _part(failed, "built-in model", lambda: session.builtin.status()),
+        "model_test": session.model_test,
         "sound_check": {"running": session._checking, "last": session.last_sound_check},
     }
     state["status"]["xplane"] = _part(failed, "X-Plane connection", lambda: connection(session), None)
@@ -1021,6 +1032,10 @@ class AppServer:
                     self.emit({"type": "status", "text": "OpenRouter key saved."})
                 if connection is not None:
                     self._to(connection, {"type": "key_checked", "saved": works is not False, "works": works, "text": text})
+            return
+        if name == "builtin":
+            # Before the engine is ready too: a download may as well go on while it starts.
+            session.builtin_model(str(command.get("do", "")), str(command.get("model", "")))
             return
         if name == "xplane_folder":
             # Before the engine is ready: it waits for this.
