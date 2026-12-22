@@ -14,7 +14,7 @@ import { PlanCycle, PlanWarning } from './PlanAirac'
 import { RealAtisDialog, RealAtisLine } from './RealAtis'
 import { SettingsDialog } from './Settings'
 import { StartupProgress } from './StartupProgress'
-import { Talk } from './Talk'
+import { Talk, talkHint } from './Talk'
 import { ACTIVITY_LABEL, approachLabel, clearanceItems, xplaneLight } from './status'
 import { type Activity, askFor, filled, type Line, stillOffered } from './store'
 import { TrafficMap } from './TrafficMap'
@@ -800,12 +800,12 @@ export function App() {
       setAsking(suggestion)
       return
     }
-    send({ cmd: 'click', text: suggestion.text, intent: suggestion.intent })
+    send({ cmd: 'click', text: suggestion.text, intent: suggestion.intent, label: suggestion.label })
   }
   const submitDestination = (event: FormEvent): void => {
     event.preventDefault()
     if (!asking || !destination.trim()) return
-    send({ cmd: 'click', ...filled(asking, destination) })
+    send({ cmd: 'click', ...filled(asking, destination), label: asking.label })
     setAsking(null)
     setDestination('')
   }
@@ -982,7 +982,8 @@ export function App() {
               <div className="empty">
                 {inApp ? (
                   <>
-                    Hold <kbd>{engine?.status.ptt_key}</kbd> and speak, click a call below, or type one.
+                    Hold {engine?.status.ptt_key ? <kbd>{engine.status.ptt_key}</kbd> : 'the talk button'} and speak,
+                    click a call below, or type one.
                   </>
                 ) : (
                   'Click a call below, or type one.'
@@ -1048,7 +1049,7 @@ export function App() {
                     key={suggestion.label}
                     className={suggestion.primary ? 'call primary' : 'call'}
                     title={suggestion.text}
-                    disabled={!ready}
+                    disabled={!ready || store.calling.includes(suggestion.label)}
                     onClick={() => click(suggestion)}
                   >
                     {suggestion.label}
@@ -1062,14 +1063,7 @@ export function App() {
 
             <form className="entry" onSubmit={submitDraft}>
               {/* The computer's microphone is keyed from the computer only, not from a phone or tablet. */}
-              {inApp && (
-                <Talk
-                  live={store.transmitting}
-                  ready={ready}
-                  hint={`Hold to talk (or hold ${engine?.status.ptt_key ?? 'the push-to-talk key'})`}
-                  send={send}
-                />
-              )}
+              {inApp && <Talk live={store.transmitting} ready={ready} hint={talkHint(engine)} send={send} />}
               <input
                 placeholder="Type a call, or what you want in your own words"
                 value={draft}

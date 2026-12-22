@@ -295,7 +295,7 @@ export interface EngineState {
     sim: boolean
     has_key: boolean
     model: string
-    /** The computer's push-to-talk key; not sent to a phone or tablet. */
+    /** What to hold to talk, empty where nothing is set; not sent to a phone or tablet. */
     ptt_key?: string
     stt_device: string | null
     can_tune?: boolean
@@ -394,6 +394,8 @@ export interface EngineState {
         speak_pilot_text: boolean
         vary_voices: boolean
         local_accents: boolean
+        /** Processor cores making speech may use at once; 0: all of them. */
+        threads: number
       }
       llm: { model: string; provider: string; local_url: string; local_model: string }
       radio: { enabled: boolean }
@@ -497,6 +499,8 @@ export type EngineEvent =
   /** `download_mb`: what the current step downloads, when it does. */
   | { type: 'loading'; percent: number; download_mb?: number }
   | { type: 'tx'; on: boolean }
+  /** The calls clicked and not yet answered, by label. */
+  | { type: 'calling'; labels: string[] }
   | { type: 'pilot'; text: string; source: 'voice' | 'typed' | 'clicked' | 'copilot' | 'datalink' }
   | { type: 'coach'; text: string }
   | { type: 'phrase'; said: string; text: string; intent: Record<string, unknown> | null; note: string }
@@ -530,7 +534,8 @@ export type Command =
   | { cmd: 'ptt'; down: boolean }
   | { cmd: 'say'; text: string }
   | { cmd: 'phrase'; text: string }
-  | { cmd: 'click'; text: string; intent: Record<string, unknown> }
+  /** `label`: the button clicked. The same one clicked again before the answer is not sent on the radio. */
+  | { cmd: 'click'; text: string; intent: Record<string, unknown>; label?: string }
   | { cmd: 'set_key'; key: string }
   | { cmd: 'xplane_folder'; path: string }
   | { cmd: 'simbrief'; user: string }

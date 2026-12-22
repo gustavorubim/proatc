@@ -22,6 +22,8 @@ const api = {
   onUpdateState: (listener: (state: UpdateState) => void): void => {
     ipcRenderer.on('update-state', (_event, state: UpdateState) => listener(state))
   },
+  /** Close the app, the engine with it. */
+  exit: (): Promise<void> => ipcRenderer.invoke('exit'),
   /** Change between the full window and the radio bar. */
   showView: (view: View): Promise<void> => ipcRenderer.invoke('view', view),
   /** The key that does the same from anywhere; null when another program has it. */

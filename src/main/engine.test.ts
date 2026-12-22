@@ -1,7 +1,8 @@
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { engineEnv, enginePaths, engineSteps, freePort, webDir } from './engine'
+import { engineEnv, enginePaths, engineSteps, freePort, kill, webDir } from './engine'
 import { canSelfUpdate } from './updates'
 
 describe('engine launcher', () => {
@@ -67,5 +68,58 @@ describe('engine launcher', () => {
       server.once('error', reject)
       server.listen(port, '127.0.0.1', () => server.close(() => resolve()))
     })
+  })
+})
+
+describe('ending the engine', () => {
+  const start = async (code: string): Promise<ChildProcess> => {
+    const child = spawn(process.execPath, ['-e', `${code}; console.log('up'); setInterval(() => {}, 1000)`], {
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'inherit']
+    })
+    await new Promise((resolve) => child.stdout?.once('data', resolve))
+    return child
+  }
+  const gone = (child: ChildProcess): Promise<unknown> =>
+    child.exitCode !== null || child.signalCode !== null
+      ? Promise.resolve()
+      : new Promise((resolve) => child.once('exit', resolve))
+
+  it('tells the engine whose it is, so that it ends when the app has', () => {
+    const paths = enginePaths('/proatc', '/res', '/data', false)
+    expect(engineEnv(paths, 't', {}).PROATC_PARENT).toBe(String(process.pid))
+  })
+
+  it('waits for it to end, and is done with one that never started', async () => {
+    const child = await start("process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300))")
+    await kill(child)
+    await gone(child)
+    await kill(null)
+    await kill(child) // ended already
+  })
+
+  it.skipIf(process.platform === 'win32')('ends by force one that does not listen', async () => {
+    const child = await start("process.on('SIGTERM', () => {})")
+    await kill(child, 300)
+    await gone(child)
+    expect(child.signalCode).toBe('SIGKILL')
+  })
+
+  it.skipIf(process.platform === 'win32')('waits for the process under it too', async () => {
+    const child = await start(
+      "const under = require('child_process').spawn(process.execPath, ['-e', 'process.on(\"SIGTERM\", () => {}); setInterval(() => {}, 1000)']); process.on('SIGTERM', () => process.exit(0))"
+    )
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await kill(child, 300)
+    // Ended by force: the system clears it away a moment later.
+    const left = (): boolean => {
+      try {
+        return process.kill(-(child.pid as number), 0)
+      } catch {
+        return false
+      }
+    }
+    for (let tries = 0; left() && tries < 40; tries++) await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(left()).toBe(false)
   })
 })

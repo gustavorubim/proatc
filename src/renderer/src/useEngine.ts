@@ -4,6 +4,9 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { Command, EngineMessage } from '../../shared/protocol'
 import { initialStore, reduce } from './store'
 
+/** A button that waited this long for its answer is given back: something went wrong on the way. */
+const CLICK_FORGOTTEN_MS = 60_000
+
 const CODE_KEY = 'proatc-pairing-code'
 
 /** In a browser on another device there is no app around the page: it pairs with a code instead. */
@@ -107,7 +110,12 @@ export function useEngine() {
   }, [])
 
   const send = useCallback((command: Command) => {
-    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(command))
+    if (socket.current?.readyState !== WebSocket.OPEN) return
+    socket.current.send(JSON.stringify(command))
+    if (command.cmd !== 'click') return
+    const label = command.label ?? command.text
+    dispatch({ type: 'clicked', label })
+    setTimeout(() => dispatch({ type: 'click_forgotten', label }), CLICK_FORGOTTEN_MS)
   }, [])
 
   const answerSoundCheck = useCallback(

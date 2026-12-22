@@ -209,8 +209,11 @@ def answer(engine, intent, station, issue, raw, variation, callsign, hello):
         tail = ", advise if you require further assistance" if question.data.get("why") == "emergency" else ""
         reply = _roger(engine, callsign, hello, tail)
     elif kind == "established" and name in ("negative", "unable", "request_vectors"):
-        from . import ifr
+        from . import ifr, notower
 
+        # A centre that works the approach itself has no airport of its own: it stands in for the approach controller
+        # here as it does for every other call on the arrival. Handed over as it was, "request vectors" failed.
+        station, issue = notower.working(engine, station, issue, raw)
         reply = ifr.vectors_again(engine, station, issue, raw, variation, callsign, hello)
     elif kind == "report" and name == "affirm":
         reply = _roger(engine, callsign, hello)

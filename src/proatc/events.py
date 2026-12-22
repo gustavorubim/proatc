@@ -4,6 +4,7 @@ Every event is a dict with a "type":
   info       {text}                             a note for the user (nobody answers, mic silent, ...)
   status     {text}                             start-up progress
   tx         {on}                               the pilot is transmitting
+  calling    {labels}                           the clicked calls not yet answered: their buttons wait
   pilot      {text, source}                     what the pilot said; source is voice, typed or clicked
   understood {intent}                           how the transmission was interpreted
   atc        {station, text, unprompted}        a controller transmission

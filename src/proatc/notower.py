@@ -394,15 +394,12 @@ def ground_suggestions(engine, station, raw, add) -> None:
 
 
 def air_suggestions(engine, station, issue, raw, add) -> None:
-    """In the air: a clearance for a visual flight, and the end of one for an instrument flight where it may go on
-    visually: low enough, and in weather that allows it."""
+    """In the air: a clearance for a visual flight, and the end of one for an instrument flight. That is offered all the
+    way, not only on the arrival: where it cannot be had yet (`cancel`), the controller says why."""
     flight = engine.flight
     if flight.rules == "VFR" or (flight.rules is None and not flight.plan):
         if station.kind != "tower" or (flight.plan and flight.plan.destination != station.airport.ident):
             clearance_call(engine, add)
         return
-    feet, faa = raw.get("elevation_m", 0.0) / 0.3048, _faa(station)
-    arriving = flight.arrival is not None or flight.told_approach
-    if flight.rules == "IFR" and arriving and feet < (CLASS_A_FT if faa else VISUAL_TOP_FT) and not flight.emergency:
-        if issue is None or vfr.vmc(issue, faa):
-            add("Cancel IFR", "cancel I F R", "cancel_ifr")
+    if flight.rules == "IFR" and not flight.emergency:
+        add("Cancel IFR", "cancel I F R", "cancel_ifr")

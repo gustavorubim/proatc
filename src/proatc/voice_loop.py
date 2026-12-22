@@ -30,7 +30,19 @@ from .atis import AtisBook, forget_observed, real_summary
 from .audio_io import MIC_RATE, Player, Recorder
 from .centers import CenterIndex
 from .clock import REAL, Clock
-from .config import PROJECT_DIR, Config, _apply, env_value, load_settings, openrouter_key, save_overrides, save_settings, validate
+from .config import (
+    NO_KEY,
+    PROJECT_DIR,
+    Config,
+    Ptt,
+    _apply,
+    env_value,
+    load_settings,
+    openrouter_key,
+    save_overrides,
+    save_settings,
+    validate,
+)
 from .datalink import Datalink
 from .datalink import Service as DatalinkService
 from .datis import RealAtis
@@ -165,6 +177,8 @@ class Session:
         self._answers: queue.Queue = queue.Queue()  # the person's answers to the sound check's questions
         checked = soundcheck.last(PROJECT_DIR / "logs")
         self.last_sound_check: str = checked.get("verdict", "") if isinstance(checked, dict) else ""
+        self._clicked: list[str] = []  # the calls clicked and not yet answered, by their buttons
+        self._clicked_lock = threading.Lock()
         self._keying = threading.Lock()  # between the key going down and a finished job letting others talk
         self._tx_timer: threading.Timer | None = None  # ends a transmission MAX_TRANSMISSION_S after key-down
         self._missed: tuple | None = None  # a readback of the copilot's that nobody heard, tried once more
@@ -410,7 +424,14 @@ class Session:
         self.ready = True
         startup.done()
         self._start_journal()
-        emit({"type": "status", "text": f"\nReady. Hold [{config.ptt.key}] to talk, release to send. Ctrl+C to quit.\n"})
+        emit({"type": "status", "text": f"\nReady. Hold [{self.talk_key()}] to talk, release to send. Ctrl+C to quit.\n"})
+
+    def talk_key(self) -> str:
+        """What to hold to talk, for the window: the keyboard key, or the joystick's button where there is no key."""
+        ptt = self.config.ptt
+        if ptt.key != NO_KEY:
+            return ptt.key
+        return f"button {ptt.joystick_button + 1}" if ptt.joystick and ptt.joystick_button is not None else ""
 
     def _key_down(self) -> None:
         """The pilot keyed the microphone. From now nobody else talks, the microphone records, and the call is
@@ -504,6 +525,8 @@ class Session:
         audio, ptt, atc = cleaned.get("audio", {}), cleaned.get("ptt", {}), cleaned.get("atc", {})
         if "engine" in cleaned.get("tts", {}):
             self._use_voice_engine(cleaned["tts"]["engine"])
+        elif "threads" in cleaned.get("tts", {}):
+            threading.Thread(target=self._reload_voices, name="voices", daemon=True).start()
         if {"input_name", "input_device"} & set(audio):
             self.recorder.choose(self.config.audio.input_name)
             self.recorder.device = self.config.audio.input_device
@@ -650,6 +673,20 @@ class Session:
         self.options["voices"] = self.tts.voices()
         self.emit({"type": "info", "text": f"Voices: {name.title()}."})
 
+    def _reload_voices(self) -> None:
+        """The voices again, on another number of processor cores: a second or two, while the old ones still speak."""
+        try:
+            self.tts.reload()
+        except Exception as error:
+            self.emit({"type": "error", "text": f"The voices could not be loaded again: {error}"})
+
+    def remove_joystick(self) -> None:
+        """Push-to-talk without the joystick's button. The keyboard key comes back when there was none beside it."""
+        changes: dict = {"joystick": None, "joystick_button": None}
+        if self.config.ptt.key == NO_KEY:
+            changes["key"] = Ptt().key
+        self.apply_settings({"ptt": changes})
+
     def capture_ptt(self, seconds: float = 15.0) -> None:
         """Bind push-to-talk to the next keyboard key or joystick button pressed."""
         from pynput import keyboard
@@ -715,9 +752,32 @@ class Session:
             f"The aircraft did not take {khz / 1000:.3f} on COM{radio}. Some add-on aircraft manage their own radios; tune it in the cockpit."
         )
 
-    def submit(self, text: str, intent: Intent | None = None) -> None:
-        """Queue a transmission that was typed, or clicked from the suggested calls (which carry their intent)."""
-        self.jobs.put(("clicked" if intent else "typed", text, intent))
+    def submit(self, text: str, intent: Intent | None = None, label: str = "") -> bool:
+        """Queue a transmission that was typed, or clicked from the suggested calls (which carry their intent). A call
+        clicked again before it has been answered is the same call, not a second one: it is left out, whichever window
+        or device it was clicked in. False when it was."""
+        if intent is None:
+            self.jobs.put(("typed", text, None))
+            return True
+        name = label or text
+        with self._clicked_lock:
+            if name in self._clicked:
+                return False
+            self._clicked.append(name)
+        self._tell_clicked()
+        self.jobs.put(("clicked", text, (name, intent)))
+        return True
+
+    def _tell_clicked(self) -> None:
+        """The calls on their way to an answer: their buttons wait in every window."""
+        with self._clicked_lock:
+            self.emit({"type": "calling", "labels": list(self._clicked)})
+
+    def _click_over(self, name: str) -> None:
+        with self._clicked_lock:
+            if name in self._clicked:
+                self._clicked.remove(name)
+        self._tell_clicked()
 
     def ask(self, what: str) -> None:
         """Queue a question for the instructor: 'explain' the last instruction, or 'what_next'."""
@@ -922,11 +982,15 @@ class Session:
                             self._sound_check()
                         elif kind == "copilot":
                             self._copilot_speaks()
+                        elif kind == "clicked":
+                            self._say(text, kind, intent[1])
                         else:
                             self._say(text, kind, intent)
                     except Exception as error:  # one bad exchange must not end the session
                         self.emit({"type": "error", "text": f"{type(error).__name__}: {error}"})
                     finally:
+                        if kind == "clicked":
+                            self._click_over(intent[0])
                         with self._keying:  # so that a key going down now is not undone
                             if not self.ptt.pressed.is_set():  # keyed again meanwhile: still nobody else talks
                                 self.busy.clear()
@@ -1057,7 +1121,13 @@ class Session:
             return
         with self.engine.lock:
             instruction = (self.engine.flight.pending, self.engine.flight.reminded)
-        heard = self._say(call["text"], "copilot", Intent.from_dict(call["intent"]))
+        with self._clicked_lock:
+            self._clicked.append(call["label"])  # while the copilot makes a call, the pilot's click on it is not a second
+        self._tell_clicked()
+        try:
+            heard = self._say(call["text"], "copilot", Intent.from_dict(call["intent"]))
+        finally:
+            self._click_over(call["label"])
         if call["label"] != "Read back":
             return
         # A readback nobody heard (the radio was retuned during it) is tried once more, when the controller who

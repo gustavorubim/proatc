@@ -29,8 +29,36 @@ const atc = (text: string): unknown => ({ type: 'atc', station: 'Heathrow Tower'
 const pilot = { type: 'pilot', text: 'Holding short 27R', source: 'voice' }
 const draw = (store: Store): string =>
   renderToStaticMarkup(
-    <RadioBar store={store} send={() => {}} viewKey="Ctrl+Shift+B" onFull={() => {}} onKeyboard={() => {}} />
+    <RadioBar
+      store={store}
+      send={() => {}}
+      viewKey="Ctrl+Shift+B"
+      onFull={() => {}}
+      onExit={() => {}}
+      onKeyboard={() => {}}
+    />
   )
+
+describe('the radio bar', () => {
+  it('gives back no button for a call that is being made, until it is answered', () => {
+    const button = (html: string): string => html.match(/<button[^>]*>Radio check</)?.[0] ?? ''
+    const clicked = reduce(heard(), { type: 'clicked', label: 'Radio check' })
+    expect(button(draw(heard()))).not.toContain('disabled')
+    expect(button(draw(clicked))).toContain('disabled')
+    expect(draw(clicked).match(/<button[^>]*>Ready for departure</)?.[0]).not.toContain('disabled')
+    const answered = reduce(clicked, { type: 'message', message: { type: 'calling', labels: [] } })
+    expect(button(draw(answered))).not.toContain('disabled')
+  })
+
+  it('has a button that closes the app', () => {
+    expect(draw(heard())).toMatch(/<button[^>]*bar-exit[^>]*>/)
+  })
+
+  it('says what to hold to talk, with a joystick and no key', () => {
+    const joystick = { sim: true, has_key: true, can_tune: true, ptt_key: 'button 3' }
+    expect(draw(heard(state({ status: joystick })))).toContain('button 3')
+  })
+})
 
 describe('what the radio bar says', () => {
   it('is the last thing said to the pilot, kept while they answer it', () => {

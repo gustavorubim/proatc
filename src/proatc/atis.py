@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass
 
 from . import phraseology as say
+from .countries import in_us
 from .navdata import Airport
 from .weather import Weather
 
@@ -48,7 +49,7 @@ class RunwaysInUse(list):
 
 def uses_faa_style(ident: str) -> bool:
     """US and Canada report inches of mercury and statute miles."""
-    return len(ident) == 4 and ident[0] in "KC" or ident[:2] in ("PA", "PH", "PG", "TJ")
+    return in_us(ident) or len(ident) == 4 and ident[0] == "C"
 
 
 def plan_runways(origin: str | None, departure: str | None, destination: str | None, arrival: str | None) -> None:

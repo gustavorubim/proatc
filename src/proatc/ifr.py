@@ -2440,7 +2440,7 @@ def _after_divert(engine, target, raw) -> str:
 def vectors_again(engine, station, issue, raw, variation, callsign, hello):
     """'Request vectors' while on the arrival: out of a hold or off the approach, and onto vectors for final again."""
     arrival = engine.flight.arrival
-    if arrival is None or arrival.airport != station.airport.ident or arrival.stage == "tower":
+    if arrival is None or station.airport is None or arrival.airport != station.airport.ident or arrival.stage == "tower":
         return None
     if arrival.hold:
         return _leave_hold(engine, station, issue, raw, variation, callsign)

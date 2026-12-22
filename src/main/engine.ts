@@ -70,7 +70,14 @@ export function engineEnv(
   base: NodeJS.ProcessEnv,
   rendererDir?: string
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...base, PROATC_TOKEN: token, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8' }
+  const env: NodeJS.ProcessEnv = {
+    ...base,
+    PROATC_TOKEN: token,
+    // The engine ends by itself when this process is gone, however it went (leaving.py).
+    PROATC_PARENT: String(process.pid),
+    PYTHONUNBUFFERED: '1',
+    PYTHONIOENCODING: 'utf-8'
+  }
   if (rendererDir) env.PROATC_WEB_DIR = webDir(rendererDir)
   if (paths.home) env.PROATC_HOME = paths.home
   if (paths.venv) env.UV_PROJECT_ENVIRONMENT = paths.venv
@@ -91,22 +98,44 @@ export function freePort(): Promise<number> {
 }
 
 export interface Engine {
-  stop: () => void
+  /** Ends the engine. Resolved once none of its processes is left. */
+  stop: () => Promise<void>
 }
 
-function kill(child: ChildProcess | null): void {
-  if (!child || child.exitCode !== null || child.pid === undefined) return
+/** How long the engine has to close the radio by itself before it is ended by force. */
+export const STOP_WITHIN_MS = 3000
+
+/** Sends a signal to a process group. False when none of its processes is left. */
+function signalGroup(leader: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(-leader, signal)
+    return true
+  } catch (error) {
+    // macOS answers EPERM for a group whose last process has ended and is not yet collected.
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH' && signal !== 0
+  }
+}
+
+/** Ends a step and everything it started. */
+export async function kill(child: ChildProcess | null, within = STOP_WITHIN_MS): Promise<void> {
+  if (!child || child.pid === undefined) return
   if (process.platform === 'win32') {
+    if (child.exitCode !== null) return
     // `uv run` is a parent of the real Python process; kill the whole tree.
     spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
-  } else {
-    // The engine was started as the leader of its own process group: signal the group, so the
-    // Python process under `uv run` goes too.
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {
-      child.kill('SIGTERM')
+    return
+  }
+  // The engine was started as the leader of its own process group: signal the group, so the Python process under
+  // `uv run` goes too. That one can outlast `uv`, so it is the group that is waited for, not the child.
+  const leader = child.pid
+  if (!signalGroup(leader, 'SIGTERM')) return
+  const end = Date.now() + within
+  while (signalGroup(leader, 0)) {
+    if (Date.now() >= end) {
+      signalGroup(leader, 'SIGKILL')
+      return
     }
+    await new Promise((resolve) => setTimeout(resolve, 50))
   }
 }
 
@@ -123,6 +152,7 @@ export function startEngine(
 ): Engine {
   let current: ChildProcess | null = null
   let stopped = false
+  let stopping: Promise<void> | null = null
 
   const run = (index: number): void => {
     const step = steps[index]
@@ -164,7 +194,8 @@ export function startEngine(
   return {
     stop: () => {
       stopped = true
-      kill(current)
+      stopping ??= kill(current)
+      return stopping
     }
   }
 }

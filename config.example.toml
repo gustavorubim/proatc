@@ -31,6 +31,8 @@ max_tokens = 200
 [tts]
 voice = "am_michael"
 speed = 1.15
+# Processor cores making speech may use at once, so that X-Plane keeps the others. 0: all of them.
+threads = 4
 
 [radio]
 enabled = true

@@ -13,6 +13,7 @@ import random
 from . import phraseology as say
 from . import vfr
 from .atis import split_runways, uses_faa_style
+from .countries import in_us
 
 MODES = ("off", "some", "busy")
 # Average seconds between exchanges with chatter set to "some"; "busy" halves it.
@@ -34,6 +35,8 @@ def gap_seconds(kind: str, mode: str, rng: random.Random) -> float:
 
 def _airlines(ident: str | None) -> list[str]:
     ident = (ident or "").upper()
+    if in_us(ident):
+        return AMERICAS
     if ident[:1] in ("E", "L", "B"):
         return EUROPE
     if ident[:1] in ("K", "C", "P", "M", "S", "T"):
@@ -74,7 +77,7 @@ def light_callsign(ident: str | None, rng: random.Random, avoid: str = "") -> st
     """A light aircraft's registration, as spoken, in the style of the country."""
     ident = (ident or "").upper()
     for _ in range(10):
-        if ident[:1] in ("K", "P"):
+        if in_us(ident) or ident[:1] in ("K", "P"):
             tail = "N" + "".join(str(rng.randint(1, 9)) for _ in range(3)) + "".join(rng.choice(LETTERS) for _ in range(2))
         elif ident[:1] == "C":
             tail = "C" + rng.choice("FG") + "".join(rng.choice(LETTERS) for _ in range(3))
