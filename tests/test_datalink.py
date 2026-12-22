@@ -281,14 +281,21 @@ def test_what_was_asked_by_datalink_replays_to_the_same_answer(link):
 # ---- switched on and off ----
 
 
-def test_the_datalink_answers_while_it_is_on_and_listens_for_the_toliss_when_it_is_led_here(link, monkeypatch, tmp_path):
-    ports = []
-    for _ in range(3):
-        with socket.create_server(("127.0.0.1", 0)) as free:
-            ports.append(free.getsockname()[1])
-    monkeypatch.setattr(datalink, "PORT", ports[0])
-    for name, value in (("ADDRESS", "127.0.0.1"), ("PORT", ports[1]), ("SECURE_PORT", ports[2])):
+def on_any_ports(monkeypatch):
+    """Every listener on a port the system gives it as it opens. One chosen beforehand can be taken by another program
+    before it is opened, which stopped the first build of 0.57.0."""
+    monkeypatch.setattr(datalink, "PORT", 0)
+    for name, value in (("ADDRESS", "127.0.0.1"), ("PORT", 0), ("SECURE_PORT", 0)):
         monkeypatch.setattr(datalink.aircraftlink, name, value)
+
+
+def led_ports(service):
+    """The plain and the secure port that listen in place of Hoppie's server."""
+    return [listener.socket.getsockname()[1] for listener in service.redirected]
+
+
+def test_the_datalink_answers_while_it_is_on_and_listens_for_the_toliss_when_it_is_led_here(link, monkeypatch, tmp_path):
+    on_any_ports(monkeypatch)
     led, trusted = ["off"], set()
 
     def lead(on, authority=b""):
@@ -302,21 +309,22 @@ def test_the_datalink_answers_while_it_is_on_and_listens_for_the_toliss_when_it_
     service = Service(link, None, link.said.append, tmp_path)
     asked = f"{PATH}?{urllib.parse.urlencode({'from': SHIP, 'type': 'poll'})}"
     try:
-        assert service.use(True) and ask(f"127.0.0.1:{ports[0]}", asked) == "ok"
-        with pytest.raises(OSError):
-            ask(f"127.0.0.1:{ports[1]}", asked)
+        assert service.use(True)
+        own = service.server.server_port
+        assert ask(f"127.0.0.1:{own}", asked) == "ok" and led_ports(service) == []
         service.lead("toliss", True)
-        assert ask(f"127.0.0.1:{ports[1]}", asked) == "ok" and service.status()["toliss"] == "on"
-        assert ask_securely(ports[2], asked, certificate.authority(tmp_path)) == "ok"
+        plain, secure = led_ports(service)
+        assert ask(f"127.0.0.1:{plain}", asked) == "ok" and service.status()["toliss"] == "on"
+        assert ask_securely(secure, asked, certificate.authority(tmp_path)) == "ok"
         assert not service.status()["secure"]
         with pytest.raises(ssl.SSLError):  # an aircraft that does not trust the certificate is noticed
-            ask_securely(ports[2], asked, certificate.make().authority)
+            ask_securely(secure, asked, certificate.make().authority)
         waited(lambda: service.status()["secure"])
         assert "Connect for the ToLiss again" in link.said[-1]["text"]
         service.lead("toliss", False)
-        assert certificate.authority(tmp_path) is None
+        assert certificate.authority(tmp_path) is None and led_ports(service) == []
         with pytest.raises(OSError):
-            ask(f"127.0.0.1:{ports[1]}", asked)
+            ask(f"127.0.0.1:{plain}", asked)
         with socket.create_server(("127.0.0.1", 0)) as taken:
             monkeypatch.setattr(datalink, "PORT", taken.getsockname()[1])
             other = Service(link, None, link.said.append, tmp_path)
@@ -324,24 +332,19 @@ def test_the_datalink_answers_while_it_is_on_and_listens_for_the_toliss_when_it_
     finally:
         assert not service.use(False)
     with pytest.raises(OSError):
-        ask(f"127.0.0.1:{ports[0]}", asked)
+        ask(f"127.0.0.1:{own}", asked)
 
 
 def test_a_toliss_led_here_by_an_older_pro_atc_is_told_to_connect_again(link, monkeypatch, tmp_path):
     """0.35 put the line in the hosts file without a certificate: the ToLiss's https was never answered."""
-    ports = []
-    for _ in range(3):
-        with socket.create_server(("127.0.0.1", 0)) as free:
-            ports.append(free.getsockname()[1])
-    monkeypatch.setattr(datalink, "PORT", ports[0])
-    for name, value in (("ADDRESS", "127.0.0.1"), ("PORT", ports[1]), ("SECURE_PORT", ports[2])):
-        monkeypatch.setattr(datalink.aircraftlink, name, value)
+    on_any_ports(monkeypatch)
     monkeypatch.setattr(datalink.aircraftlink, "redirect_status", lambda: "on")
     monkeypatch.setattr(datalink.aircraftlink, "trusted", lambda authority: False)
     service = Service(link, None, link.said.append, tmp_path)
     try:
         assert service.use(True) and service.status()["toliss"] == "old"
-        with socket.create_connection(("127.0.0.1", ports[2]), timeout=5) as client:
+        _, secure = led_ports(service)
+        with socket.create_connection(("127.0.0.1", secure), timeout=5) as client:
             client.sendall(b"\x16\x03\x01\x00\x05hello")
             with contextlib.suppress(ConnectionError):  # closed without reading what was sent
                 client.recv(1)
