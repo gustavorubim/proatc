@@ -64,6 +64,19 @@ def test_closed_in_the_middle_of_a_save_the_old_file_is_whole(folder, monkeypatc
     assert config.load_settings() == EVERYTHING
 
 
+def test_the_copy_goes_beside_the_file_it_is_a_copy_of(folder, monkeypatch, tmp_path_factory):
+    """A test that ended while a save ran in the background left its made-up settings in the project's own folder."""
+    elsewhere, write = tmp_path_factory.mktemp("elsewhere"), config.write_whole
+
+    def then_the_folder_changes(path, text):
+        write(path, text)
+        monkeypatch.setattr(config, "PROJECT_DIR", elsewhere)
+
+    monkeypatch.setattr(config, "write_whole", then_the_folder_changes)
+    config.save_settings({"callsign": "N1"})
+    assert not list(elsewhere.iterdir()) and (folder / "settings.copy.json").exists()
+
+
 def test_the_key_is_written_the_same_way(folder, monkeypatch):
     (folder / ".env").write_text("OTHER=1\nOPENROUTER_API_KEY=old\n", encoding="utf-8")
     monkeypatch.setattr(server, "PROJECT_DIR", folder)
