@@ -111,6 +111,15 @@ describe('ending the engine', () => {
     )
     await new Promise((resolve) => setTimeout(resolve, 500))
     await kill(child, 300)
-    expect(() => process.kill(-(child.pid as number), 0)).toThrow() // nothing is left of the group
+    // Ended by force: the system clears it away a moment later.
+    const left = (): boolean => {
+      try {
+        return process.kill(-(child.pid as number), 0)
+      } catch {
+        return false
+      }
+    }
+    for (let tries = 0; left() && tries < 40; tries++) await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(left()).toBe(false)
   })
 })
