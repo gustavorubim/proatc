@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 import httpx
+
+from . import briefing
 
 SIMBRIEF_URL = "https://www.simbrief.com/api/xml.fetcher.php"
 
@@ -29,9 +31,11 @@ class FlightPlan:
     alternate: str | None = None
     source: str = "manual"
     airac: str | None = None  # the navigation data cycle it was made on, "2612", when the planner says
+    briefing: dict | None = field(default=None, repr=False, compare=False)  # what the pilot reads (briefing.py), never ATC
 
     def summary(self) -> dict:
-        data = asdict(self)
+        """What ATC works with, as the window, the journal, a saved log and the language model get it."""
+        data = asdict(replace(self, briefing=None))
         data["route"] = " ".join(self.route)
         return {key: value for key, value in data.items() if value not in (None, "", [])}
 
@@ -66,6 +70,7 @@ def from_simbrief(data: dict) -> FlightPlan:
         alternate=alternate.upper() if alternate else None,
         source="simbrief",
         airac=airac if airac and len(airac) == 4 and airac.isascii() and airac.isdigit() else None,
+        briefing=briefing.read(data),
     )
 
 

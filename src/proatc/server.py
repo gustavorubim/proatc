@@ -77,7 +77,7 @@ CLOSE_WAIT_S = 5  # a connection being cut off that does not close by then is dr
 # about ATC or voices, the key and the model, files, the sound check.
 REMOTE_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief", "tune", "chart", "simbrief",
                              "plan", "callsign", "clear_plan", "new_flight", "settings", "map_tiles", "map_lines",
-                             "map_route"))  # fmt: skip
+                             "map_route", "briefing"))  # fmt: skip
 REMOTE_SETTINGS = frozenset(("atc", "tts", "radio"))
 # Calls that may cost the user's OpenRouter credit: a paired device makes no more than this many a minute.
 PAID_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief"))
@@ -387,6 +387,11 @@ def navdata_view(session: Session) -> dict | None:
     return {**airac.status(nav), "plan": (plan.airac or "") if plan else "", "warning": plan_warning(session, plan)}
 
 
+def plan_view(plan) -> dict:
+    """The plan card: the plan as ATC has it, and the name of its briefing when there is one to open."""
+    return {**plan.summary(), **({"briefing": plan.briefing["id"]} if plan.briefing else {})}
+
+
 def _part(failed: list | None, name: str, make, default=None):
     """One part of the window's state. A part that fails is left out, and the rest is still shown: with `failed`,
     the failure is added to it; without (in the tests), it is raised."""
@@ -458,7 +463,7 @@ def build_state(session: Session, db: AirportDB, failed: list | None = None) -> 
     if session.joystick:
         state["settings"]["options"] = {**session.options, "joysticks": list(session.joystick.names)}
     if session.ready and session.engine.flight.plan:
-        state["plan"] = _part(failed, "flight plan", session.engine.flight.plan.summary)
+        state["plan"] = _part(failed, "flight plan", lambda: plan_view(session.engine.flight.plan))
     if not state["status"]["sim"]:
         return state
     raw = session.bridge.snapshot()
@@ -1095,6 +1100,10 @@ class AppServer:
         elif name == "map_route":
             if connection is not None:
                 self._to(connection, route_map(session).message(session.engine, session.bridge.snapshot()))
+        elif name == "briefing":
+            plan = session.engine.flight.plan
+            if connection is not None and plan is not None and plan.briefing:
+                self._to(connection, {"type": "briefing", **plan.briefing})
         elif name == "tune":
             session.tune(str(command.get("mhz", "")), other=command.get("radio") == "other")
         elif name == "capture_ptt":
