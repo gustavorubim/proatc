@@ -405,6 +405,7 @@ def test_the_same_instruction_is_put_in_more_than_one_way_and_always_carries_its
         radio.hear(real("c1", 51.5, 0.5, 34000.0, selected_ft=34000))
         said, answered = radio.hear(real("c1", 51.5, 0.5, 34000.0, selected_ft=30000))
         assert "flight level three zero zero" in said and "flight level three zero zero" in answered.replace("Flight", "flight")
+        assert said != answered
         levels.add((said, answered))
         said, answered = radio.hear(
             real("c1", 51.0, 1.85, 34000.0, selected_ft=30000, heading_true=90.0, speed_kt=450), after=AGAIN_S + 1

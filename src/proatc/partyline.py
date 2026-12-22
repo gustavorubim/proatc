@@ -251,8 +251,8 @@ class PartyLine:
         heard.spoke_at = now
         self.queued += 1
         reply = f"{answered[0].upper()}{answered[1:]}, {name}"
-        if self._rng is not None and self._rng.random() < 0.25:
-            reply = f"{name}, {answered}"  # some say who they are first
+        if self._rng is not None and answered != said and self._rng.random() < 0.25:
+            reply = f"{name}, {answered}"  # some say who they are first; not where it would be the controller's own words
         self._calls.append(Call(now, ident, name, f"{name}, {said}", reply))
         return True
 

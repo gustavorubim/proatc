@@ -3,10 +3,13 @@
 Reported of 0.55.0, into Ocean City (26N): cleared from 8,000 to 2,100 ft for an R NAV approach 45 miles out, more than 30
 miles before the fix. A controller gives the altitude to cross the fix at, and leaves the descent to the pilot."""
 
+import math
+
 import pytest
 
 from proatc import ifr
 from proatc.intents import Intent
+from proatc.navdata import distance_nm
 from tests.test_ifr import CALLSIGN, at
 from tests.test_procedures import FIXES, STAR, WESTERLY
 from tests.test_realism import make
@@ -77,3 +80,23 @@ def test_the_altitude_must_be_read_back_and_too_low_before_the_fix_is_told(tmp_p
     ifr.watch_level(engine.flight, at(51.55, 5.75, feet=4000, heading=180))
     told = engine.tick(approach, WESTERLY, low)
     assert told is not None and told.event == "level_bust"
+
+
+@pytest.mark.parametrize("ft_per_nm", [0, 318, 700])
+def test_a_pilot_still_high_at_the_fix_is_told_only_when_too_high_for_the_approach(tmp_path, monkeypatch, ft_per_nm):
+    """The descent is the pilot's to begin: one who never does is asked about it on final, and one who begins at the fix
+    and is on the glide path in time is sent to the tower."""
+    engine, approach, raw, _ = cleared(tmp_path, monkeypatch, 28, 8000)
+    engine.handle(Intent("readback", altitude=4000, runway="27"), approach, WESTERLY, raw)
+    here, feet, said, past_fix = (raw["lat"], raw["lon"]), 8000.0, [], False
+    for leg in engine.flight.arrival.plan.legs:
+        while (miles := distance_nm(*here, *leg.end)) > 0.3 and not said:
+            east, north = (leg.end[1] - here[1]) * 0.63, leg.end[0] - here[0]
+            here = (here[0] + (leg.end[0] - here[0]) * 0.25 / miles, here[1] + (leg.end[1] - here[1]) * 0.25 / miles)
+            if past_fix:
+                feet = max(feet - 0.25 * ft_per_nm, 300 + 318 * distance_nm(*here, 51.0, 5.37)) if ft_per_nm else feet
+            heading = math.degrees(math.atan2(east, north)) % 360
+            told = engine.tick(approach, WESTERLY, at(*here, feet=feet, heading=heading, speed=90))
+            said += [told.text] if told else []
+        past_fix = True
+    assert ("contact Eastfield Tower" if ft_per_nm else "you appear well above the glide path") in said[0]
