@@ -10,6 +10,8 @@ Click "Add OpenRouter key" and paste a key from [openrouter.ai/keys](https://ope
 
 Under Settings, Language model, choose "Built-in model". Nothing is downloaded until "Download and use" is pressed on one of the three. The app then fetches the model and the program that runs it ([llama.cpp](https://github.com/ggml-org/llama.cpp)), checks both against their published checksums, and starts to use the model when it is ready. It runs on four processor cores, or on the graphics card if you switch that on. Nothing you say leaves the computer. "Remove" deletes it again.
 
+![Settings, Language model: the three built-in models, each with its download size](built-in-model.png)
+
 | Model | Download | Memory | A call, four cores | Understood, of 60 in unusual wording | Asked again | Taken for something else |
 |---|---|---|---|---|---|---|
 | Gemma 4 E2B (recommended) | 3.1 GB | 3.1 GB | 0.3 s | 44 | 7 | 9 |
@@ -17,6 +19,8 @@ Under Settings, Language model, choose "Built-in model". Nothing is downloaded u
 | Qwen 3.5 2B | 1.3 GB | 2.3 GB | 0.3 s | 32 | 22 | 6 |
 
 Standard calls, exact readbacks and the calls to click need no model, so they work the same with all three. A model from OpenRouter still understands free wording best.
+
+With a server of your own (Ollama, LM Studio), the app gives the model twelve ordinary calls when it is chosen, and says so under the address when it understood too few of them.
 
 ## Windows 10 or 11
 

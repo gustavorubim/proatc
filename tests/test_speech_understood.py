@@ -104,6 +104,27 @@ def test_what_is_left_out_of_a_readback_is_not_filled_in():
     assert plainly(f"{text}, and request direct INPIP", instruction=text, expect=expect) is None
 
 
+def test_the_runway_to_hold_short_of_does_not_stand_for_the_one_to_taxi_to():
+    text, expect = "runway two two right, taxi via Alfa, hold short runway one eight", {"runway": "22R", "hold_short": "18"}
+    assert plainly(text, instruction=text, expect=expect)["runway"] == "22R"
+    assert plainly("taxi via Alfa, hold short runway one eight", instruction=text, expect=expect) is None
+
+
+def test_the_level_said_counts_and_not_the_one_on_the_button():
+    offer = {
+        "label": "Check in",
+        "text": f"{WHO}, climbing flight level 380",
+        "intent": {"intent": "check_in", "altitude": 38000},
+    }
+    assert plainly("climbing flight level 360", [offer]) == {"intent": "check_in", "altitude": 36000}
+
+
+def test_a_call_to_the_other_pilots_is_not_one_to_a_controller():
+    """Found by flying the sweeps' flights with every call spoken: a small field's own name is "Center"."""
+    said = f"Center traffic, {WHO}, going around runway three five, Center"
+    assert heard.plainly(said, (), callsign=WHO, station="Center Traffic") is None
+
+
 def rows():
     for name in ("UNDERSTOOD", "FRESH", "HELD_OUT"):
         for row in getattr(bench, name):
