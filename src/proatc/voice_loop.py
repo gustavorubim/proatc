@@ -62,6 +62,7 @@ from .phraseology import filed_callsign
 from .procedures import NavaidNames, route_fixes
 from .ptt import PushToTalk
 from .radio import AtisBroadcaster, SecondRadio, SimClock, briefing, current_station, observe, station_voice, transmit
+from .radiopower import RadioPower
 from .replay import load as load_log
 from .replay import snapshot
 from .smallmodel import ENOUGH, SmallParser
@@ -358,6 +359,8 @@ class Session:
 
         self.bridge = XPBridge(config.sim.host, config.sim.port)
         self.bridge.callsign = str(load_settings().get("callsign") or "")
+        self.bridge.power = RadioPower(PROJECT_DIR / "data" / "radio-power.json")
+        self.bridge.power.enabled = config.atc.radio_power
         self.bridge.start()
         if self.bridge.wait_for_data(4):
             emit({"type": "status", "text": f"Connected to X-Plane. Aircraft: {describe(self.bridge.snapshot())}"})
@@ -604,6 +607,8 @@ class Session:
             self.joystick.bind(self.config.ptt.joystick, self.config.ptt.joystick_button)
         if "holding" in atc:
             self.engine.holding = atc["holding"]
+        if "radio_power" in atc:
+            self.bridge.power.enabled = atc["radio_power"]
         if "traffic" in atc:
             self.engine.traffic_enabled = atc["traffic"]
         if "real_atis" in atc and bool(atc["real_atis"]) != (self.engine.real_atis is not None):
@@ -1353,7 +1358,11 @@ def _someone_listening(bridge, db, emit: Emit) -> bool:
     """False, with a note, when the tuned frequency has no controller in range."""
     if not bridge.connected:
         return True  # no sim: free-talk mode
-    khz, station = current_station(db, bridge.snapshot())
+    raw = bridge.snapshot()
+    khz, station = current_station(db, raw)
+    if transmit_radio(raw) in (raw.get("radios_off") or ()):
+        emit({"type": "info", "text": f"nobody answers: COM{transmit_radio(raw)} is off or has no power"})
+        return False
     tuned = f"{khz / 1000:.3f}" if khz else "no frequency"
     if station is None:
         emit({"type": "info", "text": f"nobody answers: no station in range on {tuned}"})

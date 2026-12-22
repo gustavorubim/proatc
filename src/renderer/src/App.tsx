@@ -329,7 +329,13 @@ function TunedCard({ engine }: { engine: EngineState | null }) {
       <div className="eyebrow">Tuned</div>
       <div className="freq">{radio?.mhz ?? '---.---'}</div>
       <div className="station">
-        {station ? station.callsign : engine?.status.sim ? 'No station in range' : xplaneLight(engine).label}
+        {station
+          ? station.callsign
+          : radio?.off
+            ? `COM${radio.off} is off or has no power`
+            : engine?.status.sim
+              ? 'No station in range'
+              : xplaneLight(engine).label}
       </div>
       {station?.airport && (
         <div className="muted">

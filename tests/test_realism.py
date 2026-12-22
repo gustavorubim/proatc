@@ -408,6 +408,14 @@ def test_chatter_is_built_from_the_station_and_never_uses_your_callsign(tmp_path
     assert any("runway two seven, cleared to land" in line for line in said)  # the real runway in use
     centre = engine.centers.station_for(engine.centers.at(51.0, 0.0, 30000))
     assert "flight level" in " ".join(chatter.exchange(centre, None, engine, rng)[1] for _ in range(12))
+    # Flights go on to the next controller: from a departure to the centre, and from a centre to the one next door.
+    departure = db.station(125500, 51.0, -1.0)
+    assert "contact Westland Control one two seven decimal five" in " ".join(
+        chatter.exchange(departure, ISSUE, engine, rng)[1] for _ in range(40)
+    )
+    engine.last_raw = at(51.0, 1.5, feet=30000)
+    onward = " ".join(chatter.exchange(centre, None, engine, rng)[1] for _ in range(80))
+    assert "contact Eastland Control one three two decimal one" in onward and "contact Westland" not in onward
     assert 20 <= chatter.gap_seconds("tower", "some", rng) <= 80 and chatter.gap_seconds("tower", "busy", rng) <= 40
 
 

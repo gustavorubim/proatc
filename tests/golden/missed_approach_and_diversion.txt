@@ -1,6 +1,6 @@
 -- Vectors, a request for another approach, the weather closes in
 PILOT -> Eastfield Approach: check_in altitude=7000
-  ATC      Speedbird one two three, Eastfield Approach, identified, route direct Iafne, descend altitude four thousand feet, Q N H one zero one three, cleared R NAV approach runway two seven via Iafne, report established
+  ATC      Speedbird one two three, Eastfield Approach, identified, route direct Iafne, cross Iafne at or above altitude four thousand feet, Q N H one zero one three, cleared R NAV approach runway two seven via Iafne, report established
            [phase=airborne  assigned_runway=27  cleared_level=4,000 ft  approach=R NAV runway 27]
 PILOT -> Eastfield Approach: request_approach approach=NDB
   ATC      Speedbird one two three, unable, no N D B approach runway two seven, expect R NAV approach runway two seven

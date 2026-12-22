@@ -337,6 +337,8 @@ export interface EngineState {
   radio: {
     mhz: string | null
     station: { callsign: string; kind: string; airport: string | null; distance_nm: number } | null
+    /** The radio selected for transmitting (1 or 2) while it is off or has no power. */
+    off?: number | null
     /** The COM radio that is not transmitted on: heard when the aircraft's audio panel has it on. */
     second?: { radio: number; mhz: string; listening: boolean; station: string | null; kind: string | null }
   } | null
@@ -440,6 +442,7 @@ export interface EngineState {
         traffic: boolean
         chatter: string
         second_radio: boolean
+        radio_power: boolean
         real_atis: boolean
         real_traffic: boolean
         datalink: boolean

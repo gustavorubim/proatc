@@ -49,6 +49,11 @@ DATAREFS = {
     "com2_listen": "sim/cockpit2/radios/actuators/audio_selection_com2",
     "com1_volume": "sim/cockpit2/radios/actuators/audio_volume_com1",
     "com2_volume": "sim/cockpit2/radios/actuators/audio_volume_com2",
+    # Whether they have power (radiopower.py).
+    "com1_power": "sim/cockpit2/radios/actuators/com1_power",
+    "com2_power": "sim/cockpit2/radios/actuators/com2_power",
+    "bus_volts": "sim/cockpit2/electrical/bus_volts",
+    "aircraft_file": "sim/aircraft/view/acf_relative_path",
     "zulu_seconds": "sim/time/zulu_time_sec",
     # Weather at the aircraft (names from the sim's DataRefs.txt).
     "wx_qnh_pas": "sim/weather/aircraft/qnh_pas",
@@ -75,7 +80,9 @@ DATAREFS = {
 
 
 def tuned_khz(state: dict) -> int | None:
-    """Frequency of the COM radio selected for transmitting."""
+    """Frequency of the COM radio selected for transmitting; None while it is off, as if none were tuned."""
+    if transmit_radio(state) in (state.get("radios_off") or ()):
+        return None
     key = "com2_khz" if state.get("com_selection") == 7 else "com1_khz"
     value = state.get(key)
     return int(value) if value else None
@@ -119,6 +126,7 @@ def other_radio(state: dict) -> dict:
     khz = state.get(f"com{number}_khz")
     volume = state.get(f"com{number}_volume")
     listening = bool(khz) and bool(state.get(f"com{number}_listen")) and (volume is None or volume > 0.05)
+    listening = listening and number not in (state.get("radios_off") or ())
     return {"radio": number, "khz": int(khz) if khz else None, "listening": listening,
             "volume": 1.0 if volume is None else max(0.0, min(1.0, float(volume)))}  # fmt: skip
 
@@ -258,6 +266,7 @@ class XPBridge:
         self.overlay = None
         # The callsign the pilot gave in the app: the sim's state carries it beside the aircraft's registration.
         self.callsign = ""
+        self.power = None  # radiopower.RadioPower: adds to every snapshot which radios are off
 
     # ---- REST -------------------------------------------------------------
 
@@ -364,6 +373,8 @@ class XPBridge:
             state = dict(self._state)
         if state and self.callsign:
             state["callsign"] = self.callsign
+        if state and self.power is not None:
+            state["radios_off"] = self.power.off(state)
         overlay = self.overlay
         return overlay(state) if overlay is not None and state else state
 

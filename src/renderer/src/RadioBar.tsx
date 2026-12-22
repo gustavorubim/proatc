@@ -67,7 +67,12 @@ export function RadioBar({ store, send, viewKey, onFull, onExit, onKeyboard }: R
           <div className="bar-mhz">{engine?.radio?.mhz ?? '---.---'}</div>
           <div className="bar-station">
             <span className={`bar-dot bar-dot-${tone}`} title={light.detail ?? light.label} />
-            {engine?.radio?.station?.callsign ?? (ready && engine?.status.sim ? 'No controller here' : light.label)}
+            {engine?.radio?.station?.callsign ??
+              (ready && engine?.radio?.off
+                ? `COM${engine.radio.off} is off`
+                : ready && engine?.status.sim
+                  ? 'No controller here'
+                  : light.label)}
           </div>
         </div>
         <div className={`bar-said bar-said-${said.tone}`} aria-live="polite">

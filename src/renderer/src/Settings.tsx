@@ -384,6 +384,12 @@ export function SettingsDialog({
             <Toggle on={values.atc.second_radio} onChange={(on) => change('atc', 'second_radio', on)} />
           </Row>
           <Row
+            label="Radios need power"
+            hint="A radio that is switched off or has no electrical power is silent. Switch this off if an aircraft's radios stay silent when they should not"
+          >
+            <Toggle on={values.atc.radio_power} onChange={(on) => change('atc', 'radio_power', on)} />
+          </Row>
+          <Row
             label="Real-world runways"
             hint="Use the runways the real airport is using now. On real weather, from its digital ATIS (about 75 US airports; only the airport's code is sent, to atis.info). With real-world traffic on, anywhere, from the real aircraft seen landing and departing there"
           >

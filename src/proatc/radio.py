@@ -292,7 +292,7 @@ class AtisBroadcaster(threading.Thread):
         self._chatter_at = 0.0  # when the next exchange is due
         self._chatter_until = 0.0  # while an exchange is playing
         # With real-world traffic on, the other flights heard are the real aircraft around (partyline.py).
-        self.party = partyline.PartyLine(clock.monotonic)
+        self.party = partyline.PartyLine(clock.monotonic, self._rng)
         self.traffic_feed = None  # realtraffic.RealTraffic, set by the session while it is on
         self.datalink = None  # datalink.Datalink, set by the session while it is on
         self._tuned: int | None = None  # the frequency at the last tick

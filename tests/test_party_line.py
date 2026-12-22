@@ -4,7 +4,9 @@ around, as each is seen to do it. Sound only. Every aircraft here is made up."""
 from __future__ import annotations
 
 import math
+import random
 import threading
+from dataclasses import replace
 
 from proatc import partyline
 from proatc.atis import AtisBook
@@ -46,10 +48,10 @@ def final(ident: str, miles: float, threshold=EAST_27, elevation: float = 300.0,
 class Frequency:
     """One station listened to over time: each `hear` is a later look at the real aircraft."""
 
-    def __init__(self, engine, station, issue=ISSUE):
+    def __init__(self, engine, station, issue=ISSUE, rng=None):
         self.engine, self.station, self.issue = engine, station, issue
         self.clock = Clock()
-        self.party = PartyLine(self.clock)
+        self.party = PartyLine(self.clock, rng)
 
     def hear(self, *aircraft, after: float = 5.0, own: str = "") -> list[str]:
         self.clock.seconds += after
@@ -217,6 +219,30 @@ def test_approach_sends_a_real_arrival_on_final_to_the_tower(tmp_path):
     assert radio.hear(final("a1", 4.0), after=AGAIN_S + 1) == []  # the tower's from here: not heard on approach
 
 
+def test_an_arrival_just_cleared_for_the_approach_is_still_sent_to_the_tower(tmp_path):
+    """From nine minutes of real traffic around New York: not one arrival was, each had been spoken to on the way in."""
+    _, engine, approach, _ = make(tmp_path)
+    radio = Frequency(engine, approach)
+    radio.hear(real("a1", 51.1, 5.8, 4500.0, selected_ft=5000))
+    assert "descend" in radio.hear(final("a1", 9.0, selected_ft=2000))[0]
+    assert radio.hear(final("a1", 7.6, selected_ft=2000), after=20) == []
+    assert "contact Eastfield Tower" in radio.hear(final("a1", 6.9, selected_ft=2000), after=25)[0]
+
+
+def test_an_arrival_whose_way_in_curves_round_to_the_runway_is_sent_to_the_tower_too(tmp_path):
+    """Runway 13L at Kennedy: lined up with the runway in the last mile only."""
+    _, engine, approach, _ = make(tmp_path)
+    radio = Frequency(engine, approach)
+    north = {"heading_true": 180.0, "speed_kt": 180, "vertical_fpm": -900}  # at right angles to runway 27
+    radio.hear(real("a1", 51.25, 5.33, 4500.0, **north), real("a2", 51.25, 5.33, 4500.0, **north, callsign="AFR90"))
+    said = radio.hear(
+        real("a1", 51.12, 5.33, 2300.0, **north),
+        real("a2", 51.12, 5.33, 2300.0, **{**north, "heading_true": 0.0}, callsign="AFR90"),  # flying away
+        after=60,
+    )
+    assert said[0].startswith("Speedbird one two three, contact Eastfield Tower") and len(said) == 2
+
+
 def test_departure_identifies_a_real_departure_and_climbs_it(tmp_path):
     db, engine, _, _ = make(tmp_path)
     radio = Frequency(engine, db.station(125500, 51.0, -1.0))
@@ -240,6 +266,152 @@ def test_the_centre_is_heard_changing_the_levels_of_real_aircraft_in_the_cruise(
         "Speedbird one two three, descend flight level three zero zero",
         "Descend flight level three zero zero, Speedbird one two three",
     ]  # the one at four thousand feet is not the centre's
+
+
+# ---- from one controller to the next -----------------------------------------------------------------------------
+
+
+def centre_at(engine, lat: float, lon: float):
+    return engine.centers.station_for(engine.centers.at(lat, lon, 30000))
+
+
+def test_departure_sends_a_real_departure_to_the_centre_once_and_talks_to_it_no_more(tmp_path):
+    db, engine, _, _ = make(tmp_path)
+    radio = Frequency(engine, db.station(125500, 51.0, -1.0))
+    climbing = {"speed_kt": 280, "vertical_fpm": 2200, "callsign": "AFR90"}
+    radio.hear(real("d1", 51.0, -1.15, 5000.0, selected_ft=12000, **climbing))
+    assert radio.hear(real("d1", 51.0, -1.25, 9000.0, selected_ft=12000, **climbing), after=AGAIN_S + 1) == []  # not yet
+    said = radio.hear(real("d1", 51.0, -1.4, 11000.0, selected_ft=12000, **climbing), after=AGAIN_S + 1)
+    assert said == [
+        "Air France niner zero, contact Westland Control one two seven decimal five",
+        "One two seven decimal five, Air France niner zero",
+    ]
+    # A new level after that is the centre's to give.
+    assert radio.hear(real("d1", 51.0, -1.5, 13000.0, selected_ft=33000, **climbing), after=AGAIN_S + 1) == []
+
+
+def test_a_low_aircraft_far_from_the_airport_is_not_sent_to_the_centre(tmp_path):
+    db, engine, _, _ = make(tmp_path)
+    radio = Frequency(engine, db.station(125500, 51.0, -1.0))
+    light = {"speed_kt": 110, "vertical_fpm": 600}
+    radio.hear(real("d1", 51.0, -1.9, 3000.0, **light))
+    assert radio.hear(real("d1", 51.0, -2.0, 3600.0, **light), after=AGAIN_S + 1) == []  # 37 miles out
+    assert "contact Westland" in radio.hear(real("d1", 51.0, -2.02, 7000.0, **light), after=AGAIN_S + 1)[0]
+
+
+def test_a_hand_off_waits_until_the_last_call_is_over_and_is_not_left_out(tmp_path):
+    db, engine, _, _ = make(tmp_path)
+    radio = Frequency(engine, db.station(125500, 51.0, -1.0))
+    climbing = {"speed_kt": 280, "vertical_fpm": 2200}
+    radio.hear(real("d1", 51.0, -1.15, 9500.0, selected_ft=10000, **climbing))
+    assert "climb" in radio.hear(real("d1", 51.0, -1.2, 9900.0, selected_ft=24000, **climbing), after=AGAIN_S + 1)[0]
+    assert radio.hear(real("d1", 51.0, -1.25, 10800.0, selected_ft=24000, **climbing)) == []  # five seconds later
+    said = radio.hear(real("d1", 51.0, -1.3, 11500.0, selected_ft=24000, **climbing), after=AGAIN_S)
+    assert "contact Westland Control" in said[0]
+
+
+def test_the_centre_sends_a_real_aircraft_to_the_next_one_before_the_boundary(tmp_path):
+    _, engine, _, _ = make(tmp_path)
+    radio = Frequency(engine, centre_at(engine, 51.0, 0.0), issue=None)
+    east = {"heading_true": 90.0, "speed_kt": 450, "callsign": "DLH456"}  # the boundary is at two degrees east
+    assert radio.hear(real("c1", 51.0, 1.0, 34000.0, **east)) == []
+    assert radio.hear(real("c1", 51.0, 1.4, 34000.0, **east), after=60) == []  # 23 miles before it
+    said = radio.hear(real("c1", 51.0, 1.8, 34000.0, **east), after=60)  # 8 miles
+    assert said == [
+        "Lufthansa four five six, contact Eastland Control one three two decimal one",
+        "One three two decimal one, Lufthansa four five six",
+    ]
+    assert radio.hear(real("c1", 51.0, 1.9, 34000.0, **east), after=60) == []
+    west = {"heading_true": 270.0, "speed_kt": 450, "callsign": "AFR90"}  # and one flying away from it is not sent there
+    assert radio.hear(real("c2", 51.0, 1.8, 34000.0, **west), after=60) == []
+
+
+def test_the_centre_sends_a_real_arrival_to_the_approach_of_the_airport_it_comes_down_to(tmp_path):
+    _, engine, approach, _ = make(tmp_path)
+    radio = Frequency(engine, centre_at(engine, 51.0, 5.0), issue=None)
+    down = {"heading_true": 270.0, "speed_kt": 320, "vertical_fpm": -1800, "callsign": "KLM12"}
+    radio.hear(real("a1", 51.0, 7.4, 26000.0, **down))
+    assert radio.hear(real("a1", 51.0, 6.6, 21000.0, **down), after=60) == []  # too high yet
+    said = radio.hear(real("a1", 51.0, 6.3, 16500.0, **down), after=60)
+    assert said[0].startswith("K L M one two, contact Eastfield Approach ")
+    # One that comes down past the airport, and one that only comes a little lower, stay with the centre.
+    past = {**down, "heading_true": 0.0, "callsign": "SWR5"}
+    level = {**down, "vertical_fpm": 0, "callsign": "SWR6"}
+    assert radio.hear(real("p1", 51.0, 6.3, 16600.0, **past), real("p2", 51.0, 6.3, 16600.0, **level)) == []
+    assert radio.hear(real("p1", 51.05, 6.3, 16500.0, **past), real("p2", 51.0, 6.28, 16600.0, **level), after=60) == []
+
+
+def test_of_two_airports_ahead_the_arrival_is_coming_down_to_the_main_one(tmp_path, monkeypatch):
+    _, engine, approach, _ = make(tmp_path)
+    main = approach.airport
+    short = [replace(runway, length_m=1900) for runway in main.runways]
+    named = [replace(freq, label="SMALLTOWN APP", khz=119900) for freq in main.freqs if freq.kind == "approach"]
+    small = replace(main, ident="LFSM", name="Smalltown", lon=main.lon + 0.1, runways=short, freqs=named)
+    monkeypatch.setattr(engine.db, "with_runway", lambda lat, lon, radius, length, limit=12: [(31.0, small), (35.0, main)])
+    radio = Frequency(engine, centre_at(engine, 51.0, 5.0), issue=None)
+    down = {"heading_true": 270.0, "speed_kt": 320, "vertical_fpm": -1800}
+    radio.hear(real("a1", 51.0, 6.5, 19500.0, **down))
+    assert "contact Eastfield Approach" in radio.hear(real("a1", 51.0, 6.3, 16500.0, **down), after=60)[0]
+
+
+def test_the_first_call_on_the_new_frequency_is_answered_only_when_it_was_seen_on_the_old_one(tmp_path):
+    _, engine, approach, _ = make(tmp_path)
+    radio = Frequency(engine, approach)
+    down = {"heading_true": 270.0, "speed_kt": 300, "vertical_fpm": -1800}
+    radio.hear(real("a1", 51.0, 6.3, 18500.0, **down))  # with the centre
+    said = radio.hear(real("a1", 51.0, 6.25, 16900.0, **down))
+    assert said == [
+        "Speedbird one two three, radar contact, expect vectors runway two seven",
+        "Expecting vectors runway two seven, Speedbird one two three",
+    ]
+    # Around a city most of the aircraft that come near are going somewhere else: level, or not towards this airport.
+    level, past = {**down, "vertical_fpm": 0, "callsign": "SWR5"}, {**down, "heading_true": 0.0, "callsign": "SWR6"}
+    radio.hear(real("o1", 51.0, 6.3, 18500.0, **level), real("o2", 51.0, 6.3, 18500.0, **past), after=60)
+    assert radio.hear(real("o1", 51.0, 6.25, 16900.0, **level), real("o2", 51.05, 6.3, 16900.0, **past)) == []
+    # New in the feed, but nobody saw it come: it may have been on the frequency all along.
+    assert radio.hear(real("a2", 51.0, 6.2, 9000.0, callsign="AFR90", **down), after=60) == []
+
+
+def test_a_frequency_tuned_again_starts_afresh(tmp_path):
+    """An aircraft the centre has sent on is not forgotten as one it may talk to when the user comes back to it."""
+    _, engine, _, _ = make(tmp_path)
+    radio = Frequency(engine, centre_at(engine, 51.0, 0.0), issue=None)
+    east = {"heading_true": 90.0, "speed_kt": 450}
+    radio.hear(real("c1", 51.0, 1.0, 34000.0, **east))
+    assert "contact Eastland" in radio.hear(real("c1", 51.0, 1.85, 34000.0, **east), after=60)[0]
+    radio.station = centre_at(engine, 51.0, 5.0)
+    radio.hear(real("c1", 51.0, 2.1, 34000.0, selected_ft=34000, **east))
+    said = radio.hear(real("c1", 51.0, 2.3, 34000.0, selected_ft=36000, **east), after=AGAIN_S + 1)
+    assert said[0] == "Speedbird one two three, climb flight level three six zero"
+    # Turned back to the first centre, and the user with it: that one talks to it again.
+    radio.station = centre_at(engine, 51.0, 0.0)
+    radio.hear(real("c1", 51.0, 1.0, 36000.0, selected_ft=36000, **{**east, "heading_true": 270.0}), after=60)
+    said = radio.hear(real("c1", 51.0, 0.9, 36000.0, selected_ft=32000, **{**east, "heading_true": 270.0}), after=60)
+    assert said[0] == "Speedbird one two three, descend flight level three two zero"
+
+
+def test_the_same_instruction_is_put_in_more_than_one_way_and_always_carries_its_numbers(tmp_path):
+    _, engine, _, tower = make(tmp_path)
+    centre = centre_at(engine, 51.0, 0.0)
+    landing, levels, onward = set(), set(), set()
+    for seed in range(40):
+        radio = Frequency(engine, tower, rng=random.Random(seed))
+        radio.hear(final("a1", 7.0))
+        said, answered = radio.hear(final("a1", 5.0))
+        assert "runway two seven, cleared to land" in said and "Speedbird one two three" in answered
+        assert "land" in answered and "two seven" in answered
+        landing.add((said, answered))
+        radio = Frequency(engine, centre, issue=None, rng=random.Random(seed))
+        radio.hear(real("c1", 51.5, 0.5, 34000.0, selected_ft=34000))
+        said, answered = radio.hear(real("c1", 51.5, 0.5, 34000.0, selected_ft=30000))
+        assert "flight level three zero zero" in said and "flight level three zero zero" in answered.replace("Flight", "flight")
+        levels.add((said, answered))
+        said, answered = radio.hear(
+            real("c1", 51.0, 1.85, 34000.0, selected_ft=30000, heading_true=90.0, speed_kt=450), after=AGAIN_S + 1
+        )
+        assert "Eastland Control" in said and all("one three two decimal one" in line.lower() for line in (said, answered))
+        onward.add((said, answered))
+    assert len(landing) >= 3 and len(levels) >= 3 and len(onward) >= 4
 
 
 # ---- the ground --------------------------------------------------------------------------------------------------

@@ -57,7 +57,7 @@ from .radio import current_station, monitored, observe
 from .routemap import RouteMap
 from .traffic import sim_targets
 from .voice_loop import Session
-from .xpbridge import SimUnavailable, describe, magnetic_variation, same_channel
+from .xpbridge import SimUnavailable, describe, magnetic_variation, same_channel, transmit_radio
 
 BACKLOG = 200
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I: the code is typed on a phone
@@ -490,6 +490,7 @@ def _radio(state: dict, session: Session, db: AirportDB, raw: dict):
     khz, station = current_station(db, raw)
     state["radio"] = {
         "mhz": f"{khz / 1000:.3f}" if khz else None,
+        "off": transmit_radio(raw) if transmit_radio(raw) in (raw.get("radios_off") or ()) else None,
         "station": {"callsign": station.callsign, "kind": station.kind,
                     "airport": station.airport.ident if station.airport else None,
                     "distance_nm": round(station.distance_nm, 1)} if station else None,
