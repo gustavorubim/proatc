@@ -190,7 +190,8 @@ def test_a_paired_device_cannot_key_the_microphone_capture_keys_or_change_what_i
         }
         phone.send(json.dumps({"cmd": "settings", "changes": changes}))
         for _ in range(50):
-            if app.session.config.atc.holding == "always":
+            # Until it is saved, not only in use: the save must not outlast the test, and its folder.
+            if app.session.config.atc.holding == "always" and config_module.settings_copy_path().exists():
                 break
             threading.Event().wait(0.05)
     config = app.session.config

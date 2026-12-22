@@ -404,10 +404,11 @@ def save_settings(changes: dict) -> None:
     """Change what the app remembers; everything else in it stays. Raises OSError, with the file as it was, when
     it cannot be read or written."""
     with SETTINGS_LOCK:
+        path, copy = settings_path(), settings_copy_path()  # both now: the copy goes beside the file it is a copy of
         text = json.dumps({**_stored_settings(), **changes}, indent=2)
-        write_whole(settings_path(), text)
+        write_whole(path, text)
         try:
-            write_whole(settings_copy_path(), text)
+            write_whole(copy, text)
         except OSError:
             pass  # the settings themselves are saved
 
