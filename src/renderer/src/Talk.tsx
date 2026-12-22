@@ -1,11 +1,17 @@
 import { useEffect, useRef } from 'react'
-import type { Command } from '../../shared/protocol'
+import type { Command, EngineState } from '../../shared/protocol'
 
 interface TalkProps {
   live: boolean
   ready: boolean
   hint: string
   send: (command: Command) => void
+}
+
+/** What the talk button says when pointed at: the key or joystick button that does the same, where there is one. */
+export function talkHint(engine: EngineState | null): string {
+  const key = engine?.status.ptt_key
+  return key ? `Hold to talk (or hold ${key})` : 'Hold to talk'
 }
 
 /**

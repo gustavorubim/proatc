@@ -48,6 +48,16 @@ describe('store', () => {
     expect(new Set(store.log.map((line) => line.id)).size).toBe(6)
   })
 
+  it('keeps the calls being made, and forgets them all when the engine has gone', () => {
+    const calling = (store: Store): string[] => store.calling
+    let store = reduce(initialStore, { type: 'clicked', label: 'Request taxi' })
+    expect(calling(reduce(store, { type: 'clicked', label: 'Request taxi' }))).toEqual(['Request taxi'])
+    expect(calling(reduce(store, { type: 'click_forgotten', label: 'Request taxi' }))).toEqual([])
+    store = feed([{ type: 'calling', labels: ['Request taxi', 'Radio check'] }], store)
+    expect(calling(store)).toEqual(['Request taxi', 'Radio check'])
+    expect(calling(reduce(store, { type: 'link', link: 'closed' }))).toEqual([])
+  })
+
   it('tracks transmit state, start-up progress and the link', () => {
     let store = feed([
       { type: 'status', text: 'Loading speech models (first run downloads the speech-to-text model)...' },

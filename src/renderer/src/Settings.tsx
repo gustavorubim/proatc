@@ -350,7 +350,7 @@ export function SettingsDialog({
             hint={
               capturing
                 ? 'Press the key or joystick button now. Esc cancels.'
-                : `Keyboard: ${values.ptt.key}` +
+                : (values.ptt.key === 'none' ? 'No keyboard key' : `Keyboard: ${values.ptt.key}`) +
                   (values.ptt.joystick
                     ? ` · ${values.ptt.joystick}, button ${(values.ptt.joystick_button ?? 0) + 1}`
                     : '')
@@ -363,6 +363,15 @@ export function SettingsDialog({
             >
               {capturing ? 'Listening…' : 'Change…'}
             </button>
+            {values.ptt.joystick && values.ptt.key !== 'none' && !capturing && (
+              <button
+                className="ghost"
+                title="Only the joystick button talks: the keyboard key is left to X-Plane"
+                onClick={() => change('ptt', 'key', 'none')}
+              >
+                Remove key
+              </button>
+            )}
             {values.ptt.joystick && !capturing && (
               <button className="ghost" onClick={() => send({ cmd: 'clear_joystick' })}>
                 Remove joystick
@@ -472,6 +481,22 @@ export function SettingsDialog({
               <Toggle on={values.tts.local_accents} onChange={(on) => change('tts', 'local_accents', on)} />
             </Row>
           )}
+          <Row
+            label="Processor cores for speech"
+            hint="Making a controller's voice takes the processor for a second or two at each sentence. Fewer cores leave more to X-Plane and take a little longer: with 4, about 0.8 seconds more than with all of 16"
+          >
+            <select value={values.tts.threads} onChange={(e) => change('tts', 'threads', Number(e.target.value))}>
+              {[...new Set([1, 2, 4, 6, 8, values.tts.threads])]
+                .filter((cores) => cores > 0)
+                .sort((a, b) => a - b)
+                .map((cores) => (
+                  <option key={cores} value={cores}>
+                    {cores}
+                  </option>
+                ))}
+              <option value={0}>All</option>
+            </select>
+          </Row>
           {(
             [
               ['voice', values.tts.vary_voices ? 'Controllers (when not varied)' : 'Controllers'],

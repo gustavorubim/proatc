@@ -6,8 +6,13 @@ import threading
 
 from pynput import keyboard
 
+from .config import NO_KEY
+
 
 def _parse_key(name: str):
+    """The key of this name; None for no key at all."""
+    if name == NO_KEY:
+        return None
     if len(name) == 1:
         return keyboard.KeyCode.from_char(name)
     try:
@@ -51,12 +56,12 @@ class PushToTalk:
         self.key = key
 
     def _on_press(self, key) -> None:
-        if _same_key(key, self.key):
+        if self.key is not None and _same_key(key, self.key):  # a key the system cannot name comes as None too
             self._held = key
             self.press()
 
     def _on_release(self, key) -> None:
-        if _same_key(key, self.key) or (self._held is not None and _same_key(key, self._held)):
+        if (self.key is not None and _same_key(key, self.key)) or (self._held is not None and _same_key(key, self._held)):
             self._held = None
             self.release()
 

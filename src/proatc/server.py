@@ -40,7 +40,7 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 from websockets.sync.server import serve
 
-from . import airac
+from . import airac, leaving
 from . import phraseology as say
 from .airspace import CONTROLLED
 from .atis import decoded, pressure_shown, runways_in_use, uses_faa_style
@@ -420,7 +420,7 @@ def build_state(session: Session, db: AirportDB, failed: list | None = None) -> 
             "has_key": session.controller is not None,
             "model": config.llm.local_model if config.llm.provider == "local" else config.llm.model,
             "provider": config.llm.provider,
-            "ptt_key": config.ptt.key,
+            "ptt_key": session.talk_key(),
             "stt_device": session.stt.device if session.ready else None,
             "copilot": config.atc.copilot,
         },
@@ -658,7 +658,7 @@ class AppServer:
     def emit(self, event: dict) -> None:
         if event.get("type") == "loading":
             self._loading = event  # a window that opens later is told only how far start-up is now
-        elif event.get("type") != "tx":
+        elif event.get("type") not in ("tx", "calling"):  # about this moment: nothing to a window that opens later
             self.backlog.append(event)
         self._broadcast(json.dumps(event), None if event.get("type") in PRIVATE_EVENTS else json.dumps(event))
         if event.get("type") in ("status", "error", "info"):
@@ -1084,7 +1084,7 @@ class AppServer:
         elif name == "capture_ptt":
             session.capture_ptt()
         elif name == "clear_joystick":
-            session.apply_settings({"ptt": {"joystick": None, "joystick_button": None}})
+            session.remove_joystick()
         elif name in ("explain", "what_next", "debrief"):
             session.ask(name)
         elif name == "save_log":
@@ -1103,7 +1103,8 @@ class AppServer:
         elif name == "say" and str(command.get("text", "")).strip():
             session.submit(str(command["text"]).strip()[:500])
         elif name == "click" and str(command.get("text", "")).strip():
-            session.submit(str(command["text"]).strip()[:500], Intent.from_dict(command.get("intent") or {}))
+            label = str(command.get("label") or "")[:80]
+            session.submit(str(command["text"]).strip()[:500], Intent.from_dict(command.get("intent") or {}), label)
 
     # ---- the view for other devices ------------------------------------------
 
@@ -1197,6 +1198,11 @@ class AppServer:
         self.emit({"type": "status", "text": f"SELFTEST OK {json.dumps(versions)}"})
         threading.Event().wait(60)
 
+    def close(self) -> None:
+        """Let go of the radio, the microphone and the sim: the engine is about to end."""
+        self.session.close()
+        self.set_remote(False)
+
     def run(self) -> None:
         server = serve(self._handle, "127.0.0.1", self.port)
         threading.Thread(target=server.serve_forever, name="app-server", daemon=True).start()
@@ -1229,4 +1235,6 @@ def serve_app(config: Config, port: int) -> None:
     token = os.environ.get("PROATC_TOKEN", "")
     if not token:
         raise SystemExit("PROATC_TOKEN is not set. The desktop app sets it when it starts the engine.")
-    AppServer(config, port, token).run()
+    app = AppServer(config, port, token)
+    leaving.on_stop(app.close)
+    app.run()

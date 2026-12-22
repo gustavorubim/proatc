@@ -134,7 +134,9 @@ function runSelfTest(): void {
   })
   const finish = (ok: boolean, detail: string): void => {
     writeFileSync(target, `${ok ? 'ok' : 'fail'}: ${detail}\n\n${engineLog.join('\n')}\n`)
-    app.exit(ok ? 0 : 1)
+    if (ok)
+      app.quit() // as a person closes it, so that what it leaves running is seen
+    else app.exit(1)
   }
   const timeout = setTimeout(
     () => finish(false, 'timed out'),
@@ -191,8 +193,9 @@ if (!app.requestSingleInstanceLock()) {
   })
   ipcMain.handle('update-state', () => getUpdateState())
   ipcMain.handle('update-check', () => checkForUpdates(true))
-  ipcMain.handle('update-install', () => installUpdate(() => engine?.stop()))
+  ipcMain.handle('update-install', () => installUpdate(async () => engine?.stop()))
   ipcMain.handle('update-open', () => openReleases())
+  ipcMain.handle('exit', () => app.quit())
 
   void app.whenReady().then(async () => {
     // Every other permission (camera, microphone, location, notifications…) is refused.
@@ -210,8 +213,19 @@ if (!app.requestSingleInstanceLock()) {
     }
   })
 
-  app.on('before-quit', () => engine?.stop())
-  app.on('will-quit', () => globalShortcut.unregisterAll())
-  app.on('quit', () => engine?.stop())
+  // The app waits for the engine to end, and ends it by force if it does not: a window that has closed leaves nothing
+  // running behind it.
+  let engineEnded = false
+  app.on('will-quit', (event) => {
+    globalShortcut.unregisterAll()
+    if (engineEnded || !engine) return
+    event.preventDefault()
+    void engine.stop().finally(() => {
+      engineEnded = true
+      // Not from inside this event, where a second "quit" is ignored: the app stayed open with no window.
+      setImmediate(() => app.quit())
+    })
+  })
+  app.on('quit', () => void engine?.stop())
   app.on('window-all-closed', () => app.quit())
 }

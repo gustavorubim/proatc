@@ -31,6 +31,8 @@ export interface Store {
   engine: EngineState | null
   log: Line[]
   transmitting: boolean
+  /** The calls clicked and not yet answered, by label: their buttons wait, so that a call is not made twice. */
+  calling: string[]
   /** Where the last call is on its way to an answer, for the indicator by the talk button. */
   activity: Activity
   /** How far start-up has got: the loading bar, until the engine is ready. */
@@ -104,6 +106,7 @@ export const initialStore: Store = {
   engine: null,
   log: [],
   transmitting: false,
+  calling: [],
   activity: 'idle',
   loading: initialLoading,
   lastInstruction: null,
@@ -163,6 +166,9 @@ export type Action =
   /** A line of the engine's output, from the app's main process: measured for the loading bar, never shown. */
   | { type: 'engine_log'; line: string }
   | { type: 'message'; message: EngineMessage }
+  /** A call was clicked in this window: its button waits from now, not from when the engine has heard of it. */
+  | { type: 'clicked'; label: string }
+  | { type: 'click_forgotten'; label: string }
   | { type: 'pair'; pairing: Store['pairing'] }
   | { type: 'close_debrief' }
   | { type: 'sound_check_answered' }
@@ -206,7 +212,13 @@ export function reduce(store: Store, action: Action): Store {
   if (action.type === 'link') {
     // Connected again: the engine sends what was said from the start, so what is already here would be there twice.
     const again = action.link === 'open' && store.engine !== null
-    return { ...store, link: action.link, ...(again ? { log: [], contacts: [], lastInstruction: null } : {}) }
+    // What was on its way is not known any more: no button waits for an answer that was missed.
+    return {
+      ...store,
+      link: action.link,
+      calling: [],
+      ...(again ? { log: [], contacts: [], lastInstruction: null } : {})
+    }
   }
   if (action.type === 'fatal') return { ...store, fatal: action.text }
   if (action.type === 'engine_log') {
@@ -220,6 +232,12 @@ export function reduce(store: Store, action: Action): Store {
     return failed && !store.log.some((line) => line.kind === 'error' && line.text === text)
       ? push(next, 'error', '', text)
       : next
+  }
+  if (action.type === 'clicked') {
+    return store.calling.includes(action.label) ? store : { ...store, calling: [...store.calling, action.label] }
+  }
+  if (action.type === 'click_forgotten') {
+    return { ...store, calling: store.calling.filter((label) => label !== action.label) }
   }
   if (action.type === 'pair') return { ...store, pairing: action.pairing }
   if (action.type === 'close_debrief') return { ...store, debrief: null }
@@ -256,6 +274,8 @@ function reduceMessage(store: Store, message: EngineMessage): Store {
       return { ...store, keyChecked: message }
     case 'xplane_folder':
       return { ...store, folderWanted: message.wanted, folderProblem: null }
+    case 'calling':
+      return { ...store, calling: message.labels }
     case 'tx':
       return { ...store, transmitting: message.on }
     case 'pilot':

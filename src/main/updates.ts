@@ -56,9 +56,9 @@ export async function checkForUpdates(manual = false): Promise<UpdateState> {
 }
 
 /** Restart into the downloaded version. `beforeQuit` stops the engine first so its files can be replaced. */
-export function installUpdate(beforeQuit: () => void): void {
+export async function installUpdate(beforeQuit: () => Promise<void>): Promise<void> {
   if (state.state !== 'ready') return
-  beforeQuit()
+  await beforeQuit()
   autoUpdater.quitAndInstall(true, true)
 }
 

@@ -53,6 +53,7 @@ export function BarWindow() {
         send={send}
         viewKey={viewKey}
         onFull={() => void window.proatc?.showView('full')}
+        onExit={() => void window.proatc?.exit()}
         onKeyboard={keyboard}
       />
       <BarSide side="left" />

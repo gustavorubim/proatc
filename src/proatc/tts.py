@@ -12,6 +12,7 @@ accent and sex, so the settings survive a change of engine.
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 from collections.abc import Iterator
 
@@ -61,17 +62,33 @@ class ModelsMissing(RuntimeError):
     pass
 
 
+def all_cores() -> int:
+    return os.cpu_count() or 1
+
+
 class Kokoro:
     name = "kokoro"
     streams = False
     novelty = NOVELTY
 
-    def __init__(self):
+    def __init__(self, threads: int = 0):
+        """`threads`: how many processor cores making speech may use; 0 for all of them, the runtime's own choice."""
         if not MODEL_FILE.exists() or not VOICES_FILE.exists():
             raise ModelsMissing("Kokoro voice files not found. Run: uv run proatc setup-models")
+        # Left to itself the runtime takes every core for a second or two at each sentence, and keeps them turning
+        # while they wait for one another: the sim beside it stutters. Measured for one sentence of eight seconds:
+        # all 16 cores 1.4 s and 22 core-seconds of work, four cores that do not turn idly 2.2 s and 6.6.
+        import onnxruntime
         from kokoro_onnx import Kokoro as Engine
 
-        self.engine = Engine(str(MODEL_FILE), str(VOICES_FILE))
+        options = onnxruntime.SessionOptions()
+        if threads:
+            options.intra_op_num_threads = threads
+            options.inter_op_num_threads = 1
+            options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        providers = ["CPUExecutionProvider"]
+        session = onnxruntime.InferenceSession(str(MODEL_FILE), options, providers=providers)
+        self.engine = Engine.from_session(session, str(VOICES_FILE))
         self.sample_rate = 24000
 
     def voices(self) -> list[str]:
@@ -93,13 +110,14 @@ class Phonon:
     streams = True
     novelty = PHONON_NOVELTY
 
-    def __init__(self):
+    def __init__(self, threads: int = 0):
         try:
             import ptts
         except ImportError as error:
             raise ModelsMissing("The Phonon voice engine is not installed.") from error
         # The text is already written as it is spoken ("two seven left", "Q N H"): Phonon's own rewriting
         # of numbers would turn a pressure into "one thousand thirteen".
+        ptts.set_num_threads(threads or all_cores())
         self.engine = ptts.TTS(PHONON_MODEL, lang="en", quant="q8", rewrites="none")
         self.sample_rate = int(self.engine.sample_rate)
 
@@ -149,9 +167,8 @@ class TextToSpeech:
         self._lock = threading.Lock()  # the controller and the ATIS thread share one engine
         self.backend = backend or self._load(settings.engine)
 
-    @staticmethod
-    def _load(name: str):
-        return Phonon() if name == "phonon" else Kokoro()
+    def _load(self, name: str):
+        return (Phonon if name == "phonon" else Kokoro)(self.settings.threads)
 
     @property
     def engine_name(self) -> str:
@@ -165,9 +182,13 @@ class TextToSpeech:
     def use(self, name: str) -> None:
         """Change the engine. The one in use stays if the new one cannot be loaded."""
         if name != self.backend.name:
-            fresh = self._load(name)
-            with self._lock:
-                self.backend = fresh
+            self.reload(name)
+
+    def reload(self, name: str | None = None) -> None:
+        """Load the engine again, for another number of cores (or another engine)."""
+        fresh = self._load(name or self.backend.name)
+        with self._lock:
+            self.backend = fresh
 
     def stream(self, text: str, voice: str | None = None, speed: float | None = None) -> tuple[Iterator[np.ndarray], int]:
         """(pieces of sound as they are made, sample rate). Close the iterator to stop the work."""

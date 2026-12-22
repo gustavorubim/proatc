@@ -37,7 +37,7 @@ class Sim:
 
 @dataclass
 class Ptt:
-    key: str = "ctrl_r"  # keyboard key, by its pynput name
+    key: str = "ctrl_r"  # keyboard key, by its pynput name; "none" for no key (a joystick button, or the window's)
     joystick: str | None = None  # name of the joystick or yoke that carries the push-to-talk button
     joystick_button: int | None = None
 
@@ -82,6 +82,7 @@ class Tts:
     pilot_voice: str = "am_adam"  # reads typed, clicked and copilot calls aloud
     speak_pilot_text: bool = True
     vary_voices: bool = True  # every controller has a voice of their own; off: they all use `voice`
+    threads: int = 4  # processor cores making speech may use at once, so that the sim keeps the others; 0: all
     local_accents: bool = True  # in France, Spain, Italy, India, Japan, China...: controllers with the local accent
 
 
@@ -158,6 +159,7 @@ EDITABLE: dict[str, dict[str, object]] = {
         "speak_pilot_text": bool,
         "vary_voices": bool,
         "local_accents": bool,
+        "threads": int,
     },  # fmt: skip
     "llm": {"model": str, "provider": PROVIDERS, "local_url": str, "local_model": str},
     "radio": {"enabled": bool},
@@ -207,6 +209,8 @@ def validate(changes: dict) -> dict:
                 ok = False
             if ok and (section, key) == ("tts", "speed"):
                 ok = 0.7 <= value <= 1.6
+            if ok and (section, key) == ("tts", "threads"):
+                ok = 0 <= value <= 64
             if ok and (section, key) == ("llm", "local_url"):
                 ok = value.startswith(("http://", "https://"))
             if ok and (section, key) == ("ptt", "key"):
@@ -230,9 +234,14 @@ def still_valid(remembered) -> dict:
     return {section: values for section, values in kept.items() if values}
 
 
+NO_KEY = "none"  # push-to-talk with no keyboard key
+
+
 def push_to_talk_key(name: str) -> bool:
     """Whether a push-to-talk key name is one the keyboard listener knows: one character, or a key's name such
     as ctrl_r or f13. A name it does not know would stop the engine from starting, every time."""
+    if name == NO_KEY:
+        return True
     if len(name) == 1:
         return name.isprintable()
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,15}", name):

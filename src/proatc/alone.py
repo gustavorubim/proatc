@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from . import notower
 from .atis import SOFT_SURFACES
 from .flights import GateToGate, _runway_course
-from .ifr import RADAR_KINDS
+from .ifr import ON_APPROACH, RADAR_KINDS
 from .navdata import AirportDB, distance_nm
 
 CONTROLLED = ("delivery", "ground", "tower", "approach", "departure")
@@ -24,7 +24,16 @@ NOT_RELEASED_NM = 3.0  # this close to the threshold, still with the centre
 
 def pick_flights(db: AirportDB, count: int | None, seed: int = 1) -> list[tuple[str, str]]:
     """Pairs of airports with a paved runway, a frequency of their own and no controller, under a centre with radar.
-    `db.centers` must be open (`flights.shared_data`)."""
+    `db.centers` must be open (`flights.shared_data`).
+
+    One in five is between fields whose identifier is not an ICAO one ("26N", "S88"). They were left out until 0.55.0,
+    and what was wrong at them only was not found: they were spoken to as airports outside the United States are."""
+    if count is None:
+        return [*_pairs(db, None, seed, short=False), *_pairs(db, None, seed, short=True)]
+    return [*_pairs(db, count - count // 5, seed, short=False), *_pairs(db, count // 5, seed, short=True)]
+
+
+def _pairs(db: AirportDB, count: int | None, seed: int, short: bool) -> list[tuple[str, str]]:
     rows = db.db.execute(
         "SELECT DISTINCT a.ident, a.name, a.lat, a.lon FROM airports a JOIN runways r ON r.ident = a.ident "
         "JOIN freqs f ON f.ident = a.ident WHERE r.length_m >= ? AND f.kind IN ('ctaf', 'unicom') "
@@ -32,7 +41,8 @@ def pick_flights(db: AirportDB, count: int | None, seed: int = 1) -> list[tuple[
         f"AND a.ident NOT IN (SELECT ident FROM freqs WHERE kind IN ({','.join('?' * len(CONTROLLED))})) ORDER BY a.ident",
         (LONG_ENOUGH_M, *CONTROLLED),
     ).fetchall()
-    rows = [(ident, lat, lon) for ident, name, lat, lon in rows if not name.startswith("[") and len(ident) == 4]
+    rows = [(ident, lat, lon) for ident, name, lat, lon in rows if not name.startswith("[")]
+    rows = [row for row in rows if (len(row[0]) != 4) == short]
     rng = random.Random(seed)
     rng.shuffle(rows)
     under = lambda lat, lon: (centre := db.centers.at(lat, lon)) is not None and not centre.oceanic  # noqa: E731
@@ -54,6 +64,9 @@ class Alone(GateToGate):
     def __init__(self, *args, **how):
         super().__init__(*args, **how)
         self.released = False  # for departure
+        # One flight in two asks the centre for vectors once it is cleared for the approach. No flight did until
+        # 0.55.0, and the call failed every time.
+        self.wants_vectors = random.Random(f"{self.origin.ident}-{self.destination.ident}").random() < 0.5
         self.on_its_own = False  # sent to the advisory frequency
         self.centre_khz: int | None = None  # the last radar frequency, to cancel on
 
@@ -119,6 +132,9 @@ class Alone(GateToGate):
             if self.plane.on_ground or station.key in flight.contacted:
                 return None
             calls, wanted = self._calls(station, issue, raw), "Inbound"
+        elif self.wants_vectors and flight.arrival and flight.arrival.stage in ON_APPROACH and not flight.pending:
+            self.wants_vectors = False
+            return {"label": "Request vectors", "text": "request vectors", "intent": {"intent": "request_vectors"}}
         if calls is None:
             return super()._next_call(station, issue, raw)
         if wanted not in calls:

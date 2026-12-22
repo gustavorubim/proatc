@@ -35,6 +35,7 @@ from .atis import (
     uses_faa_style,
     wind_on_runway,
 )
+from .countries import in_us
 from .intents import Intent
 from .navdata import (
     GROUND_SIDE,
@@ -345,8 +346,7 @@ KEPT_ON_THE_WAY = (
 def anticipates_separation(ident: str) -> bool:
     """Whether this airport's tower clears an arrival to land behind one still ahead (ANTICIPATE_GAP_NM): the United
     States and its territories. Not Canada, which otherwise speaks as the FAA does."""
-    ident = ident.upper()
-    return len(ident) == 4 and (ident[0] == "K" or ident[:2] in ("PA", "PH", "PG", "TJ"))
+    return in_us(ident)
 
 
 def _end(ident: str) -> str:
@@ -666,7 +666,7 @@ class Engine:
     def _destination_airport(self, said: str | None) -> Airport | None:
         """The airport a destination said with no plan stands for: its code, or a name only one place has."""
         said = " ".join((said or "").split())
-        if 3 <= len(said) <= 4 and said.isalnum():
+        if 3 <= len(said) <= 8 and said.isalnum():  # X-Plane's own for a field with no code: "XK003M"
             known = self.db.airport(said.upper())
             if known is not None:
                 return known

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import zlib
 
+from .countries import in_us
+
 BRITISH = ("EG", "EI", "LX", "FA", "VH", "WS", "WM")  # prefixes where a British voice fits best
 SPEEDS = (-0.05, 0.0, 0.0, 0.05)  # small differences in pace, relative to the speed in the settings
 
@@ -53,6 +55,8 @@ LOCAL_AT_LEAST = 2  # fewer local voices than this for a country: the English vo
 def accent(ident: str | None) -> str | None:
     """'b' (British), 'a' (American) or None (no preference) for an airport or centre identifier."""
     ident = (ident or "").upper()
+    if in_us(ident):  # "N14" and "EDU" too, which begin as places elsewhere do
+        return "a"
     if ident[:2] in BRITISH or ident[:1] in ("Y", "N"):  # Australia and New Zealand: nearer British than American
         return "b"
     if ident[:1] in ("K", "C", "P") or ident[:2] in ("TJ", "MM"):
@@ -62,6 +66,8 @@ def accent(ident: str | None) -> str | None:
 
 def local_accent(ident: str | None) -> str | None:
     """Kokoro's letter for the language whose accent controllers here speak English with, if it has voices."""
+    if in_us(ident or ""):
+        return None
     prefix = (ident or "").upper()[:2]
     return next((letter for letter, prefixes in LOCAL_PREFIXES.items() if prefix in prefixes), None)
 

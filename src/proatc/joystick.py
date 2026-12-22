@@ -12,6 +12,9 @@ import time
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")  # no window: only the joystick subsystem is used
 os.environ.setdefault("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")  # the sim has the focus, not us
+# SDL takes the signals that end a program for itself, as an event that nobody here reads: on Linux and macOS the engine
+# told to stop went on running after the window had closed.
+os.environ.setdefault("SDL_NO_SIGNAL_HANDLERS", "1")
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 

@@ -16,9 +16,10 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import countries
 from .config import PROJECT_DIR
 
-DB_PATH = PROJECT_DIR / "data" / "airports-v3.sqlite"  # bump the name when the schema changes
+DB_PATH = PROJECT_DIR / "data" / "airports-v4.sqlite"  # bump the name when the schema changes
 SCENERY_LIST = Path("Custom Scenery/scenery_packs.ini")
 APT_RELATIVE = Path("Global Scenery/Global Airports/Earth nav data/apt.dat")
 
@@ -167,6 +168,7 @@ class Airport:
     freqs: list[Freq] = field(default_factory=list)
     offset: int = 0  # byte range of this airport's record in apt.dat, for loading taxiways on demand
     length: int = 0
+    us: bool = False  # in the United States, by its own record (countries.py)
 
     @property
     def spoken_name(self) -> str:
@@ -293,6 +295,9 @@ def parse_apt(lines: Iterable[str], position=None) -> Iterator[Airport]:
             current.lon = sum(p[1] for p in points) / len(points)
         if meta.get("icao_code"):
             current.ident = meta["icao_code"]
+        current.us = countries.stated(
+            current.ident, meta.get("country", ""), meta.get("region_code", ""), current.lat, current.lon
+        )
         # Legacy rows (10 kHz precision) often repeat an 8.33 kHz row: keep the precise one.
         seen: dict[tuple[str, int], Freq] = {}
         for freq in sorted(current.freqs, key=lambda f: f.khz % 10 == 0):
@@ -402,7 +407,8 @@ def _stamp(sources: list[Path]) -> str:
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE sources (id INTEGER PRIMARY KEY, path TEXT);
-CREATE TABLE airports (ident TEXT PRIMARY KEY, name TEXT, lat REAL, lon REAL, elev_ft REAL, offset INT, length INT, source INT);
+CREATE TABLE airports (ident TEXT PRIMARY KEY, name TEXT, lat REAL, lon REAL, elev_ft REAL, offset INT, length INT, source INT,
+    us INT);
 CREATE TABLE runways (ident TEXT, end1 TEXT, lat1 REAL, lon1 REAL, end2 TEXT, lat2 REAL, lon2 REAL, length_m REAL, surface INT);
 CREATE TABLE freqs (ident TEXT, khz INT, kind TEXT, label TEXT);
 CREATE INDEX airports_lat ON airports (lat);
@@ -441,7 +447,7 @@ def build_index(apt_path: Path | list[Path], db_path: Path = DB_PATH, progress: 
         with open(source, "rb") as handle:
             for airport in parse_apt(decoded(handle), position=lambda: offset):
                 cursor = db.execute(
-                    "INSERT OR IGNORE INTO airports VALUES (?,?,?,?,?,?,?,?)",
+                    "INSERT OR IGNORE INTO airports VALUES (?,?,?,?,?,?,?,?,?)",
                     (
                         airport.ident,
                         airport.name,
@@ -451,6 +457,7 @@ def build_index(apt_path: Path | list[Path], db_path: Path = DB_PATH, progress: 
                         airport.offset,
                         airport.length,
                         number,
+                        airport.us,
                     ),
                 )
                 if not cursor.rowcount:
@@ -524,7 +531,7 @@ class AirportDB:
             return None
         row, runways, freqs = rows
         # A new object each time, as before the rows were kept: a caller may change its copy.
-        airport = Airport(*row[:5], offset=row[5], length=row[6])
+        airport = Airport(*row[:5], offset=row[5], length=row[6], us=bool(row[7]))
         airport.runways = [Runway(*r) for r in runways]
         airport.freqs = [Freq(*f) for f in freqs]
         return airport
@@ -536,7 +543,7 @@ class AirportDB:
         if found is not _MISSING:
             return found
         row = self.db.execute(
-            "SELECT ident, name, lat, lon, elev_ft, offset, length FROM airports WHERE ident = ?", (ident,)
+            "SELECT ident, name, lat, lon, elev_ft, offset, length, us FROM airports WHERE ident = ?", (ident,)
         ).fetchone()
         if row:
             runways = tuple(self.db.execute(
@@ -544,6 +551,8 @@ class AirportDB:
             ))  # fmt: skip
             freqs = tuple(self.db.execute("SELECT khz, kind, label FROM freqs WHERE ident = ? ORDER BY rowid", (row[0],)))
             found = (row, runways, freqs)
+            if row[7]:
+                countries.note(row[0])
         else:
             found = None
         self._airports[ident] = found
