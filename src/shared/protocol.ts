@@ -399,6 +399,9 @@ export interface EngineState {
     airac?: string
     /** It came with a briefing to read, asked for with `briefing`: the briefing's id, another one when it changes. */
     briefing?: string
+    /** An airport of it is in the United States: the FAA's charts can be asked for with `charts`. Another one when the
+     * charts the flight needs change. */
+    charts?: string
   } | null
   /** null: no navigation data was found in the X-Plane folder. */
   navdata?: NavData | null
@@ -584,6 +587,50 @@ export interface Briefing {
   airac?: string
 }
 
+export type ChartKind = 'airport' | 'departure' | 'arrival' | 'approach'
+
+export interface FaaChart {
+  kind: ChartKind
+  /** Its title: "ILS OR LOC RWY 16R". */
+  name: string
+  /** A chart of several pages is a file for each. */
+  files: string[]
+}
+
+export interface ChartAirport {
+  ident: string
+  role: string
+  name: string
+  us: boolean
+  charts: FaaChart[]
+  /** The charts this flight needs, in the order they are used: `chart` is the place in `charts`. A note alone says
+   * that there is none. */
+  needed: { chart?: number; note?: string }[]
+}
+
+/** The FAA's charts of the flight's airports (faacharts.py), or why they cannot be shown. */
+export interface Charts {
+  type: 'charts'
+  id?: string
+  cycle?: string
+  /** False: the cycle in force could not be downloaded, and these are of the one before. */
+  current?: boolean
+  /** The cycle of the sim's navigation data, when known. */
+  sim_cycle?: string
+  airports?: ChartAirport[]
+  error?: string
+}
+
+/** One file of a chart, or why it cannot be shown. */
+export interface ChartPage {
+  type: 'chart_page'
+  file: string
+  cycle?: string
+  /** The PDF file, in base64. */
+  pdf?: string
+  error?: string
+}
+
 /** "Review my flight" (flightreview.py): what a reader of a flight's journal would stop at. */
 export interface FlightReview {
   type: 'flight_review'
@@ -646,6 +693,8 @@ export type EngineEvent =
   | MapLines
   | MapRoute
   | Briefing
+  | Charts
+  | ChartPage
   | SoundCheckEvent
   | { type: 'report_saved'; path: string; issue: string }
 
@@ -688,6 +737,9 @@ export type Command =
   | { cmd: 'map_route' }
   /** The flight plan's briefing, to read. */
   | { cmd: 'briefing' }
+  /** The FAA's charts of the flight's airports, and one file of one of them. */
+  | { cmd: 'charts' }
+  | { cmd: 'chart_page'; ident: string; file: string }
   /** Lead an aircraft's datalink (CPDLC) to Pro ATC, or let it go. */
   | { cmd: 'lead_aircraft'; aircraft: 'zibo' | 'toliss'; on: boolean }
   | { cmd: 'sound_check' }

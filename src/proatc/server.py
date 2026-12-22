@@ -40,7 +40,7 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 from websockets.sync.server import serve
 
-from . import airac, leaving
+from . import airac, faacharts, leaving
 from . import phraseology as say
 from .airspace import CONTROLLED
 from .atis import decoded, pressure_shown, runways_in_use, uses_faa_style
@@ -77,7 +77,7 @@ CLOSE_WAIT_S = 5  # a connection being cut off that does not close by then is dr
 # about ATC or voices, the key and the model, files, the sound check.
 REMOTE_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief", "tune", "chart", "simbrief",
                              "plan", "callsign", "clear_plan", "new_flight", "settings", "map_tiles", "map_lines",
-                             "map_route", "briefing"))  # fmt: skip
+                             "map_route", "briefing", "charts", "chart_page"))  # fmt: skip
 REMOTE_SETTINGS = frozenset(("atc", "tts", "radio"))
 # Calls that may cost the user's OpenRouter credit: a paired device makes no more than this many a minute.
 PAID_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief"))
@@ -85,13 +85,14 @@ REMOTE_PAID_PER_MINUTE = 10  # for each paired device, however often it reconnec
 REMOTE_PAID_PER_HOUR = 120  # for all paired devices together: what they can spend of the key's credit
 # Free to the user but work for the computer (a download, a chart, a settings write): a budget for each device,
 # and the downloads and charts one at a time for all of them.
-REMOTE_BUSY_COMMANDS = frozenset(("chart", "simbrief", "tune", "settings", "plan", "callsign"))
+REMOTE_BUSY_COMMANDS = frozenset(("chart", "simbrief", "tune", "settings", "plan", "callsign", "charts", "chart_page"))
 REMOTE_BUSY_PER_MINUTE = 30
 REMOTE_SLOW_COMMANDS = frozenset(("chart", "simbrief"))
 # Commands that wait for the network or read much from disk. Each connection does these one after another beside its
 # others: the talk button let go of while a plan is fetched was heard only when the plan had come.
 SLOW_COMMANDS = frozenset(("chart", "simbrief", "plan", "clear_plan", "set_key", "report", "review_flight", "share_flight",
-                           "save_log", "settings", "builtin"))  # fmt: skip
+                           "save_log", "settings", "builtin", "charts", "chart_page"))  # fmt: skip
+CHART_COMMANDS = frozenset(("charts", "chart_page"))  # their answer is one the window waits for: a refusal is one too
 SLOW_WAITING = 16  # of those, for one connection: beyond it, it is not read until one is done
 # Events for the computer's own window only: they name files on it.
 PRIVATE_EVENTS = frozenset(("log_saved", "report_saved", "flight_review", "flight_shared", "xplane_folder"))
@@ -101,6 +102,7 @@ PRIVATE_STATE = ("simbrief_user", "settings", "computer", "remote", "sound_check
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
@@ -387,9 +389,15 @@ def navdata_view(session: Session) -> dict | None:
     return {**airac.status(nav), "plan": (plan.airac or "") if plan else "", "warning": plan_warning(session, plan)}
 
 
-def plan_view(plan) -> dict:
-    """The plan card: the plan as ATC has it, and the name of its briefing when there is one to open."""
-    return {**plan.summary(), **({"briefing": plan.briefing["id"]} if plan.briefing else {})}
+def plan_view(engine) -> dict:
+    """The plan card: the plan as ATC has it, and the names of its briefing and of its charts when there are any to
+    open."""
+    plan, charts = engine.flight.plan, faacharts.key(engine)
+    return {
+        **plan.summary(),
+        **({"briefing": plan.briefing["id"]} if plan.briefing else {}),
+        **({"charts": charts} if charts else {}),
+    }
 
 
 def _part(failed: list | None, name: str, make, default=None):
@@ -463,7 +471,7 @@ def build_state(session: Session, db: AirportDB, failed: list | None = None) -> 
     if session.joystick:
         state["settings"]["options"] = {**session.options, "joysticks": list(session.joystick.names)}
     if session.ready and session.engine.flight.plan:
-        state["plan"] = _part(failed, "flight plan", lambda: plan_view(session.engine.flight.plan))
+        state["plan"] = _part(failed, "flight plan", lambda: plan_view(session.engine))
     if not state["status"]["sim"]:
         return state
     raw = session.bridge.snapshot()
@@ -649,6 +657,7 @@ class AppServer:
         self._remote_slots = threading.BoundedSemaphore(MAX_REMOTE_CONNECTIONS)
         self._busy: dict[str, deque] = {}  # paired device -> when its busy commands came
         self._slow_work = threading.Lock()  # a download or a chart for another device, one at a time
+        self.charts = faacharts.Library()  # the FAA's charts, downloaded when they are first opened
         self._map = MapWorker()  # the ground, water, borders and airspace under the traffic map, made off this thread
         self._bad_pairing = 0  # wrong codes from anywhere while the pairing window is open
         self._code = ""  # the pairing code while a pairing window is open
@@ -988,6 +997,23 @@ class AppServer:
             times.append(now)
         return True
 
+    def _send_charts(self, command: dict, connection) -> None:
+        """The FAA's charts for the flight, or one of them: to the window that asked, and why not when they cannot be had."""
+        session = self.session
+        try:
+            if command["cmd"] == "charts":
+                nav = getattr(session, "navdata", None)
+                answer = self.charts.flight(session.engine, nav.cycle if nav else "")
+            else:
+                answer = self.charts.page(str(command.get("ident", "")).upper()[:8], str(command.get("file", ""))[:80])
+        except faacharts.ChartError as error:
+            return self._no_chart(command, connection, str(error))
+        self._to(connection, answer)
+
+    def _no_chart(self, command: dict, connection, why: str) -> None:
+        page = {"file": str(command.get("file", ""))[:80]} if command["cmd"] == "chart_page" else {}
+        self._to(connection, {"type": command["cmd"], **page, "error": why})
+
     def _command(self, command: dict, remote: bool = False, connection=None, slot_held: bool = False) -> None:
         session, name = self.session, command.get("cmd")
         if remote and name in REMOTE_SLOW_COMMANDS and not slot_held:
@@ -1009,7 +1035,10 @@ class AppServer:
         if remote and name in PAID_COMMANDS and not self._paid_allowed(connection):
             raise ValueError("Too many requests from other devices: wait a minute, or use the app on the computer.")
         if remote and name in REMOTE_BUSY_COMMANDS and not self._busy_allowed(connection):
-            raise ValueError("Too many requests from this device: wait a minute, or use the app on the computer.")
+            refusal = "Too many requests from this device: wait a minute, or use the app on the computer."
+            if name in CHART_COMMANDS:
+                return self._no_chart(command, connection, refusal)
+            raise ValueError(refusal)
         if name == "pair_device":
             self.open_pairing()
             return
@@ -1104,6 +1133,9 @@ class AppServer:
             plan = session.engine.flight.plan
             if connection is not None and plan is not None and plan.briefing:
                 self._to(connection, {"type": "briefing", **plan.briefing})
+        elif name in CHART_COMMANDS:
+            if connection is not None:
+                self._send_charts(command, connection)
         elif name == "tune":
             session.tune(str(command.get("mhz", "")), other=command.get("radio") == "other")
         elif name == "capture_ptt":

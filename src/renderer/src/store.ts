@@ -2,6 +2,8 @@
 
 import type {
   Briefing,
+  ChartPage,
+  Charts,
   Chart,
   Debrief,
   EngineMessage,
@@ -55,6 +57,9 @@ export interface Store {
   mapRoute: MapRoute | null
   /** The flight plan's briefing, as the engine sent it last. */
   briefing: Briefing | null
+  /** The FAA's charts of the flight's airports, and the page of one, as the engine sent them last. */
+  charts: Charts | null
+  chartPage: ChartPage | null
   /** A browser on another device: 'ask' for the pairing code, 'wrong' when the engine refused it. */
   pairing: 'no' | 'ask' | 'wrong'
   /** The sound check while it runs, and its outcome until it is closed. */
@@ -122,6 +127,8 @@ export const initialStore: Store = {
   mapLines: null,
   mapRoute: null,
   briefing: null,
+  charts: null,
+  chartPage: null,
   phrase: null,
   pairing: 'no',
   soundCheck: null,
@@ -347,6 +354,10 @@ function reduceMessage(store: Store, message: EngineMessage): Store {
       return { ...store, mapRoute: message }
     case 'briefing':
       return { ...store, briefing: message }
+    case 'charts':
+      return { ...store, charts: message }
+    case 'chart_page':
+      return { ...store, chartPage: message }
     case 'capture':
       return store
     case 'sound_check':

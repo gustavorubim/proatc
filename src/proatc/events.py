@@ -24,6 +24,8 @@ Every event is a dict with a "type":
   report_saved {path, issue}                    the problem report was written to this zip
   xplane_folder {wanted}                        the start waits for the X-Plane folder, or has it
   briefing   {id, times, fuel, points, ...}     the flight plan's briefing (briefing.py); to the window that asked
+  charts     {id, cycle, airports, ...}         the FAA's charts for the flight (faacharts.py), or {error}; to that window
+  chart_page {file, pdf}                        one of them, as a PDF file in base64, or {file, error}; to that window
   key_checked {saved, works, text}              what became of the key entered; to the window that sent it
 """
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Briefing, BriefingAirport, EngineState } from '../../shared/protocol'
+import type { Briefing, BriefingAirport, ChartPage, Charts, Command, EngineState } from '../../shared/protocol'
 import { formatLevel } from './layout'
+import { PlanCharts } from './PlanCharts'
 import {
   amount,
   duration,
@@ -16,12 +17,13 @@ import {
   zulu
 } from './plan'
 
-export type PlanTab = 'overview' | 'route' | 'weather'
+export type PlanTab = 'overview' | 'route' | 'weather' | 'charts'
 
 const TABS: [PlanTab, string][] = [
   ['overview', 'Overview'],
   ['route', 'Route'],
-  ['weather', 'Weather']
+  ['weather', 'Weather'],
+  ['charts', 'Charts']
 ]
 
 function Rows({ title, rows }: { title: string; rows: Row[] }) {
@@ -171,12 +173,17 @@ function end(airport: BriefingAirport): string {
   return airport.runway ? `${airport.ident} / ${airport.runway}` : (airport.ident ?? '')
 }
 
-/** The flight plan's briefing: what SimBrief worked out, to read during the flight. Nothing in it changes the flight. */
+/** The flight plan to read during the flight: what SimBrief worked out, and the FAA's charts. Nothing in it changes the
+ * flight. A plan typed in has no briefing, and one outside the United States no charts: those tabs are left out. */
 export function PlanDialog({
   plan,
   engine,
   now,
   tab: first = 'overview',
+  charts = null,
+  chartPage = null,
+  connected = false,
+  send = () => undefined,
   onClose
 }: {
   /** null: asked for, and not here yet. */
@@ -184,15 +191,27 @@ export function PlanDialog({
   engine: EngineState | null
   now: number
   tab?: PlanTab
+  charts?: Charts | null
+  chartPage?: ChartPage | null
+  connected?: boolean
+  send?: (command: Command) => void
   onClose: () => void
 }) {
-  const [tab, setTab] = useState<PlanTab>(first)
+  const [chosen, setTab] = useState<PlanTab>(first)
+  const chartsId = engine?.plan?.charts ?? ''
+  const briefed = Boolean(plan || engine?.plan?.briefing)
+  const tabs = TABS.filter(([name]) => (name === 'charts' ? chartsId !== '' : briefed || !chartsId))
+  const tab = tabs.some(([name]) => name === chosen) ? chosen : tabs[0][0]
   const notes = plan ? [planChanged(plan, engine), planAge(plan, now)].filter(Boolean) : []
   return (
     <div className="scrim" onClick={onClose}>
       <div className="dialog ofp-dialog" onClick={(event) => event.stopPropagation()}>
         <div className="settings-head">
-          <h2>{plan ? `${end(plan.origin)} → ${end(plan.destination)}` : 'Flight plan'}</h2>
+          <h2>
+            {plan
+              ? `${end(plan.origin)} → ${end(plan.destination)}`
+              : [engine?.plan?.origin, engine?.plan?.destination].filter(Boolean).join(' → ') || 'Flight plan'}
+          </h2>
           {plan?.callsign && <span className="chip">{plan.callsign}</span>}
           {plan?.airac && <span className="chip">AIRAC {plan.airac}</span>}
           <button className="ghost" onClick={onClose}>
@@ -200,19 +219,22 @@ export function PlanDialog({
           </button>
         </div>
         <div className="ofp-tabs" role="tablist">
-          {TABS.map(([name, label]) => (
+          {tabs.map(([name, label]) => (
             <button key={name} role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>
               {label}
             </button>
           ))}
         </div>
-        <div className="ofp-body">
-          {notes.map((note) => (
+        <div className={`ofp-body${tab === 'charts' ? ' ofp-charts' : ''}`}>
+          {(tab === 'charts' ? [] : notes).map((note) => (
             <div key={note} className="plan-warning" role="note">
               {note}
             </div>
           ))}
-          {!plan && <p>Loading the plan…</p>}
+          {tab === 'charts' && (
+            <PlanCharts chartsId={chartsId} charts={charts} page={chartPage} connected={connected} send={send} />
+          )}
+          {!plan && tab !== 'charts' && <p>Loading the plan…</p>}
           {plan && tab === 'overview' && <Overview plan={plan} />}
           {plan && tab === 'route' && <Route plan={plan} engine={engine} />}
           {plan && tab === 'weather' && <Weather plan={plan} />}

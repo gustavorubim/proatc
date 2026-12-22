@@ -28,6 +28,7 @@ These links always give the newest version. [All releases](https://github.com/gu
 - **Datalink (CPDLC), on trial.** Clearances, levels and hand-offs by text on the aircraft's own screens, for the Zibo 737 and the ToLiss Airbuses. All on your computer, with no network account. [How to use it](docs/cpdlc.md).
 - **Plan and sim on the same data.** Pro ATC shows which navigation data cycle (AIRAC) your sim has and whether it is the current one, and tells you when a SimBrief plan was made on another one, naming a filed departure or arrival the sim does not have.
 - **Your SimBrief plan beside the radio.** Times, fuel, weights, every waypoint and the weather it was planned on, in the window or on a tablet, with the waypoint you are flying to marked.
+- **Airport charts, for the United States.** The FAA's own charts, current and free: the departure, arrival, approach and airport diagram of your flight come first, and every other chart of the airport is there too. [See one](docs/charts.png).
 - **When the plan changes.** Declare an emergency and the controller offers the nearest airport the aircraft can land at. Divert, hold at a waypoint, go direct to one off your route, or ask for a new route. [How it works](docs/how-it-works.md).
 - **Small airfields and circuits.** An IFR clearance and release from a field with no tower, an approach worked by the centre into one, IFR cancelled or picked up in the air, and circuits with the tower: extend downwind, orbit, short approach, taxi back.
 - **Review my flight.** After a flight, the app reads its own record of it and tells you in plain words what went wrong: a controller that went quiet, a hand-off far too early, a clearance that never came.
@@ -104,4 +105,4 @@ It has been flown gate to gate on flights in Florida, and at few other airports 
 - [Development](docs/development.md): build from source, releases.
 - [Verifying a change](docs/testing.md): tests, golden flights, log replay, benchmarks.
 
-Licence: [MIT](LICENSE). City names on the traffic map: [Natural Earth](https://www.naturalearthdata.com/) (public domain). Not affiliated with Laminar Research, Navigraph, SimBrief or OpenRouter. For flight simulation only.
+Licence: [MIT](LICENSE). City names on the traffic map: [Natural Earth](https://www.naturalearthdata.com/) (public domain). Charts: the FAA (public domain), drawn with [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0). Not affiliated with Laminar Research, Navigraph, SimBrief or OpenRouter. For flight simulation only.
