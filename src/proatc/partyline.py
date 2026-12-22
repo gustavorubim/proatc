@@ -9,7 +9,9 @@ What an aircraft does is read from two things. Many aircraft send what their cre
 panel: a new selected altitude is a new cleared level, set as the readback is given, and a new selected heading is
 a vector. Everything else is read from where the aircraft is: on final for a runway (cleared to land, or to the
 tower), lined up at the start of one (cleared for takeoff), climbing away from it (to departure), slowing on it
-after landing (to ground), beginning to taxi.
+after landing (to ground), beginning to taxi. A real aircraft also goes from one controller to the next: a departure
+climbing out of the terminal airspace is sent to the centre, one about to cross into the next centre's airspace to
+that centre, one coming down to an airport to its approach; and the controller it comes to answers its first call.
 
 It is sound only, like the invented chatter: nothing here changes what a controller tells the user. The
 controller's words to the real aircraft are a reconstruction, not a recording: the instruction that explains
@@ -23,6 +25,7 @@ too long to match the map is dropped.
 
 from __future__ import annotations
 
+import random
 import re
 import time
 from collections import deque
@@ -31,8 +34,8 @@ from dataclasses import dataclass, field
 from . import phraseology as say
 from . import realrunways
 from .atis import split_runways, uses_faa_style
-from .navdata import distance_nm
-from .realtraffic import plain
+from .navdata import bearing, distance_nm
+from .realtraffic import move, plain
 
 FRESH_S = 45.0  # a call that has waited longer than this is no longer what the map shows: dropped
 AGAIN_S = 40.0  # between two calls to the same aircraft
@@ -70,7 +73,19 @@ ON_RUNWAY_NM = 0.03
 ALONG_DEG = 20
 VACATING_KT = 35
 STOPPED_KT, TAXIING_KT = 2, 5
+# Going from one controller to the next.
+TO_CENTRE_FT, TO_CENTRE_NM = 10000, 35.0  # a departure this far above the airport, or this far out, is the centre's next
+NEXT_CENTRE_S = 90.0  # to the next centre, this long before the boundary
+TO_APPROACH_NM = (20.0, 60.0)  # from an airport it is coming down to
+TO_APPROACH_FT = 17000  # above the airport, or lower
+TOWARDS_DEG = 40  # and pointing at it to within this
+LOW_FT = 5000  # an aircraft lower than this above the airport is not sent to the centre: it is going somewhere near
+MAIN_RUNWAY_M = (2400, 1800)  # an airport airliners come down to has a runway this long; the second where none has the first
+SEEN_BEFORE_S = 30.0  # an aircraft new on the frequency was among those looked at this recently, on another's
 RADAR_FT = (HANDED_FT, 6000)  # above the airport: a departure's first call to the departure controller
+
+ONWARD = ("to_centre", "to_next_centre", "to_approach")  # sent on: this station talks to it no more
+WAITS = (*ONWARD, "to_tower")  # made a little later when the aircraft has just been spoken to, and not left out
 
 
 @dataclass
@@ -84,6 +99,8 @@ class Heard:
     said: set = field(default_factory=set)  # the calls already made to it: each is made once
     spoke_at: float = -1e9
     seen_at: float = -1e9  # when it was last among the aircraft looked at
+    ours: bool | None = None  # at the last look from the station tuned now: on its frequency; None: not looked at yet
+    left: str = ""  # the station that has sent it to the next one, and talks to it no more
 
 
 @dataclass
@@ -135,8 +152,9 @@ def _level(feet: float, faa: bool) -> str:
 class PartyLine:
     """The real aircraft on the tuned frequency: what each is seen to do, and the calls that explain it."""
 
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, rng: random.Random | None = None):
         self._clock = clock
+        self._rng = rng  # which of the usual ways an instruction is put; None: always the first
         self._heard: dict[str, Heard] = {}
         self._calls: deque[Call] = deque(maxlen=QUEUE)
         self._station: str | None = None
@@ -168,8 +186,10 @@ class PartyLine:
             # A frequency that was just tuned: what was said on it before is not heard now.
             self._station = station.key
             self._calls.clear()
+            for heard in self._heard.values():
+                heard.ours, heard.left = None, ""
         entries = [entry for entry in raw.get("real_traffic") or [] if isinstance(entry, dict) and not entry.get("ignored")]
-        scene = _Scene(station, issue, engine, raw)
+        scene = _Scene(station, issue, engine, raw, self._rng)
         talking = 0
         for entry in entries:
             try:
@@ -177,14 +197,17 @@ class PartyLine:
                 heard = self._heard.get(ident)
                 if heard is None or now - heard.seen_at > REMEMBER_S:
                     heard = self._heard[ident] = Heard()
+                came = heard.ours is False and now - heard.seen_at <= SEEN_BEFORE_S
                 heard.seen_at = now
                 craft = _Craft(entry)
-                if scene.owns(craft):
+                heard.ours = scene.owns(craft)
+                if heard.ours and heard.left != station.key:
                     talking += 1
                     name = spoken(entry)
                     if name and name != own_callsign:
-                        for key, said, answered in scene.calls(craft, entry, heard, entries):
-                            self._queue(ident, name, key, said, answered, heard, now, quiet=tuned)
+                        for key, said, answered in scene.calls(craft, entry, heard, entries, came):
+                            if self._queue(ident, name, key, said, answered, heard, now, quiet=tuned) and key in ONWARD:
+                                heard.left = station.key
                 self._remember(heard, entry, craft)
             except (KeyError, TypeError, ValueError):
                 continue  # an entry that is not what the feed writes: left out
@@ -214,17 +237,24 @@ class PartyLine:
 
     # ---- inside -------------------------------------------------------------------
 
-    def _queue(self, ident, name, key, said, answered, heard: Heard, now: float, quiet: bool) -> None:
+    def _queue(self, ident, name, key, said, answered, heard: Heard, now: float, quiet: bool) -> bool:
+        """True when the call was made, or had been before this frequency was tuned."""
+        if key in WAITS and not quiet and now - heard.spoke_at < AGAIN_S:
+            return False  # it is still talking to it: the hand-off is made a little later, not left out
         once = not key.startswith(("level", "heading"))  # a new level or heading is a new call each time
         if once and key in heard.said:
-            return
+            return False
         if once:
             heard.said.add(key)
         if quiet or now - heard.spoke_at < AGAIN_S:
-            return  # said before this frequency was tuned, or too soon after the last call to this aircraft
+            return quiet  # said before this frequency was tuned, or too soon after the last call to this aircraft
         heard.spoke_at = now
         self.queued += 1
-        self._calls.append(Call(now, ident, name, f"{name}, {said}", f"{answered[0].upper()}{answered[1:]}, {name}"))
+        reply = f"{answered[0].upper()}{answered[1:]}, {name}"
+        if self._rng is not None and answered != said and self._rng.random() < 0.25:
+            reply = f"{name}, {answered}"  # some say who they are first; not where it would be the controller's own words
+        self._calls.append(Call(now, ident, name, f"{name}, {said}", reply))
+        return True
 
     @staticmethod
     def _remember(heard: Heard, entry: dict, craft: _Craft) -> None:
@@ -236,7 +266,8 @@ class PartyLine:
 class _Scene:
     """One look at the aircraft from one station: what is the same for every aircraft in it."""
 
-    def __init__(self, station, issue, engine, raw: dict):
+    def __init__(self, station, issue, engine, raw: dict, rng: random.Random | None = None):
+        self._rng = rng
         self.station, self.issue, self.engine, self.raw = station, issue, engine, raw
         self.kind = station.kind
         self.airport = getattr(station, "airport", None)
@@ -298,8 +329,106 @@ class _Scene:
 
     # ---- what was just said -----------------------------------------------------
 
-    def calls(self, craft: _Craft, entry: dict, heard: Heard, entries: list[dict]) -> list[tuple[str, str, str]]:
-        """(what it is, the instruction, the readback) of each call this station has just made to this aircraft."""
+    def _one_of(self, *ways: tuple[str, str]) -> tuple[str, str]:
+        """One of the ways (the instruction, the readback) the same thing is said on the radio."""
+        return self._rng.choice(ways) if self._rng is not None else ways[0]
+
+    def _to(self, key: str, callsign: str, khz: int) -> tuple[str, str, str]:
+        """'Contact Eastfield Tower one one niner decimal one'."""
+        on = say.frequency(khz)
+        return key, *self._one_of(
+            (f"contact {callsign} {on}", on),
+            (f"contact {callsign} on {on}", f"{on} for {callsign}"),
+            (f"contact {callsign} {on}, good day", f"{on}, good day"),
+            (f"{callsign} now on {on}", f"over to {callsign} on {on}"),
+        )
+
+    def _station_to(self, key: str, kind: str, airport=None, bearing_from: float | None = None) -> list[tuple[str, str, str]]:
+        """The hand-off to this kind of station of the airport, when it has one on another frequency."""
+        target = self.engine.db.station_of(airport or self.airport, kind, bearing_from)
+        return [self._to(key, target.callsign, target.khz)] if target and target.khz != self.station.khz else []
+
+    def _centre_to(self, key: str, lat: float, lon: float, feet: float) -> list[tuple[str, str, str]]:
+        """The hand-off to the centre that works this place, when it is not the one tuned."""
+        centers = self.engine.centers
+        center = centers.at(lat, lon, feet) if centers else None
+        if center is None or center.oceanic or center is getattr(self.station, "center", None):
+            return []
+        target = centers.station_for(center)
+        same = target.khz == self.station.khz or target.callsign == self.station.callsign
+        return [] if same else [self._to(key, target.callsign, target.khz)]
+
+    def _onward(self, craft: _Craft) -> list[tuple[str, str, str]]:
+        """The hand-off of an aircraft in the air that is about to leave this controller's airspace."""
+        feet, airport = craft.baro_ft or 0.0, self.airport
+        if craft.track is None:
+            return []
+        if self.kind == "center":
+            coming = self._coming_down_to(craft)
+            if coming:
+                return coming
+            ahead = move(craft.lat, craft.lon, craft.track, craft.speed_kt * NEXT_CENTRE_S / 3600)
+            center = self.station.center
+            if center.contains(craft.lat, craft.lon) and not center.contains(*ahead):
+                return self._centre_to("to_next_centre", *ahead, feet)
+            return []
+        if airport is None or craft.vertical_fpm < DEPARTING_FPM:
+            return []
+        miles = distance_nm(airport.lat, airport.lon, craft.lat, craft.lon)
+        above = feet - airport.elev_ft
+        if above < LOW_FT or (above < TO_CENTRE_FT and miles < TO_CENTRE_NM):
+            return []
+        return self._centre_to("to_centre", craft.lat, craft.lon, max(feet, CENTER_FROM_FT))
+
+    def _nearly_there(self, craft: _Craft) -> bool:
+        """About to come into the tower's airspace to land, on a way in that lines up with the runway only at the end."""
+        airport = self.airport
+        miles = distance_nm(airport.lat, airport.lon, craft.lat, craft.lon)
+        above = (craft.baro_ft or 0.0) - airport.elev_ft
+        if miles > TOWER_NM + 2 or above > TOWER_FT or craft.vertical_fpm > -AGAINST_FPM or not self._points_at(craft, airport):
+            return False
+        nearest = self.engine.db.with_runway(craft.lat, craft.lon, TOWER_NM + 2, MAIN_RUNWAY_M[-1], limit=1)
+        return not nearest or nearest[0][1].ident == airport.ident  # and not to the next airport over
+
+    def _points_at(self, craft: _Craft, airport) -> bool:
+        return (
+            craft.track is not None and _off(bearing(craft.lat, craft.lon, airport.lat, airport.lon), craft.track) <= TOWARDS_DEG
+        )
+
+    def _coming_down_to(self, craft: _Craft) -> list[tuple[str, str, str]]:
+        """To the approach controller of the airport it is coming down to: the main one of those ahead of it."""
+        if craft.vertical_fpm > -AGAINST_FPM:
+            return []
+        for length_m in MAIN_RUNWAY_M:
+            near = self.engine.db.with_runway(craft.lat, craft.lon, TO_APPROACH_NM[1], length_m)
+            ahead = [
+                airport for miles, airport in near
+                if miles >= TO_APPROACH_NM[0] and (craft.baro_ft or 0.0) - airport.elev_ft <= TO_APPROACH_FT
+                and self._points_at(craft, airport)
+            ]  # fmt: skip
+            for airport in sorted(ahead, key=lambda one: -max(runway.length_m for runway in one.runways)):
+                side = (bearing(airport.lat, airport.lon, craft.lat, craft.lon) + self.variation) % 360
+                found = self._station_to("to_approach", "approach", airport, side)
+                if found:
+                    return found
+        return []
+
+    def _first_call(self, craft: _Craft) -> list[tuple[str, str, str]]:
+        """What an aircraft that has just come to this frequency is told on its first call. Approach has many around it that
+        are going somewhere else: only one coming down towards its airport is spoken to."""
+        known = "radar contact" if self.faa else self._one_of(("radar contact", ""), ("identified", ""))[0]
+        if self.kind == "center":
+            return [("first", known, "roger")]
+        if not self.landing or craft.vertical_fpm > -AGAINST_FPM or not self._points_at(craft, self.airport):
+            return []
+        runway = say.runway(self.landing[0])
+        return [("first", f"{known}, expect vectors runway {runway}", f"expecting vectors runway {runway}")]
+
+    def calls(
+        self, craft: _Craft, entry: dict, heard: Heard, entries: list[dict], came: bool = False
+    ) -> list[tuple[str, str, str]]:
+        """(what it is, the instruction, the readback) of each call this station has just made to this aircraft. `came`:
+        it was on another controller's frequency at the last look."""
         if self.kind == "tower":
             return self._tower(craft, heard, entries)
         if self.kind == "ground":
@@ -307,10 +436,11 @@ class _Scene:
         found = self._radar(craft, entry, heard)
         if self.kind == "approach" and self.airport is not None:
             use = realrunways.uses(self.airport, craft)
-            target = self.engine._handoff(self.airport, "tower")
-            if use and use[0] == realrunways.LANDING and target:
-                found.append(("to_tower", f"contact {target[0]} {target[1]}", target[1]))
-        return found
+            if (use and use[0] == realrunways.LANDING) or self._nearly_there(craft):
+                return found + self._station_to("to_tower", "tower")
+        if not found and came and self.kind in ("approach", "center"):
+            found = self._first_call(craft)
+        return found or self._onward(craft)
 
     def _final_nm(self, craft: _Craft, end: str) -> float:
         from .vectors import locate
@@ -332,19 +462,17 @@ class _Scene:
             end, part, _ = place
             runway = say.runway(end)
             if not heard.flown and part <= LINED_UP and craft.speed_kt <= LINED_UP_KT:
-                return [("takeoff", f"runway {runway}, cleared for takeoff{tail}", f"cleared for takeoff runway {runway}")]
-            target = self.engine._handoff(airport, "ground")
-            if heard.flown and craft.speed_kt <= VACATING_KT and target:
-                return [("vacated", f"contact {target[0]} {target[1]}", target[1])]
-            return []
+                said = (f"runway {runway}, cleared for takeoff{tail}", f"cleared for takeoff runway {runway}")
+                first = f"{self.wind}, runway {runway}, cleared for takeoff" if self.wind else said[0]
+                return [("takeoff", *self._one_of(said, (first, f"runway {runway}, cleared for takeoff")))]
+            return self._station_to("vacated", "ground") if heard.flown and craft.speed_kt <= VACATING_KT else []
         use = realrunways.uses(airport, craft)
         if use is None:
             return []
         runway = say.runway(use[1])
         if use[0] == realrunways.DEPARTING:
-            target = self.engine._handoff(airport, "departure")
             above = (craft.baro_ft or 0.0) - airport.elev_ft
-            return [("departed", f"contact {target[0]} {target[1]}", target[1])] if target and above >= 400 else []
+            return self._station_to("departed", "departure") if above >= 400 else []
         miles = self._final_nm(craft, use[1])
         if miles > LAND_NM:
             return []
@@ -359,7 +487,9 @@ class _Scene:
         if ahead and not self.faa:
             return [("continue", f"continue approach runway {runway}, number two", f"continue approach runway {runway}")]
         number = "number two, " if ahead else ""
-        return [("land", f"{number}runway {runway}, cleared to land{tail}", f"cleared to land runway {runway}")]
+        said = (f"{number}runway {runway}, cleared to land{tail}", f"cleared to land runway {runway}")
+        first = f"{number}{self.wind}, runway {runway}, cleared to land" if self.wind else said[0]
+        return [("land", *self._one_of(said, (first, f"runway {runway}, cleared to land")))]
 
     def _ground(self, craft: _Craft, heard: Heard) -> list[tuple[str, str, str]]:
         if craft.speed_kt < TAXIING_KT:
@@ -402,8 +532,17 @@ class _Scene:
                 return None  # the altitude for a go-around, set on the way down; not where it was sent
             if airport is not None and to < airport.elev_ft + LOWEST_FT:
                 return None
-            verb = climb if to > feet else descend
-            return f"{verb} {_level(to, self.faa)}", f"{verb.split()[0]} {_level(to, self.faa)}"
+            verb, level = climb if to > feet else descend, _level(to, self.faa)
+            down = verb.split()[0]
+            now = f"{verb} {level}" if self.faa else f"{down} now {level}"
+            return self._one_of(
+                (f"{verb} {level}", f"{down} {level}"),
+                (f"{verb} {level}", f"{down}ing {level}"),
+                (
+                    now,
+                    f"{level}, {'leaving' if down == 'descend' else 'climbing from'} {_level(round(feet / 100) * 100, self.faa)}",
+                ),
+            )
 
         first_call = (
             self.kind == "departure"
@@ -431,7 +570,11 @@ class _Scene:
             turn = (bug - (track + self.variation) + 180) % 360 - 180
             if abs(turn) >= HEADING_OFF_TRACK_DEG:
                 side, heading = "right" if turn > 0 else "left", say.heading(round(bug / 5) * 5)
-                said, answered = f"turn {side} heading {heading}", f"{side} heading {heading}"
+                said, answered = self._one_of(
+                    (f"turn {side} heading {heading}", f"{side} heading {heading}"),
+                    (f"turn {side} heading {heading}", f"{side} turn, heading {heading}"),
+                    (f"{side} turn heading {heading}", f"{side} heading {heading}"),
+                )
                 joined = self._joins(craft, round(bug / 5) * 5) if self.kind == "approach" else None
                 if joined:
                     said, answered = f"{said}, cleared {joined}", f"{answered}, cleared {joined}"

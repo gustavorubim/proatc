@@ -548,6 +548,8 @@ class GateToGate:
         self.descents: list[tuple[str, float, float, float, float]] = []
         self.joined: tuple[float, float] | None = None  # (miles out, feet) where final was joined
         self.above_path_ft: float | None = None  # above a three degree path when cleared for the approach
+        self.cleared_now: float | None = None  # the level in the instruction being followed
+        self.crossing: float | None = None  # and one to cross the approach's first fix at, when to go down being ours
         self.spoken: set[tuple] = set()  # calls whose words have been read once (_said_aloud)
         self.high_said = 0  # "you appear well above the glide path"
         self.landed = False
@@ -904,6 +906,9 @@ class GateToGate:
 
     def _follow(self, station, reply) -> None:
         expect, text, plane = reply.expect, reply.text, self.plane
+        self.cleared_now = float(expect["altitude"]) if "altitude" in expect else None
+        if self.cleared_now is not None:
+            self.crossing = None  # a new level: the last one's fix no longer counts
         if not plane.on_ground:
             self._approach_words(station, text)
         if "altitude" in expect:
@@ -994,6 +999,28 @@ class GateToGate:
         if "descend via the" in text:
             legs = [*self._down_the_arrival(where), *legs]
         self.lateral = ("procedure", legs)
+        self._crossing_said(text)
+
+    def _crossing_said(self, text: str) -> None:
+        """The level that comes with a clearance for the approach from its first fix: one to go down to now, or one to
+        cross the fix at. Given the choice, this pilot goes down when a path of three degrees to the fix is reached."""
+        given = self.cleared_now
+        if given is None or given >= self.plane.feet - 100 or "descend via the" in text:
+            return
+        if "at or above" in text:
+            self.crossing = given
+            return
+        spare = self._miles_to_iaf() - (self.plane.feet - given) / GLIDE_FT_PER_NM
+        if spare > ifr.EARLY_NM + 3:
+            self.problem("sent down long before the approach begins", f"{given:,.0f} ft with {spare:.0f} NM to spare: {text}")
+
+    def _miles_to_iaf(self) -> float:
+        miles, here = 0.0, (self.plane.lat, self.plane.lon)
+        for point in self.lateral[1]:
+            miles, here = miles + distance_nm(*here, *point), point
+            if point == self.iaf:
+                break
+        return miles
 
     def _down_the_arrival(self, fix: tuple[float, float]) -> list[tuple[float, float]]:
         """Cleared to "descend via the arrival": on along it to the fix the approach begins at, at the altitudes the
@@ -1560,6 +1587,8 @@ class GateToGate:
             target = min(target, self._own_descent(plane, elevation))
         if self.windows and self.lateral[0] == "procedure":
             return self._published_feet()
+        if self.crossing is not None and self.lateral[0] == "procedure" and not self.past_iaf:
+            return min(plane.feet, max(target, self.crossing + (self._miles_to_iaf() - 1) * GLIDE_FT_PER_NM))
         if self.lateral[0] == "own":
             target = min(target, elevation + 3000)
         elif self.lateral[0] == "procedure" and self.past_iaf:

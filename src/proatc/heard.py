@@ -115,8 +115,11 @@ RUNWAY = re.compile(
 RUNWAY_SIDE = re.compile(r"(?<!\d )\b(\d)(?: (\d))? (left|right|center)\b(?! (?:heading|turn|base|downwind))")
 SQUAWK = re.compile(r"\b(?:squawk|squawking|transponder|code)(?: code)? (\d) (\d) (\d) (\d)\b(?! (?:\d|decimal))")
 LONE_FOUR = re.compile(r"(?<!\d )\b([0-7]) ([0-7]) ([0-7]) ([0-7])\b(?! (?:\d|decimal|feet|thousand|hundred))")
-QNH = re.compile(r"\b(?:qnh|altimeter|pressure)(?: setting)?(?: is)? ((?:\d ?){2,4})(?:decimal ((?:\d ?){1,2}))?")
-FREQUENCY = re.compile(r"(?<!\d )\b1 ([123]) (\d) (?:decimal )?((?:\d ?){1,3})(?!\d)")
+QNH = re.compile(r"\b(?:qnh|altimeter|pressure)(?: setting)?(?: is)? ((?:\d ?){2,4})(?! ?\d)(?:decimal ((?:\d ?){1,2})(?! ?\d))?")
+FREQUENCY = re.compile(r"(?<!\d )\b1 ([123]) (\d) (?:decimal )?((?:\d ?){1,3})(?! ?\d)")
+RUNWAY_AND_MORE = re.compile(
+    r"\brunway (?:\d ){2,}\d\b(?! (?:\d|decimal|degrees|miles?|minutes?|thousand|hundred|knots)\b)"
+)  # "three one one"
 LEVEL = re.compile(r"\b(?:flight )?level ((?:\d ){1,2}\d)\b(?! (?:\d|decimal))")
 THOUSANDS = re.compile(r"(?<!\d )\b((?:\d ){0,1}\d) thousand(?: (\d) hundred)?")
 HUNDREDS = re.compile(r"(?<!thousand )(?<!\d )\b(\d) hundred(?= feet\b)")
@@ -516,6 +519,8 @@ def _read_back(words: Tokens, said: dict, instruction: str, expect: dict) -> dic
     ours = [word for word in words if word not in FILLER and word not in ROGER and not word.isdigit() and word != "decimal"]
     if sum(word in told for word in ours) < 0.7 * len(ours):
         return None  # something else is said as well
+    if RUNWAY_AND_MORE.search(" ".join(words)):
+        return None  # a digit too many
     runways = {_runway(*match.groups()) for match in (*RUNWAY.finditer(" ".join(words)), *RUNWAY_SIDE.finditer(" ".join(words)))}
     for key, want in expect.items():
         if key in ("runway", "hold_short", "crossing"):
@@ -529,7 +534,7 @@ def _read_back(words: Tokens, said: dict, instruction: str, expect: dict) -> dic
             if said.get(key) is None or (said[key] - float(want)) % 360:
                 return None
         elif key in ("altitude", "speed", "qnh", "frequency"):
-            if said.get(key) is None or abs(float(said[key]) - float(want)) > 0.001:
+            if said.get(key) is None or abs(float(said[key]) - float(want)) > 0.0005:
                 return None
         elif key == "squawk":
             if said.get(key) != want:

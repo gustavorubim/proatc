@@ -132,6 +132,9 @@ PROFILE_MARGIN_FT = 300  # below a three degree path by more than this is low, c
 # to it add 8 miles or less; those that go round a trombone or a point merge (Milan, Venice, Guadalajara) add 30 to 90,
 # and a controller takes the aircraft off those.
 ROUNDABOUT_NM = 15
+# Cleared for an approach from its initial fix with this many miles more to the fix than the descent takes, the pilot is
+# given the altitude to cross it at, and not a descent now: see `_early`.
+EARLY_NM = 10.0
 IAF_FT_PER_NM = 400  # a little over three degrees: the steepest an approach from its initial fix is given
 MSA_RADIUS_NM = 25  # a minimum sector altitude covers this far from the airport
 WAY_IN_EVERY_NM = 2.5  # the ways an aircraft may be taken to the runway are looked at this often along them
@@ -1980,9 +1983,12 @@ def _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe
     expect: dict = {}
     cleared = flight.cleared_ft if flight.cleared_ft is not None else _feet(raw)
     if altitude < min(cleared, _feet(raw) + 200):
-        flight.cleared_ft, flight.descent_given = altitude, True
+        early = _early(raw, arrival.plan, where, altitude)
+        flight.cleared_ft, flight.descent_given, flight.descent_discretion = altitude, True, early
         transition = _transition_ft(engine, airport.ident, faa)
         text = f"descend {'and maintain ' if faa else ''}{say.level(altitude, transition, faa)}"
+        if early:
+            text = f"cross {word} at or above {say.level(altitude, transition, faa)}"
         if altitude <= transition and not arrival.qnh_given and issue:
             arrival.qnh_given = True
             text += f", {engine._pressure(issue, faa)[0]}"
@@ -1996,6 +2002,22 @@ def _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe
     if not arrival.approach_runway:
         expect["runway"] = arrival.runway
     return _reply(engine, f"{callsign}, {lead}{', '.join(parts)}", expect)
+
+
+def _early(raw: dict, plan: arrivalplan.Plan, where: tuple[float, float], altitude: float) -> bool:
+    """Whether a descent now would leave the aircraft level and low for miles before the fix the approach begins at. The
+    altitude is then one to cross the fix at, and the pilot chooses when to go down to it, as a controller clears an
+    aircraft that is not on a published leg yet ("proceed direct Sea Isle, cross Sea Isle at or above two thousand one
+    hundred, cleared ..."). A flight into Ocean City was sent from 8,000 to 2,100 ft with 45 miles to the fix."""
+    miles, here = 0.0, (raw["lat"], raw["lon"])
+    for leg in plan.legs:
+        miles += distance_nm(*here, *leg.end)
+        here = leg.end
+        if distance_nm(*here, *where) < 1.0:
+            break
+    else:
+        miles = distance_nm(raw["lat"], raw["lon"], *where)
+    return miles > (_feet(raw) - altitude) / GLIDE_FT_PER_NM + EARLY_NM
 
 
 def _down_the_arrival(engine, issue, raw, callsign, lead, star, bottom_ft: int, word: str, faa: bool):
@@ -2150,6 +2172,13 @@ def _arrival_level(engine, intent, station, raw, callsign, hello, faa: bool):
     flight, arrival = engine.flight, engine.flight.arrival
     lead = f"{hello}{_contact_word(faa)}, " if hello else ""
     if arrival.stage in ON_APPROACH or arrival.stage == "tower":
+        lower = intent.intent == "request_descent" and flight.cleared_ft is not None and flight.cleared_ft < _feet(raw) - 200
+        if lower and flight.descent_discretion and _before_initial_fix(engine, arrival, raw):
+            # It has been given lower, to cross the fix at: said again, as what it is.
+            word = _fix_word(engine, arrival.via, raw["lat"], raw["lon"])
+            level = _level(engine, flight.cleared_ft, station.airport.ident if station.airport else None, faa)
+            verb = "descend at pilot's discretion" if faa else "when ready, descend"
+            return _reply(engine, f"{callsign}, {lead}{verb}, cross {word} at or above {level}", {"altitude": flight.cleared_ft})
         # Cleared for the approach: its own levels apply, and no other level is given now.
         return _reply(engine, f"{callsign}, {lead}unable, continue the {arrival.words()}")
     ceiling = flight.cleared_ft if flight.cleared_ft is not None else int(_feet(raw))

@@ -14,11 +14,14 @@ from . import phraseology as say
 from . import vfr
 from .atis import split_runways, uses_faa_style
 from .countries import in_us
+from .realtraffic import move
 
 MODES = ("off", "some", "busy")
 # Average seconds between exchanges with chatter set to "some"; "busy" halves it.
 GAP_S = {"unicom": 70, "delivery": 80, "ground": 50, "tower": 45, "approach": 40, "departure": 55, "center": 60}
 FIRST_AFTER_S = (6, 18)  # after tuning a frequency
+CENTRE_FT = 30000  # the level a flight is handed to a centre for
+NEXT_DOOR_NM = (80, 120, 160, 200)  # how far off the centre next door is looked for
 SMALL_FIELD_M = 1900  # longest runway below this: the other traffic is light aircraft
 
 EUROPE = "BAW EZY RYR DLH AFR KLM SAS SWR IBE TAP VIR EIN WZZ AUA FIN LOT NAX VLG THY BEL EXS".split()
@@ -170,6 +173,26 @@ def exchange(station, issue, engine, rng: random.Random, own_callsign: str = "")
         if target:
             options.append((f"contact {target[0]} {target[1]}", f"{target[1]}"))
 
+    def onward() -> None:
+        """The hand-off to a centre: the one above a departure's airport, or one next door to the centre tuned."""
+        centers, here = engine.centers, getattr(station, "center", None)
+        if not centers:
+            return
+        if airport:
+            found = centers.at(airport.lat, airport.lon, CENTRE_FT)
+        else:
+            raw = engine.last_raw
+            if "lat" not in raw or "lon" not in raw:
+                return
+            ahead = move(raw["lat"], raw["lon"], rng.uniform(0, 360), rng.choice(NEXT_DOOR_NM))
+            found = centers.at(*ahead, CENTRE_FT)
+        if found is None or found is here or found.oceanic:
+            return
+        target = centers.station_for(found)
+        if target.khz != station.khz and target.callsign != station.callsign:
+            spoken = say.frequency(target.khz)
+            options.append((f"contact {target.callsign} {spoken}", spoken))
+
     if kind == "delivery":
         city = rng.choice(CITIES_AMERICAS if faa else CITIES_EUROPE)
         code = say.digits("".join(str(rng.randint(0, 7)) for _ in range(4)))
@@ -224,7 +247,9 @@ def exchange(station, issue, engine, rng: random.Random, own_callsign: str = "")
         options.append((f"{verb} {_level_word(feet, faa)}", f"climb {_level_word(feet, faa)}"))
         options.append((f"turn {side} heading {heading}", f"{side} heading {heading}"))
         options.append(("resume own navigation", "own navigation"))
+        onward()
     elif kind == "center":
+        onward()
         feet = rng.choice(range(24000, 40000, 1000))
         verb = rng.choice(("climb", "descend"))
         full = f"{verb} and maintain" if faa else verb

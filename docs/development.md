@@ -85,6 +85,7 @@ Most settings are changed in the app's settings screen and remembered in `settin
 - `src/proatc/smallmodel.py`: reading a call with a small model on this computer
 - `src/proatc/builtin.py`: the built-in models: their download, and the server that runs them
 - `src/proatc/vfr.py`, `airspace.py`: visual flying, and control zones and restricted areas from the sim's airspace file
+- `src/proatc/radiopower.py`: which of the aircraft's radios are off or without power
 - `src/proatc/voices.py`, `chatter.py`, `debrief.py`: a voice per controller, other aircraft on the frequency, the post-flight review
 - `src/proatc/traffic.py`, `realtraffic.py`, `fitting.py`: the sim's other aircraft, the real ones around from adsb.lol (off by default), and how a controller fits the flight in among aircraft that never give way
 - `src/proatc/mapdata.py`, `terrain.py`, `sevenzip.py`: what the traffic map draws under the aircraft, all from X-Plane's own files: water, borders and airspace; the ground as shaded pictures made from the heights in the scenery tiles; and the reader for the 7z archive each tile is. The city names are in `src/renderer/src/places.ts`, made from Natural Earth's populated places (public domain)

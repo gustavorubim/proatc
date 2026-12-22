@@ -47,6 +47,9 @@ copilot = "off"
 traffic = true
 # Other aircraft heard on the frequency: "off", "some" or "busy". Sound only; they are not in the sim.
 chatter = "some"
+# A radio with no electrical power, or switched off in the aircraft, is silent. Set to false for an aircraft that
+# reports its power wrongly.
+radio_power = true
 # On real weather, use the runways the real airport is using now, where it publishes a digital ATIS (about 75
 # airports in the United States). Only the airport's code is sent, to atis.info.
 real_atis = true

@@ -109,6 +109,9 @@ class Atc:
     # The COM radio you are not transmitting on is heard too when the aircraft's audio panel has it on:
     # an ATIS on COM2 while you work a controller on COM1.
     second_radio: bool = True
+    # A radio with no electrical power, or switched off, hears nothing and is not heard. Switch this off for an
+    # aircraft that reports its power wrongly.
+    radio_power: bool = True
     # On real weather, use the runways the real airport is using now, where it publishes a digital ATIS (about
     # seventy-five airports in the United States). The airport's code is sent to atis.info, and nothing else.
     real_atis: bool = True
@@ -180,6 +183,7 @@ EDITABLE: dict[str, dict[str, object]] = {
         "traffic": bool,
         "chatter": CHATTER,
         "second_radio": bool,
+        "radio_power": bool,
         "real_atis": bool,
         "real_traffic": bool,
         "datalink": bool,
