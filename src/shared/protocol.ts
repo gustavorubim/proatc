@@ -397,6 +397,8 @@ export interface EngineState {
     source?: string
     /** The navigation data cycle it was made on, "2612", when the planner says (SimBrief does). */
     airac?: string
+    /** It came with a briefing to read, asked for with `briefing`: the briefing's id, another one when it changes. */
+    briefing?: string
   } | null
   /** null: no navigation data was found in the X-Plane folder. */
   navdata?: NavData | null
@@ -505,6 +507,83 @@ export interface Debrief {
   health: HealthFinding[]
 }
 
+/** An airport of the flight plan's briefing. */
+export interface BriefingAirport {
+  ident?: string
+  name?: string
+  runway?: string
+  elevation_ft?: number
+  transition_altitude_ft?: number
+  transition_level_ft?: number
+  metar?: string
+  taf?: string
+}
+
+export interface BriefingAlternate extends BriefingAirport {
+  distance_nm?: number
+  level_ft?: number
+  time_s?: number
+  fuel?: number
+  route?: string
+}
+
+/** One waypoint of the navigation log. `time_s` is from takeoff, `fuel` what is left there. */
+export interface BriefingPoint {
+  ident: string
+  name?: string
+  via?: string
+  stage?: 'CLB' | 'CRZ' | 'DSC'
+  altitude_ft?: number
+  distance_nm?: number
+  track?: number
+  wind_dir?: number
+  wind_kt?: number
+  time_s?: number
+  fuel?: number
+}
+
+/**
+ * The flight plan's briefing (briefing.py): what SimBrief worked out, for the pilot to read. Anything it did not say is
+ * left out. Times are Unix times, durations seconds, fuel and weights in `units`. Sent only to the window that asked.
+ */
+export interface Briefing {
+  type: 'briefing'
+  id: string
+  units: '' | 'kg' | 'lb'
+  callsign: string
+  route: string
+  origin: BriefingAirport
+  destination: BriefingAirport
+  alternates?: BriefingAlternate[]
+  points?: BriefingPoint[]
+  times?: { out?: number; off?: number; on?: number; in?: number; airborne_s?: number; block_s?: number }
+  fuel?: Partial<
+    Record<
+      'taxi' | 'trip' | 'contingency' | 'alternate' | 'reserve' | 'etops' | 'extra' | 'ramp' | 'takeoff' | 'landing',
+      number
+    >
+  >
+  weights?: Partial<
+    Record<'passengers' | 'cargo' | 'payload' | 'zfw' | 'tow' | 'ldw' | 'max_zfw' | 'max_tow' | 'max_ldw', number>
+  >
+  cruise?: {
+    steps?: { from: string; level_ft: number }[]
+    level_ft?: number
+    mach?: number
+    tas_kt?: number
+    cost_index?: number
+    /** A headwind is a minus. */
+    wind_component_kt?: number
+    isa_dev_c?: number
+    distance_nm?: number
+  }
+  aircraft?: { type?: string; name?: string; registration?: string }
+  remarks?: string
+  /** When it was made. */
+  made?: number
+  airac?: string
+}
+
 /** "Review my flight" (flightreview.py): what a reader of a flight's journal would stop at. */
 export interface FlightReview {
   type: 'flight_review'
@@ -566,6 +645,7 @@ export type EngineEvent =
   | MapTile
   | MapLines
   | MapRoute
+  | Briefing
   | SoundCheckEvent
   | { type: 'report_saved'; path: string; issue: string }
 
@@ -606,6 +686,8 @@ export type Command =
   | { cmd: 'map_lines'; box: [number, number, number, number]; borders: boolean; airspace: boolean }
   /** The points of the flight plan, for the map. */
   | { cmd: 'map_route' }
+  /** The flight plan's briefing, to read. */
+  | { cmd: 'briefing' }
   /** Lead an aircraft's datalink (CPDLC) to Pro ATC, or let it go. */
   | { cmd: 'lead_aircraft'; aircraft: 'zibo' | 'toliss'; on: boolean }
   | { cmd: 'sound_check' }

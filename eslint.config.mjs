@@ -11,7 +11,15 @@ export default tseslint.config(
     plugins: { 'react-hooks': reactHooks },
     rules: {
       'react-hooks/rules-of-hooks': 'error',
-      'react-hooks/exhaustive-deps': 'error'
+      'react-hooks/exhaustive-deps': 'error',
+      // What an effect returns is called when it ends: scrollIntoView returns a promise, and the window went blank.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "CallExpression[callee.name='useEffect'] > ArrowFunctionExpression[body.type!='BlockStatement']",
+          message: 'Write the effect in braces: what it returns is run as its clean-up.'
+        }
+      ]
     }
   },
   {

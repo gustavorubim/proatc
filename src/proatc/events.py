@@ -23,6 +23,7 @@ Every event is a dict with a "type":
                                                 (answer with yes or no), "done" (with the verdict) or "refused"
   report_saved {path, issue}                    the problem report was written to this zip
   xplane_folder {wanted}                        the start waits for the X-Plane folder, or has it
+  briefing   {id, times, fuel, points, ...}     the flight plan's briefing (briefing.py); to the window that asked
   key_checked {saved, works, text}              what became of the key entered; to the window that sent it
 """
 

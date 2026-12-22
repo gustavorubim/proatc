@@ -12,6 +12,7 @@ import { builtinLight } from './LanguageModel'
 import { controllers, formatLevel, KIND_LABEL, type Layout, rememberLayout, savedLayout } from './layout'
 import { downloadMb } from './loading'
 import { PlanCycle, PlanWarning } from './PlanAirac'
+import { PlanDialog } from './PlanDialog'
 import { RealAtisDialog, RealAtisLine } from './RealAtis'
 import { SettingsDialog } from './Settings'
 import { StartupProgress } from './StartupProgress'
@@ -227,7 +228,7 @@ function Pill({ ok, label, detail }: { ok: boolean | 'wait'; label: string; deta
 /** Where the plan shown came from, after its title. */
 const PLAN_SOURCE: Record<string, string> = { simbrief: ' · SimBrief', clearance: ' · from the clearance' }
 
-function PlanCard({ engine, send }: { engine: EngineState | null; send: (command: Command) => void }) {
+function PlanCard({ engine, send, onOpen }: CardProps & { onOpen: () => void }) {
   const plan = engine?.plan
   const [user, setUser] = useState('')
   const [destination, setDestination] = useState('')
@@ -255,6 +256,15 @@ function PlanCard({ engine, send }: { engine: EngineState | null; send: (command
         {plan.route && <div className="route mono">{plan.route}</div>}
         <PlanCycle engine={engine} />
         <PlanWarning engine={engine} />
+        {plan.briefing && (
+          <button
+            className="ghost plan-open"
+            title="Times, fuel, waypoints and weather, from SimBrief"
+            onClick={onOpen}
+          >
+            Open plan
+          </button>
+        )}
       </section>
     )
   }
@@ -677,6 +687,7 @@ export function App() {
   const [keyOpen, setKeyOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
+  const [planOpen, setPlanOpen] = useState(false)
   const [mapOpen, setMapOpen] = useState(savedMapChoice)
   const [mapKind, setMapKind] = useState<MapKind>(savedMapKind)
   const [layout, setLayout] = useState<Layout>(savedLayout)
@@ -734,6 +745,14 @@ export function App() {
       // Without storage the choice lasts until the window closes.
     }
   }
+  // The plan's briefing is asked for when it is opened, and again when another plan is loaded while it is open.
+  const briefingId = engine?.plan?.briefing ?? ''
+  const briefing = briefingId && store.briefing?.id === briefingId ? store.briefing : null
+  const askBriefing = planOpen && briefingId !== '' && !briefing && link === 'open'
+  useEffect(() => {
+    if (askBriefing) send({ cmd: 'briefing' })
+  }, [askBriefing, briefingId, send])
+  if (planOpen && engine && !briefingId) setPlanOpen(false) // the plan was cleared
   const runwaysInUse = [...(engine?.airport?.runways_in_use ?? []), engine?.flight?.assigned_runway ?? ''].filter(
     Boolean
   )
@@ -946,7 +965,7 @@ export function App() {
           <aside className="side">
             <TunedCard engine={engine} />
             <FlightCard engine={engine} send={send} />
-            <PlanCard engine={engine} send={send} />
+            <PlanCard engine={engine} send={send} onOpen={() => setPlanOpen(true)} />
             <CentreCard engine={engine} send={send} />
             <AirportCard engine={engine} send={send} />
           </aside>
@@ -1099,7 +1118,7 @@ export function App() {
           <aside className="side side-right">
             <ControllerTimeline steps={steps} />
             <FlightCard engine={engine} send={send} brief />
-            <PlanCard engine={engine} send={send} />
+            <PlanCard engine={engine} send={send} onOpen={() => setPlanOpen(true)} />
           </aside>
         )}
       </div>
@@ -1125,6 +1144,7 @@ export function App() {
           onClose={() => setReportOpen(false)}
         />
       )}
+      {planOpen && <PlanDialog plan={briefing} engine={engine} now={Date.now()} onClose={() => setPlanOpen(false)} />}
       {store.debrief && <DebriefDialog debrief={store.debrief} onClose={closeDebrief} />}
       {store.review && (
         <ReviewDialog
