@@ -97,6 +97,43 @@ def test_every_digit_said_wrong_is_noticed(text, expect):
             assert plainly(said, instruction=text, expect=expect) is None, said
 
 
+@pytest.mark.parametrize(
+    "text, expect, said",
+    [
+        ("descend three thousand feet, Q N H one zero one three", {"altitude": 3000, "qnh": 1013}, "Q N H one zero one three three"),
+        ("altimeter two niner niner two", {"qnh": 29.92}, "altimeter two niner decimal niner two two"),
+        ("contact Boston Approach one two four decimal seven two five", {"frequency": "124.725"}, "one two four decimal seven two five five"),
+        ("contact Boston Approach one two four decimal seven two five", {"frequency": "124.725"}, "one two four decimal seven two four"),
+        ("runway three one, line up and wait", {"runway": "31"}, "runway three one one, line up and wait"),
+        ("runway one four, line up and wait", {"runway": "14"}, "runway one four six four, line up and wait"),
+    ],
+)  # fmt: skip
+def test_a_digit_too_many_is_noticed(text, expect, said):
+    """Found by saying some hundred thousand garbled readbacks: the digits after a whole number were not looked at."""
+    told = said if said.startswith("runway") else f"{text.split(',')[0]}, {said}" if "," in text else said
+    assert plainly(told, instruction=text, expect=expect) is None
+    assert plainly(text, instruction=text, expect=expect)["intent"] == "readback"
+
+
+def test_garbled_readbacks_never_pass_with_another_number():
+    """A digit changed, added or lost inside a number: refused every time. Words lost or hesitated over change nothing."""
+    digits = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "niner")
+    rng = random.Random(57)
+    for _ in range(3000):
+        text, expect = rng.choice(INSTRUCTIONS)
+        words = text.replace(",", " ,").split()
+        inside = [at for at, word in enumerate(words) if word in digits and words[at - 1] in digits]
+        if not inside:
+            continue
+        at, how = rng.choice(inside), rng.choice(("changed", "added", "lost"))
+        other = rng.choice([digit for digit in digits if digit != words[at]])
+        words[at : at + 1] = {"changed": [other], "added": [words[at], other], "lost": []}[how]
+        said = " ".join(words).replace(" ,", ",")
+        if "decimal six five zero" in said:
+            continue  # the same frequency
+        assert plainly(said, instruction=text, expect=expect) is None, (text, said)
+
+
 def test_what_is_left_out_of_a_readback_is_not_filled_in():
     text, expect = INSTRUCTIONS[0]
     assert plainly("descend four thousand", instruction=text, expect=expect) is None
