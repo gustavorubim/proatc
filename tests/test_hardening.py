@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import pickle
-import socket
 import stat
 import threading
 from collections import deque
@@ -139,13 +138,11 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "PROJECT_DIR", tmp_path)
     monkeypatch.setenv("PROATC_WEB_DIR", str(web))
     config = Config()
-    probe = socket.socket()
-    probe.bind(("127.0.0.1", 0))
-    config.remote.port = probe.getsockname()[1]
-    probe.close()
+    config.remote.port = 0  # any the system gives: one chosen beforehand can be taken before it is opened
     server_app = AppServer(config, 0, "app-token")
     server_app.session.apply_settings({"remote": {"enabled": True}})
     server_app.set_remote(True)
+    config.remote.port = server_app.remote.socket.getsockname()[1]
     yield server_app
     server_app.set_remote(False)
 

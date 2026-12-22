@@ -133,6 +133,8 @@ The "CI passed" job prints whether macOS was checked. Have it back as soon as th
 | Airport index read by several threads | `tests/test_navdata_threads.py` | Each thread reads the index on its own connection, and three threads asking at once are each answered with the airport they asked for | The real index under a whole flight: a twenty-second run on it by hand gave no wrong answer in 103,074 |
 | Packaged self-test | `npm run smoke` | The built app sets up its engine, loads every library and connects its window; once it has closed, nothing it started is still running | A microphone, a joystick, a running sim |
 
+A test that needs something to listen opens it on port 0 and asks which port it was given. A port chosen beforehand can be taken by another program before it is opened, and the test then fails now and again.
+
 Nothing here flies the sim. A change to behaviour in flight is not verified until someone has flown it; say so in the pull request.
 
 ## What only a person can check
