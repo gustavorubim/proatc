@@ -1,6 +1,6 @@
 # Videos
 
-Both were recorded in the real app, version 0.59, with simulated flights. The captions are in the picture. GitHub does not always play a video in the page: if the player does not appear, use the download button on the page of the file.
+Both were recorded in the real app, version 0.59, with simulated flights. The captions are in the picture. GitHub plays the overview in the page; the tutorial is too large for that, and its link downloads it (60 MB).
 
 ## Overview (3 min 31 s)
 
@@ -12,7 +12,7 @@ What Pro ATC is and how it sounds: getting started, a taxi clearance and its rea
 
 ## Tutorial: the complete guide (16 min 48 s)
 
-[![Pro ATC: the complete guide](pro-atc-tutorial.jpg)](pro-atc-tutorial.mp4)
+[![Pro ATC: the complete guide](pro-atc-tutorial.jpg)](pro-atc-tutorial.mp4?raw=true)
 
 From installing the app to a complete flight from Boston to New York, and every feature around it.
 
@@ -38,7 +38,7 @@ From installing the app to a complete flight from Boston to New York, and every 
 | 15:08 | Plan, charts, tablet and datalink |
 | 15:52 | After the flight, and getting help |
 
-[Video](pro-atc-tutorial.mp4) · [Subtitles](pro-atc-tutorial.srt)
+[Download the video](pro-atc-tutorial.mp4?raw=true) · [Subtitles](pro-atc-tutorial.srt)
 
 ## Credits
 
