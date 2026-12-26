@@ -1,14 +1,14 @@
 # Videos
 
-Both were recorded in the real app, version 0.59, with simulated flights. The captions are in the picture. GitHub plays the overview in the page; the tutorial is too large for that, and its link downloads it (60 MB).
+Both were recorded in the real app, version 0.59, with simulated flights. The captions are in the picture. GitHub does not play them in the page: the links download them (18 MB and 60 MB).
 
 ## Overview (3 min 31 s)
 
-[![Pro ATC: talk to air traffic control in X-Plane 12](pro-atc-overview.jpg)](pro-atc-overview.mp4)
+[![Pro ATC: talk to air traffic control in X-Plane 12](pro-atc-overview.jpg)](pro-atc-overview.mp4?raw=true)
 
 What Pro ATC is and how it sounds: getting started, a taxi clearance and its readback, the approach into New York, real-world traffic, the radio bar, hotkeys and VFR.
 
-[Video](pro-atc-overview.mp4) · [Subtitles](pro-atc-overview.srt)
+[Download the video](pro-atc-overview.mp4?raw=true) · [Subtitles](pro-atc-overview.srt)
 
 ## Tutorial: the complete guide (16 min 48 s)
 

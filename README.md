@@ -16,9 +16,9 @@ These links always give the newest version. [All releases](https://github.com/gu
 
 ## See it in use
 
-| Overview, 3 minutes | Tutorial, 17 minutes (a 60 MB download) |
+| Overview: 3 minutes, an 18 MB download | Tutorial: 17 minutes, a 60 MB download |
 |---|---|
-| [![Pro ATC: talk to air traffic control in X-Plane 12](docs/videos/pro-atc-overview.jpg)](docs/videos/pro-atc-overview.mp4) | [![Pro ATC: the complete guide](docs/videos/pro-atc-tutorial.jpg)](docs/videos/pro-atc-tutorial.mp4?raw=true) |
+| [![Pro ATC: talk to air traffic control in X-Plane 12](docs/videos/pro-atc-overview.jpg)](docs/videos/pro-atc-overview.mp4?raw=true) | [![Pro ATC: the complete guide](docs/videos/pro-atc-tutorial.jpg)](docs/videos/pro-atc-tutorial.mp4?raw=true) |
 
 The tutorial goes from installing the app through a complete flight to every feature around it. [Chapters and subtitles](docs/videos/README.md).
 
