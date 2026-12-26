@@ -1,0 +1,535 @@
+1
+00:00:01,399 --> 00:00:07,225
+This is the complete guide to Pro ATC, the free air traffic control app for X-Plane 12.
+
+2
+00:00:07,676 --> 00:00:21,577
+We will install it, fly from Boston to New York with every controller on the way, and then go through the features around it: visual flying, emergencies, real-world traffic, hotkeys, and what to do when something goes wrong.
+
+3
+00:00:22,027 --> 00:00:25,835
+The chapters are listed below the video, so you can jump to what you need.
+
+4
+00:00:26,934 --> 00:00:28,362
+Install and first start.
+
+5
+00:00:28,812 --> 00:00:34,305
+Download the file for your system from the GitHub page. You need X-Plane 12.4 or newer.
+
+6
+00:00:34,756 --> 00:00:47,573
+The app is not signed, so the system warns you the first time. On Windows, choose “More info”, then “Run anyway”. On a Mac, use “Open Anyway” in the privacy settings. On Linux, make the file executable.
+
+7
+00:00:48,024 --> 00:00:55,570
+Windows is the system Pro ATC is developed and flown on. The Mac and Linux versions are newer and less tried.
+
+8
+00:00:56,270 --> 00:01:04,138
+The first start takes a few minutes. It downloads about three gigabytes: the voices, and the speech recognition that runs on your computer.
+
+9
+00:01:04,739 --> 00:01:16,182
+There is no plugin to install. Start X-Plane, load a flight, and Pro ATC connects by itself. The three lights at the top right show the engine, X-Plane, and the language model.
+
+10
+00:01:17,281 --> 00:01:18,373
+The language model.
+
+11
+00:01:18,822 --> 00:01:27,924
+Speech recognition and voices run on your computer. A language model then works out what you meant, when you say it in your own words. You choose which one.
+
+12
+00:01:28,375 --> 00:01:33,515
+The first choice is OpenRouter. You paste a key of your own, and a flight costs about a cent.
+
+13
+00:01:33,965 --> 00:01:44,909
+The second is a built-in model. The app downloads it and runs it on your computer. It is free, and nothing is sent out, but it understands fewer unusual sentences than a large one.
+
+14
+00:01:45,358 --> 00:01:49,932
+Standard calls, correct readbacks, and everything you click work without any model.
+
+15
+00:01:50,531 --> 00:02:03,043
+The model never decides what the controller says. It only reads your call. The answer comes from a rules engine, working from X-Plane’s own data, so runways, routes and frequencies are never invented.
+
+16
+00:02:04,143 --> 00:02:04,843
+The window.
+
+17
+00:02:05,293 --> 00:02:11,474
+Across the top are the controllers of your flight: the ones you are done with, the one you are talking to, and the next.
+
+18
+00:02:11,925 --> 00:02:19,895
+On the left: the tuned frequency, your flight, your flight plan, and the airport with its weather and frequencies. Click a frequency to tune it.
+
+19
+00:02:20,346 --> 00:02:26,389
+In the middle is the conversation. The last instruction stays at the top, so you can always read it again.
+
+20
+00:02:26,838 --> 00:02:30,373
+Below it are the calls you can make right now, and a line to type in.
+
+21
+00:02:30,824 --> 00:02:37,039
+Under Settings, Window, there is a second layout: the flight strip, which shows your flight as a controller sees it.
+
+22
+00:02:37,539 --> 00:02:40,080
+Both show the same things. Pick the one you like.
+
+23
+00:02:41,180 --> 00:02:42,681
+Flight plan and callsign.
+
+24
+00:02:43,131 --> 00:02:52,716
+Load your plan before you call for clearance. Type your SimBrief name and press “Load from SimBrief”, or enter a destination, a cruise level and a route by hand.
+
+25
+00:02:53,165 --> 00:03:01,282
+“Flown as” says whether you fly IFR or VFR. With a plan loaded, IFR is assumed. Without one, VFR.
+
+26
+00:03:01,883 --> 00:03:14,485
+The controllers use the callsign in your plan, or the aircraft’s registration. To use another, press “change callsign” on the flight card. An airline flight number is spoken with the airline’s radio name.
+
+27
+00:03:14,936 --> 00:03:23,342
+If the plan was made on other navigation data than your simulator has, the app tells you, and names any departure or arrival that is missing.
+
+28
+00:03:24,442 --> 00:03:25,247
+How to talk.
+
+29
+00:03:25,698 --> 00:03:35,319
+Hold right Control, speak, and let go when you have finished. In Settings, Push-to-talk, you can change it to another key, or to a button on your yoke or joystick.
+
+30
+00:03:35,919 --> 00:03:44,729
+You can also click. Every call that fits the moment is a button, and the green one is usually the next. The app says it for you, in a pilot’s voice.
+
+31
+00:03:45,329 --> 00:03:53,681
+Or type. Write what you want in your own words and press “Phraseology”. It puts the proper call in the box, for you to read aloud, or to send.
+
+32
+00:03:54,131 --> 00:03:59,484
+With a language model, that works in any language. The radio itself is in English only.
+
+33
+00:04:00,084 --> 00:04:09,373
+“What do I say?” gives you the next call. “Explain”, beside the last instruction, tells you in plain words what the controller wants. That one needs a language model.
+
+34
+00:04:10,473 --> 00:04:11,859
+Clearance, and reading back.
+
+35
+00:04:12,308 --> 00:04:18,209
+Now the flight. We are parked at Boston, bound for New York Kennedy. The first call is to Delivery.
+
+36
+00:04:18,610 --> 00:04:25,583
+Pilot: Boston Delivery, November one two three Alfa Bravo, information Kilo, request IFR clearance to KJFK
+
+37
+00:04:26,583 --> 00:04:39,627
+Boston Delivery: November one two three Alfa Bravo, Boston Delivery, cleared to John F Kennedy airport, as filed, runway niner, climb and maintain five thousand, departure frequency one three three decimal zero, squawk two one four one, information Kilo is current
+
+38
+00:04:40,077 --> 00:04:48,028
+You get the route, the runway, the first altitude, the departure frequency and a squawk code. These stay on screen as small labels.
+
+39
+00:04:48,478 --> 00:04:51,189
+Read it back. Let’s get the squawk wrong on purpose.
+
+40
+00:04:51,589 --> 00:05:03,858
+Pilot: Cleared to John F Kennedy airport, as filed, runway niner, climb and maintain five thousand, departure frequency one three three decimal zero, squawk two one four four, November one two three Alfa Bravo
+
+41
+00:05:04,858 --> 00:05:17,504
+Boston Delivery: November one two three Alfa Bravo, negative, cleared to John F Kennedy airport, as filed, runway niner, climb and maintain five thousand, departure frequency one three three decimal zero, squawk two one four one, information Kilo is current
+
+42
+00:05:17,954 --> 00:05:26,413
+“Negative” means something was wrong, and the instruction comes again. Runways, levels, headings, frequencies, pressure and squawk are all checked.
+
+43
+00:05:26,812 --> 00:05:39,107
+Pilot: Cleared to John F Kennedy airport, as filed, runway niner, climb and maintain five thousand, departure frequency one three three decimal zero, squawk two one four one, November one two three Alfa Bravo
+
+44
+00:05:40,107 --> 00:05:47,172
+Boston Delivery: November one two three Alfa Bravo, readback correct, contact Boston Ground one two one decimal niner when ready for push and start
+
+45
+00:05:48,271 --> 00:05:49,482
+Push back and taxi.
+
+46
+00:05:49,932 --> 00:05:59,896
+When a controller sends you to another frequency, a “Tune” button appears. Press it, or turn the knob in the cockpit. Pro ATC follows your radio either way.
+
+47
+00:06:00,297 --> 00:06:04,526
+Pilot: Boston Ground, November one two three Alfa Bravo, request push and start
+
+48
+00:06:05,526 --> 00:06:10,738
+Boston Ground: November one two three Alfa Bravo, Boston Ground, push back approved, altimeter two niner eight zero
+
+49
+00:06:11,538 --> 00:06:14,206
+Pilot: November one two three Alfa Bravo, request taxi
+
+50
+00:06:15,206 --> 00:06:20,836
+Boston Ground: November one two three Alfa Bravo, runway niner, taxi via Kilo and Mike, altimeter two niner eight zero
+
+51
+00:06:21,235 --> 00:06:27,740
+Pilot: Runway niner, taxi via Kilo and Mike, altimeter two niner eight zero, November one two three Alfa Bravo
+
+52
+00:06:28,341 --> 00:06:36,774
+The map shows the route you were given, and the point where you must stop. It is the same route the controller said, over the airport’s real taxiways.
+
+53
+00:06:37,225 --> 00:06:46,091
+If the route crosses another runway, you hold short of it until you are cleared to cross. Lost? Ask for progressive taxi, and you are told each turn.
+
+54
+00:06:47,192 --> 00:06:48,588
+Takeoff and departure.
+
+55
+00:06:48,987 --> 00:06:54,841
+Pilot: Boston Tower, November one two three Alfa Bravo, holding short runway niner, ready for departure
+
+56
+00:06:55,841 --> 00:07:03,502
+Boston Tower: November one two three Alfa Bravo, Boston Tower, runway niner, cleared for takeoff, wind zero niner zero at one four
+
+57
+00:07:03,951 --> 00:07:12,050
+Tower holds you if another aircraft is on final, and clears you when the runway is free. Once you are airborne, you are sent to departure.
+
+58
+00:07:12,750 --> 00:07:18,678
+Boston Tower: November one two three Alfa Bravo, contact Boston Departure one three three decimal zero
+
+59
+00:07:19,579 --> 00:07:25,668
+Pilot: Boston Departure, November one two three Alfa Bravo, passing one thousand two hundred climbing five thousand
+
+60
+00:07:26,668 --> 00:07:34,040
+Boston Departure: November one two three Alfa Bravo, Boston Departure, radar contact, climb and maintain one seven thousand
+
+61
+00:07:34,641 --> 00:07:43,182
+Is that too much to do in the climb? Settings has a copilot. It can read instructions back for you, or also tune the next frequency and check in.
+
+62
+00:07:44,283 --> 00:07:44,994
+En route.
+
+63
+00:07:45,444 --> 00:07:54,420
+In the cruise, each centre hands you to the next at the boundary of its airspace. The flight map shows your route, the next waypoint, and how far off the track you are.
+
+64
+00:07:54,870 --> 00:08:02,418
+“Layers” switches the terrain, water, borders, airspace and city names on and off. Most of it comes from your own X-Plane.
+
+65
+00:08:03,017 --> 00:08:12,447
+You can ask for things. A different level, a direct, a way round weather, a new route, or a hold. Here is a direct to a waypoint, on a flight to Washington.
+
+66
+00:08:12,848 --> 00:08:16,185
+Pilot: November one two three Alfa Bravo, request direct Modena
+
+67
+00:08:17,185 --> 00:08:20,745
+Boston Center: November one two three Alfa Bravo, route direct Modena
+
+68
+00:08:21,194 --> 00:08:26,350
+The controller answers with what is really possible. If it cannot be done, you hear “unable”.
+
+69
+00:08:27,449 --> 00:08:29,189
+Emergencies and diversions.
+
+70
+00:08:29,639 --> 00:08:33,221
+On any frequency, declare an emergency or call pan-pan.
+
+71
+00:08:33,620 --> 00:08:38,355
+Pilot: November one two three Alfa Bravo, mayday, mayday, mayday, declaring an emergency
+
+72
+00:08:39,355 --> 00:08:50,903
+Boston Center: November one two three Alfa Bravo, roger mayday, squawk seven seven zero zero, nearest suitable airport Bradley, at your five o'clock, three one miles, longest runway niner thousand five hundred feet, say intentions
+
+73
+00:08:51,354 --> 00:09:00,615
+You are told the nearest airport your aircraft can land at, where it is, and how long the runway is. Then it is your choice: divert, go back, or continue.
+
+74
+00:09:01,014 --> 00:09:04,976
+Pilot: November one two three Alfa Bravo, request diversion to KBDL
+
+75
+00:09:05,976 --> 00:09:13,264
+Boston Center: November one two three Alfa Bravo, roger, cleared to Bradley, turn right heading zero two zero, descend and maintain eight thousand
+
+76
+00:09:13,715 --> 00:09:18,346
+You can divert without an emergency too, and “minimum fuel” is a call of its own.
+
+77
+00:09:19,447 --> 00:09:21,120
+Arrival, approach and landing.
+
+78
+00:09:21,570 --> 00:09:28,683
+Back to New York. The centre starts you down at the right distance, along the arrival in your plan. Then approach takes over.
+
+79
+00:09:29,083 --> 00:09:33,673
+Pilot: New York Approach, November one two three Alfa Bravo, descending one one thousand
+
+80
+00:09:34,673 --> 00:09:44,725
+New York Approach: November one two three Alfa Bravo, New York Approach, radar contact, altimeter two niner eight zero, reduce speed to two five zero, expect ILS approach runway one three left
+
+81
+00:09:45,174 --> 00:09:57,225
+Approach gives you headings, levels and speeds. The speeds follow real arrivals: 250 knots while you are high, 220 or 210 on the way round, and 180 near final.
+
+82
+00:09:57,725 --> 00:10:03,366
+New York Approach: November one two three Alfa Bravo, turn left heading two one zero, reduce speed to two one zero
+
+83
+00:10:03,966 --> 00:10:09,461
+You can ask for another approach, a short approach, or normal speed. Here is the cleared approach.
+
+84
+00:10:10,162 --> 00:10:22,017
+New York Approach: November one two three Alfa Bravo, turn left heading one five zero, one eight miles from touchdown, cleared ILS approach runway one three left, maintain one eight zero knots until ten mile final, report established
+
+85
+00:10:22,616 --> 00:10:32,187
+After that you go to the tower. When you are cleared to land, read back the runway. If it does not work out, say “going around”, and you are brought back for another try.
+
+86
+00:10:32,886 --> 00:10:38,889
+Kennedy Ground: November one two three Alfa Bravo, Kennedy Ground, taxi to parking via Victor, Bravo and Tango Tango
+
+87
+00:10:39,339 --> 00:10:43,600
+After landing, leave the runway, call ground, and follow the map to a stand.
+
+88
+00:10:44,700 --> 00:10:45,982
+Real-world traffic.
+
+89
+00:10:46,432 --> 00:10:51,346
+Under Settings, Controllers, switch on “Real-world traffic”. It is off until you do.
+
+90
+00:10:51,947 --> 00:10:59,403
+The aircraft flying right now, near where you are in the simulator, appear on the map. The controllers see them, and fit you in between.
+
+91
+00:10:59,903 --> 00:11:09,662
+Kennedy Tower: November one two three Alfa Bravo, number two, follow the traffic on a one mile final, runway one three left, cleared to land, wind zero niner zero at one four
+
+92
+00:11:10,111 --> 00:11:17,831
+The aircraft ahead of us is marked on the map. A wait for real traffic always ends, and a real aircraft never sends you around.
+
+93
+00:11:18,280 --> 00:11:29,942
+The controllers also read the runway in use from the real aircraft, and with chatter on, you hear them on the frequency. Those calls are rebuilt from what each aircraft does. They are not recordings.
+
+94
+00:11:30,393 --> 00:11:45,225
+The aircraft are on the map and on the radio, not drawn in the simulator. To ask for them, your position in the simulator, rounded to about six miles, is sent to adsb.lol, and your destination airport’s when you have a plan.
+
+95
+00:11:46,325 --> 00:11:47,553
+Flying VFR.
+
+96
+00:11:48,004 --> 00:11:53,607
+Set “Flown as” to VFR, or just say it on the radio. Then call approach, or the tower.
+
+97
+00:11:54,008 --> 00:11:58,332
+Pilot: Burlington Approach, November one two three Alfa Bravo, inbound for landing
+
+98
+00:11:59,332 --> 00:12:10,307
+Burlington Approach: November one two three Alfa Bravo, Burlington Approach, roger, proceed to the field VFR, expect runway three three, altimeter three zero zero zero, report the field in sight
+
+99
+00:12:11,207 --> 00:12:21,044
+Burlington Approach: November one two three Alfa Bravo, enter left downwind runway three three, altimeter three zero zero zero, contact Burlington Tower one one eight decimal three
+
+100
+00:12:21,495 --> 00:12:27,594
+You are told the runway, how to join, and which tower to call. You get headings only if you ask for vectors.
+
+101
+00:12:28,193 --> 00:12:30,461
+For practice, ask the tower for circuits.
+
+102
+00:12:30,861 --> 00:12:35,605
+Pilot: Burlington Tower, November one two three Alfa Bravo, request VFR circuits
+
+103
+00:12:36,605 --> 00:12:46,495
+Burlington Tower: November one two three Alfa Bravo, Burlington Tower, closed traffic approved, left traffic runway three three, squawk one two zero zero, altimeter three zero zero zero
+
+104
+00:12:46,946 --> 00:12:54,458
+Each landing is then a touch and go, until you say “full stop”. You can extend downwind, orbit, or ask for a short approach.
+
+105
+00:12:55,058 --> 00:13:01,961
+At an airfield with no controller, nobody answers. You announce yourself, and the app builds the calls from where you are.
+
+106
+00:13:02,361 --> 00:13:10,059
+Pilot: Santa Paula traffic, November one two three Alfa Bravo, niner miles south, inbound for landing runway two two, Santa Paula
+
+107
+00:13:10,509 --> 00:13:20,734
+Instrument flights work from these fields too. The app shows which controller gives the clearance. You are released for departure, and on arrival the centre clears you for the approach.
+
+108
+00:13:21,833 --> 00:13:22,857
+The radio bar.
+
+109
+00:13:23,307 --> 00:13:34,393
+For flying, press “Radio bar”, or Control, Shift, B. The window becomes a small bar that stays above the simulator, with the frequency, the last instruction, and your calls.
+
+110
+00:13:34,842 --> 00:13:41,284
+Drag it where you like, and pull its sides to make it wider or narrower. The same keys bring the full window back.
+
+111
+00:13:41,735 --> 00:13:48,856
+If X-Plane runs in full screen, the bar may take it back to a window. In that case, run the simulator in a window.
+
+112
+00:13:49,956 --> 00:13:50,706
+Hotkeys.
+
+113
+00:13:51,155 --> 00:13:59,527
+Any call can go on a key, a combination, or a joystick button. In Settings, Hotkeys, choose what it does, press Record, and press the key.
+
+114
+00:14:00,126 --> 00:14:08,355
+Start with “The highlighted call”. It sends whichever call is green, so one button covers most of a flight. Each button then shows its key.
+
+115
+00:14:08,806 --> 00:14:12,313
+X-Plane gets the key as well, so choose one it does not use.
+
+116
+00:14:13,413 --> 00:14:15,191
+Radios, weather and voices.
+
+117
+00:14:15,640 --> 00:14:26,383
+Tune an ATIS, and you hear it in a loop. The same information is written on the airport card. If COM2 is on in the cockpit, you can listen to the ATIS there while you talk on COM1.
+
+118
+00:14:26,832 --> 00:14:36,510
+With real weather in X-Plane, each airport uses its own report. For about 75 airports in the United States, the runways come from the real ATIS.
+
+119
+00:14:37,110 --> 00:14:45,639
+A radio with no electrical power is silent. If your aircraft goes quiet when it should not, switch off “Radios need power” under Controllers.
+
+120
+00:14:46,089 --> 00:14:52,570
+Under Voices, each controller has a voice of their own, and “Local accents” gives you controllers who sound local.
+
+121
+00:14:53,070 --> 00:14:58,168
+Heathrow Tower: November one two three Alfa Bravo, runway two seven right, cleared to land
+
+122
+00:14:58,469 --> 00:15:02,926
+De Gaulle Tower: November one two three Alfa Bravo, runway two seven right, cleared to land
+
+123
+00:15:03,225 --> 00:15:08,095
+Tokyo Tower: November one two three Alfa Bravo, runway three four left, cleared to land
+
+124
+00:15:09,195 --> 00:15:11,355
+Plan, charts, tablet and datalink.
+
+125
+00:15:11,804 --> 00:15:18,509
+With a SimBrief plan, “Open plan” shows the times, fuel, weights, every waypoint, and the weather it was made on.
+
+126
+00:15:18,958 --> 00:15:24,496
+“Charts” opens the FAA charts for your flight. This is for airports in the United States only.
+
+127
+00:15:25,096 --> 00:15:35,066
+In Settings, Phone or tablet, you can show the same screen on another device in your home network. Pair it once with the code. The microphone stays on the computer.
+
+128
+00:15:35,515 --> 00:15:51,798
+And there is datalink, on trial: clearances, levels and hand-offs by text, on the screens of the Zibo 737 and the ToLiss Airbuses. Read the guide on GitHub before you switch it on, because it changes files that the aircraft use to connect.
+
+129
+00:15:52,899 --> 00:15:54,669
+After the flight, and getting help.
+
+130
+00:15:55,120 --> 00:16:03,668
+“Review flight” reads the record of your flight, and tells you what went wrong, such as a controller that went quiet. “Debrief” looks at your own radio work.
+
+131
+00:16:04,118 --> 00:16:15,293
+Cannot hear anything, or nobody hears you? Run the sound check, in Settings, Audio. “This computer”, at the bottom, shows what the app found: speakers, microphone, keys and joystick.
+
+132
+00:16:15,893 --> 00:16:22,549
+For anything else, press “Report a problem”. It writes one file. Look through it, then attach it to an issue on GitHub.
+
+133
+00:16:23,149 --> 00:16:34,618
+A few limits, so you know. The radio is in English only. Other aircraft are seen and heard, but not controlled. And there is no window inside the simulator, so it is awkward in VR.
+
+134
+00:16:35,518 --> 00:16:42,927
+That is Pro ATC. It is free and open source. Get it on GitHub, and tell us how your flight went. Happy flying.

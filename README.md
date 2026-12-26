@@ -14,6 +14,14 @@ These links always give the newest version. [All releases](https://github.com/gu
 
 ![Pro ATC window, in the Panels layout](docs/screenshot.png)
 
+## See it in use
+
+| Overview: 3 minutes, an 18 MB download | Tutorial: 17 minutes, a 60 MB download |
+|---|---|
+| [![Pro ATC: talk to air traffic control in X-Plane 12](docs/videos/pro-atc-overview.jpg)](docs/videos/pro-atc-overview.mp4?raw=true) | [![Pro ATC: the complete guide](docs/videos/pro-atc-tutorial.jpg)](docs/videos/pro-atc-tutorial.mp4?raw=true) |
+
+The tutorial goes from installing the app through a complete flight to every feature around it. [Chapters and subtitles](docs/videos/README.md).
+
 ## What you get
 
 - **Two layouts.** "Panels", above, or "Flight strip": your flight as a controller's strip across the top and your controllers down the side. Choose in Settings. [See it](#two-layouts).
@@ -101,6 +109,7 @@ It has been flown gate to gate on flights in Florida, and at few other airports 
 
 - Something wrong? Click **Report a problem** in the app and [open an issue](https://github.com/gustavorubim/proatc/issues/new/choose) with the file it writes.
 - A flight that went oddly? Click **Review flight**. It lists what there is to look at, and can save an anonymous copy of the flight (your callsign replaced, nothing sent anywhere) to attach to an issue: replayed, it becomes a test that keeps the fault from coming back.
+- [Videos](docs/videos/README.md): an overview, and a complete guide with chapters.
 - [Installing on each system](docs/install.md): the first-run warnings, and what macOS and Linux need.
 - [How it works](docs/how-it-works.md): everything the controllers do.
 - [Development](docs/development.md): build from source, releases.
