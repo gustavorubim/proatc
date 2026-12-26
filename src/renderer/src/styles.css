@@ -2203,6 +2203,15 @@ a.button {
   color: var(--text);
 }
 
+/* IFR or VFR, under the flight plan. */
+.rules {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  color: var(--muted);
+}
+
 .chips:empty {
   display: none;
 }

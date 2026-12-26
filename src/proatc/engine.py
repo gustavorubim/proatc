@@ -275,6 +275,7 @@ class Flight:
     transit_inside: bool = False
     low_approach: bool = False
     special_vfr: bool = False
+    visual_to: str | None = None  # the airport radar expects it at, flying there by itself: given to its tower when near
     airspace_called: set[str] = field(default_factory=set)  # airspaces already warned about
     last_note: str = ""  # why the last call got no answer, for the app
     last_event: str = ""  # the kind of the last controller transmission, for the flight log
@@ -332,6 +333,7 @@ OF_THE_WAY_THERE = (
     "pending_at", "pending_key", "pending_khz", "unsaid", "linked", "reminded", "question", "waiting_takeoff", "backtrack",
     "backtracking", "crossings", "crossing_given", "crossing_refused", "taxi_goal", "taxi_route", "taxi_airport", "stand",
     "circuits", "extended", "transit", "transit_inside", "low_altitude_called", "services_told", "offered", "hold",
+    "visual_to",
 )  # fmt: skip
 KEPT_ON_THE_WAY = (
     "phase", "said_rules", "rules", "destination", "squawk", "squawk_asked", "has_been_airborne", "origin", "origin_ident",
@@ -464,6 +466,25 @@ class Engine:
             self.flight.route_points = None
             prefer_airports([plan.origin, plan.destination, plan.alternate] if plan else [])
             self.share_plan_runways()
+
+    def say_rules(self, rules: str) -> bool:
+        """V F R or I F R as chosen in the app, for a flight no controller has cleared either way: who works it from now
+        on knows. A clearance settles the matter, and is changed on the radio: then nothing changes, and False."""
+        with self.lock:
+            flight = self.flight
+            if rules not in ("VFR", "IFR") or flight.rules:
+                return False
+            flight.said_rules = rules
+            if rules == "VFR":
+                vfr.own_way(flight)
+            else:
+                flight.visual_to = None
+            return True
+
+    def rules_taken(self) -> str | None:
+        """What the controllers take a flight for that none of them has cleared either way yet; None once one has."""
+        with self.lock:
+            return None if self.flight.rules else "VFR" if vfr.visual(self.flight, self.last_raw) else "IFR"
 
     def share_plan_runways(self) -> None:
         """Give the ATIS the runways the plan names, so that the airport is taken to use them where the wind allows."""

@@ -724,6 +724,14 @@ class Session:
         if filed_callsign(plan.callsign) and getattr(self.bridge, "callsign", ""):
             self.set_callsign("")
 
+    def say_rules(self, rules: str) -> None:
+        """V F R or I F R, chosen in the app. Kept in the journal: a replay is given it at the same moment."""
+        if self.engine.say_rules(rules):
+            self.log.note("rules", rules=rules)
+        else:
+            text = "The flight has its clearance already: to change between IFR and VFR, ask the controller."
+            self.emit({"type": "info", "text": text})
+
     def _use_voice_engine(self, name: str) -> None:
         """Change the voice engine now. If the new one cannot be loaded, the one in use stays."""
         previous = self.tts.engine_name

@@ -127,6 +127,11 @@ Visual flying (`vfr.py`, `airspace.py`):
 - **Circuits** (`circuits.py`, "closed traffic" in the US): asked for before takeoff or in the air. Every landing is then cleared as a touch and go, until you say "full stop". An extended downwind, an orbit and a short approach are given for the asking, the last one when nobody is on final. The tower uses them too: with an aircraft three to seven miles out on final it extends your downwind leg and calls the base turn, and with one close in while you are on base it gives an orbit. After landing, "taxi back" begins another departure.
 - **Control zones** come from the sim's own airspace file, which covers the world: clearance to enter, a zone transit ("cleared to transit the control zone, not above ...", or "transition approved" / a class Bravo clearance in the US), and release when you leave. A towered airport missing from that file gets a five mile circle.
 - **Special VFR** when the reported weather is below VFR minima: the tower says so and clears special VFR if you ask ("the field is IFR, say intentions" in the US).
+- **Approach** gives a visual flight no headings and no levels (`to_the_field`): it is told which runway to expect and, from twelve miles out, how to join the circuit and which tower to call, or to change to the advisory frequency where there is no tower. "Request vectors", an instrument approach by name, and an emergency get what an instrument flight gets; "own navigation" ends the vectors.
+- **Which flights are visual**: a clearance settles it. Before one, it is what the pilot has said on the radio or chosen in the window ("Flown as", IFR or VFR, on the flight plan card). When nothing was said, a flight with a flight plan is taken for an instrument one, and a flight without one for a visual one, below 18,000 ft.
+
+![The choice between IFR and VFR, and a visual arrival handed to the tower](vfr.png)
+
 - **Radar services** are what the country calls them: flight following in the US and Canada, a Basic or Traffic Service in the United Kingdom (no traffic information on a Basic Service), a flight information service elsewhere. Under any of them you are told before you fly into a control zone, class B, C or D airspace, or a restricted, prohibited or danger area, with the tower to call for entry.
 - The app shows the airspace you are in.
 

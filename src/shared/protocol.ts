@@ -360,6 +360,8 @@ export interface EngineState {
   flight: {
     phase?: string
     flight_rules?: string
+    /** Not cleared either way yet: what the controllers take the flight for. */
+    rules_taken?: FlightRules
     destination?: string
     assigned_squawk?: string
     assigned_runway?: string
@@ -700,6 +702,8 @@ export type EngineEvent =
 
 export type EngineMessage = EngineState | EngineEvent
 
+export type FlightRules = 'IFR' | 'VFR'
+
 export type Command =
   | { cmd: 'ptt'; down: boolean }
   | { cmd: 'say'; text: string }
@@ -713,6 +717,8 @@ export type Command =
   | { cmd: 'plan'; destination: string; cruise: string; route: string; callsign?: string }
   /** What the controllers call the flight from now on, with a plan or without; empty for the plan's or the aircraft's. */
   | { cmd: 'callsign'; callsign: string }
+  /** What the flight is flown as, chosen before any controller has cleared it. */
+  | { cmd: 'rules'; rules: FlightRules }
   | { cmd: 'clear_plan' }
   | { cmd: 'tune'; mhz: string; radio?: 'other' }
   | { cmd: 'settings'; changes: Record<string, Record<string, unknown>> }

@@ -23,6 +23,7 @@ from . import fitting, traffic
 from . import phraseology as say
 from .airspace import CONTROLLED, SPECIAL, Airspace, fallback_zone
 from .atis import uses_faa_style
+from .intents import Intent
 from .navdata import INFORMATION_LABEL, Airport, bearing, distance_nm
 from .vectors import locate
 
@@ -31,6 +32,8 @@ CLASS_WORD = {"B": "Bravo", "C": "Charlie", "D": "Delta"}
 INFORMATION = INFORMATION_LABEL  # a tower or unicom frequency labelled this way gives information only
 STRAIGHT_IN_BEYOND_NM = 2.0
 AHEAD_NM = 6
+CLASS_A_FT = 18000  # only instrument flights are up here in the United States, and few visual ones anywhere
+TO_TOWER_NM = 12  # a visual flight on its way to land is given to the tower this far out
 SPECIAL_MAX_AREA = 1.0  # square degrees: larger restricted and danger areas are not called
 SPECIAL_VFR_MIN_SM = 1.0  # about 1500 metres
 
@@ -45,6 +48,18 @@ def service(station) -> str | None:
     if INFORMATION.search(label):
         return "afis"
     return "unicom" if "UNICOM" in label.upper() else "ctaf"
+
+
+def visual(flight, raw: dict) -> bool:
+    """Whether radar takes this flight for a visual one: it finds its own way and its own levels, and is vectored only
+    when it asks. A clearance settles it. Before one, it is what the pilot has said; and when nothing was said, a flight
+    with no flight plan is visual, unless a controller has given it a level or it is up where only instrument flights go."""
+    if flight.emergency or flight.diverting:
+        return False  # brought in like any other
+    if flight.rules or flight.said_rules:
+        return (flight.rules or flight.said_rules) == "VFR"
+    unplanned = not (flight.plan and flight.plan.destination) and flight.cleared_ft is None
+    return unplanned and raw.get("elevation_m", 0.0) / 0.3048 < CLASS_A_FT
 
 
 def compass(degrees: float) -> str:
@@ -417,15 +432,19 @@ def inbound(engine, intent, station, issue, raw, callsign, hello: str, faa: bool
     if special is not None:
         return special
     entry, report = join(engine, airport, runway, raw, faa)
-    space = zone(engine, airport)
-    outside = space is not None and "lat" in raw and not space.covers(raw["lat"], raw["lon"])
-    enter = "cleared to enter the control zone, " if outside and not faa else ""
-    if outside and faa and space.kind == "B":
-        enter = "cleared into the class Bravo airspace, "  # the one American airspace a VFR flight needs a clearance for
+    text = f"{_into_zone(engine, airport, raw, faa)}{entry} runway {say.runway(runway)}{pressure_tail}, report {report}"
     flight.runway, flight.rules = runway, flight.rules or "VFR"
     flight.transit = None
-    text = f"{callsign}, {hello}{enter}{entry} runway {say.runway(runway)}{pressure_tail}, report {report}"
-    return Reply(text, {"runway": runway})
+    return Reply(f"{callsign}, {hello}{text}", {"runway": runway})
+
+
+def _into_zone(engine, airport: Airport, raw: dict, faa: bool) -> str:
+    """The clearance into the airport's control zone, for a flight outside it: '' where none is needed."""
+    space = zone(engine, airport)
+    outside = space is not None and "lat" in raw and not space.covers(raw["lat"], raw["lon"])
+    if outside and faa and space.kind == "B":
+        return "cleared into the class Bravo airspace, "  # the one American airspace a VFR flight needs a clearance for
+    return "cleared to enter the control zone, " if outside and not faa else ""
 
 
 def transit(engine, intent, station, issue, raw, callsign, hello: str, faa: bool):
@@ -533,6 +552,90 @@ def radar_service(engine, intent, station, issue, callsign, hello: str, faa: boo
         flight.service = "information"
         text = f"{code}, identified, flight information service{pressure}"
     return Reply(f"{callsign}, {hello}{text}", {"squawk": flight.squawk})
+
+
+def to_the_field(engine, intent, station, issue, raw, callsign, hello: str, faa: bool, word: str = "roger"):
+    """A visual flight that wants to land, calling the airport's radar controller: which runway to expect and, once it is
+    near, how to join the circuit and the tower to call. It flies there by itself: no headings and no levels."""
+    from . import notower
+    from .engine import Reply
+
+    airport, flight = station.airport, engine.flight
+    if "lat" not in raw:
+        return None
+    special = below_minima(engine, intent, station, issue, raw, callsign, hello, faa, entering=True)
+    if special is not None:
+        return special
+    runway = engine._landing_runway(airport, issue, raw, intent)
+    if not runway:
+        return None
+    flight.rules, flight.transit = flight.rules or "VFR", None
+    space = zone(engine, airport)
+    if space is not None:
+        flight.airspace_called.add(space.name)  # it is on its way in: no warning to stay out
+    pressure = engine._pressure(issue, faa)[0]
+    tail = f", {pressure}" if pressure else ""
+    lead = f"{callsign}, {hello}{word}, " if word else f"{callsign}, {hello}"
+    if distance_nm(raw["lat"], raw["lon"], airport.lat, airport.lon) > TO_TOWER_NM:
+        flight.visual_to = airport.ident
+        text = f"proceed to the field V F R, expect runway {say.runway(runway)}{tail}, report the field in sight"
+        return Reply(f"{lead}{text}")
+    flight.visual_to, flight.runway = None, runway
+    joining = f"{join(engine, airport, runway, raw, faa)[0]} runway {say.runway(runway)}{tail}"
+    target = engine._handoff(airport, "tower", to_aircraft=True)
+    if target is None:
+        words, expect = notower.advisory_words(engine, airport)
+        if not flight.following:
+            words = words.removeprefix("radar service terminated, ")  # it had none
+        flight.following, flight.service = False, None
+        return Reply(f"{lead}{joining}, {words}", {"runway": runway, **expect})
+    # The tower gives the clearance into its own zone. Class B is the radar controller's to give.
+    enter = _into_zone(engine, airport, raw, faa) if faa else ""
+    return Reply(f"{lead}{enter}{joining}, contact {target[0]} {target[1]}", {"runway": runway, "frequency": target[2]})
+
+
+def tick_radar(engine, station, issue, raw, callsign, faa: bool):
+    """Unprompted, from the radar controller of the airport a visual flight is going to: the tower, once it is near."""
+    if engine.flight.visual_to != station.airport.ident:
+        return None
+    if distance_nm(raw["lat"], raw["lon"], station.airport.lat, station.airport.lon) > TO_TOWER_NM:
+        return None
+    engine.flight.visual_to = None  # said once, whatever the weather makes of it
+    return to_the_field(engine, Intent("inbound"), station, issue, raw, callsign, "", faa, word="")
+
+
+def on_radar(engine, intent, station, issue, raw, callsign, hello: str, faa: bool, word: str):
+    """A visual flight's call to an airport's radar controller. None for the calls that ask for what an instrument flight
+    gets (vectors, an instrument approach): it gets them."""
+    from .engine import Reply
+
+    flight, name = engine.flight, intent.intent
+    word = word if flight.following else "roger"
+    plan_here = bool(flight.plan and flight.plan.destination == station.airport.ident)
+    by_sight = name == "request_visual" or (name == "request_approach" and intent.approach == "visual")
+    if by_sight or (name == "inbound" and intent.approach in (None, "visual")):
+        return to_the_field(engine, intent, station, issue, raw, callsign, hello, faa, word)
+    if name in ("check_in", "initial_call", "position_report"):
+        if flight.visual_to == station.airport.ident and not hello:
+            return Reply(f"{callsign}, roger")
+        if plan_here:
+            return to_the_field(engine, intent, station, issue, raw, callsign, hello, faa, word)
+        if not hello:
+            return Reply(f"{callsign}, roger")
+        return Reply(f"{callsign}, {hello}{word if flight.following else 'go ahead' if faa else 'pass your message'}")
+    if name in ("request_climb", "request_descent"):
+        return Reply(f"{callsign}, {hello}{'altitude' if faa else 'level'} at your discretion, maintain V F R")
+    if name == "request_hold":
+        return Reply(f"{callsign}, {hello}orbit at your discretion, maintain V F R, report ready to continue")
+    if name == "cancel_hold":
+        return Reply(f"{callsign}, {hello}roger, proceed at your discretion")
+    return None
+
+
+def own_way(flight) -> None:
+    """The vectors and the approach a flight was being given are over: it finds its own way from here."""
+    flight.arrival = flight.heading_assigned = flight.cleared_ft = flight.pending = None
+    flight.handoffs_held_until, flight.descent_given, flight.descent_discretion = 0.0, False, False
 
 
 def airspace_watch(engine, station, raw, callsign, faa: bool):

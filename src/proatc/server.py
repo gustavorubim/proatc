@@ -76,7 +76,7 @@ CLOSE_WAIT_S = 5  # a connection being cut off that does not close by then is dr
 # What a paired device may do. Everything else is the computer's: the microphone, the settings that are not
 # about ATC or voices, the key and the model, files, the sound check.
 REMOTE_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief", "tune", "chart", "simbrief",
-                             "plan", "callsign", "clear_plan", "new_flight", "settings", "map_tiles", "map_lines",
+                             "plan", "callsign", "rules", "clear_plan", "new_flight", "settings", "map_tiles", "map_lines",
                              "map_route", "briefing", "charts", "chart_page"))  # fmt: skip
 REMOTE_SETTINGS = frozenset(("atc", "tts", "radio"))
 # Calls that may cost the user's OpenRouter credit: a paired device makes no more than this many a minute.
@@ -389,6 +389,12 @@ def navdata_view(session: Session) -> dict | None:
     return {**airac.status(nav), "plan": (plan.airac or "") if plan else "", "warning": plan_warning(session, plan)}
 
 
+def flight_view(engine) -> dict:
+    """The flight as ATC has it and, until a controller has cleared it, whether it is taken for I F R or V F R."""
+    taken = engine.rules_taken()
+    return {**engine.summary(), **({"rules_taken": taken} if taken else {})}
+
+
 def plan_view(engine) -> dict:
     """The plan card: the plan as ATC has it, and the names of its briefing and of its charts when there are any to
     open."""
@@ -478,7 +484,7 @@ def build_state(session: Session, db: AirportDB, failed: list | None = None) -> 
     khz, station = _part(failed, "aircraft and radio", lambda: _radio(state, session, db, raw), (None, None))
     airport, issue = _part(failed, "airport", lambda: _airport(state, session, db, raw, khz, station), (None, None))
     _part(failed, "centre", lambda: _centre(state, db, raw, khz))
-    state["flight"] = _part(failed, "flight", session.engine.summary)
+    state["flight"] = _part(failed, "flight", lambda: flight_view(session.engine))
     state["map"] = _part(failed, "airport map", lambda: session.engine.taxi_map(raw))
     state["traffic"] = _part(failed, "traffic map", lambda: traffic_view(session, db, raw))
     state["airspace"] = _part(failed, "airspace", lambda: _airspace(session, raw), [])
@@ -1113,6 +1119,8 @@ class AppServer:
             self.emit({"type": "info", "text": f"Flight plan set: destination {plan.destination}."})
         elif name == "callsign":
             session.set_callsign(callsign_text(str(command.get("callsign") or "")[:12]))
+        elif name == "rules":
+            session.say_rules(str(command.get("rules", "")))
         elif name == "clear_plan":
             session.engine.set_plan(None)
         elif name == "new_flight":

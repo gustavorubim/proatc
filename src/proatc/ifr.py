@@ -513,7 +513,16 @@ def handle(engine, intent, station, issue, raw, variation, callsign, hello):
         engine.flight.release_ends, hello = None, f"{station.callsign}, "  # "report airborne": seen on radar from here
     station, issue = notower.working(engine, station, issue, raw)
     part = role(engine, station, intent)
-    if intent.intent == "report_leaving":
+    flight = engine.flight
+    if intent.flight_rules == "VFR" and flight.rules != "IFR" and flight.arrival and intent.intent in CHECK_IN:
+        vfr.own_way(flight)  # "inbound V F R": no more vectors, whatever it was taken for until now
+    visual = vfr.visual(flight, raw)
+    by_sight = None  # what a visual flight is told by the controller of the airport it is coming to
+    if visual and part == "arrival" and not flight.arrival:
+        by_sight = vfr.on_radar(engine, intent, station, issue, raw, callsign, hello, _faa(station), _contact_word(_faa(station)))
+    if by_sight is not None:
+        reply = by_sight
+    elif intent.intent == "report_leaving":
         from . import answers
 
         reply = answers.leave_frequency(engine, station, raw, callsign, hello, _faa(station))
@@ -540,7 +549,7 @@ def handle(engine, intent, station, issue, raw, variation, callsign, hello):
     elif intent.intent == "request_vectors" and part != "arrival":
         reply = _center(engine, intent, station, raw, callsign, hello) if part == "center" else None
         reply = reply or _vectors_to_track(engine, station, raw, variation, callsign, hello, part)
-    elif engine.flight.rules == "VFR" and part != "arrival" and intent.intent in CHECK_IN:
+    elif visual and part != "arrival" and intent.intent in CHECK_IN:
         reply = _visual_check_in(engine, station, callsign, hello)
     elif part == "departure":
         reply = _departure(engine, intent, station, raw, callsign, hello)
@@ -3022,9 +3031,14 @@ def tick(engine, station, issue, raw, variation, callsign):
     noticed = _watch(engine, station, raw, callsign)
     if noticed:
         return noticed
+    faa = _faa(station)
+    visual = vfr.visual(flight, raw)
+    if visual and flight.visual_to and station.airport:
+        near = vfr.tick_radar(engine, station, issue, raw, callsign, faa)
+        if near:
+            return near
     if notower.on_its_own(flight):
         return None  # its levels, its way and whom it calls next are its own
-    faa = _faa(station)
     if flight.hold and part != "arrival":
         if part == "center" and not station.center.contains(raw["lat"], raw["lon"]):
             # The waypoint lies in the next centre's airspace: it keeps the flight in the hold, and ends it.
@@ -3033,6 +3047,8 @@ def tick(engine, station, issue, raw, variation, callsign):
                 return over
         return holding.progress_en_route(engine, station, raw, callsign)  # nothing else until it is on its way again
 
+    if visual and not flight.arrival and part in ("departure", "arrival"):
+        return None  # it finds its own way, out and in: no levels and no headings, until it asks for vectors
     if part == "departure":
         airport = station.airport
         for crossing in flight.sid_constraints or []:
@@ -3106,7 +3122,7 @@ def tick(engine, station, issue, raw, variation, callsign):
                 return handed
         cruise = plan.cruise_ft if plan else None
         cleared = flight.cleared_ft or 0
-        if flight.rules == "VFR":
+        if visual:
             return None  # its levels are its own
         if not _in_airspace(station, raw):
             return None  # a centre gives no level to an aircraft outside its airspace
@@ -3244,8 +3260,10 @@ def suggestions(engine, station, raw, add, callsign) -> None:
         add("Position report", f"position, {level}{estimate}", "position_report")
         add("Request climb", "request climb", "request_climb", altitude=int((cleared or feet) + 2000))
         return
-    if part == "arrival" and not plan and flight.rules != "IFR" and not flight.arrival:
-        part = "passing"  # a VFR flight with no plan is not this controller's arrival: it gets the en-route calls
+    visual = vfr.visual(flight, raw)
+    joining = part == "arrival" and visual and not flight.arrival
+    if joining:
+        part = "passing"  # a visual flight is not brought in by this controller: it gets the en-route calls
     if part == "arrival":
         add("Check in", f"descending {_level(engine, cleared, ident, faa)}" if cleared else f"passing {passing}", "check_in")
         if flight.arrival and flight.arrival.hold:
@@ -3272,6 +3290,10 @@ def suggestions(engine, station, raw, add, callsign) -> None:
         if (flight.go_arounds or (arrival and arrival.unavailable)) and plan and plan.alternate:
             add(f"Divert to {plan.alternate}", f"request diversion to {plan.alternate}", "request_diversion",
                 destination=plan.alternate)  # fmt: skip
+        if visual:
+            add("Own navigation", "will resume own navigation, V F R", "cancel_ifr")
+        elif not (arrival and arrival.stage == "tower"):
+            notower.air_suggestions(engine, station, None, raw, add)
         return
     if cleared and abs(cleared - feet) > 300:
         verb = "climbing" if cleared > feet else "descending"
@@ -3286,6 +3308,9 @@ def suggestions(engine, station, raw, add, callsign) -> None:
             add("Check in", f"level {_level(engine, cleared or whole, ident, faa)}", "check_in")
         else:
             add("Check in", f"passing {passing}", "check_in")
+    if joining:
+        add("Inbound for landing", "inbound for landing", "inbound", flight_rules="VFR")
+        add("Request vectors", "request vectors to final", "request_vectors")
     if cleared:
         if faa:
             add("Verify altitude", "verify assigned altitude", "request_information", item="altitude")
@@ -3324,7 +3349,7 @@ def suggestions(engine, station, raw, add, callsign) -> None:
         add("Destination weather", "request the weather at destination", "request_weather")
     if part == "center" and flight.descent_given and plan and plan.destination and flight.requested_approach != "visual":
         add("Request visual approach", "request the visual approach", "request_visual")
-    if plan and plan.destination and flight.rules != "VFR":
+    if plan and plan.destination and not visual:
         if flight.hold:
             add("Ready to proceed", "ready to proceed", "cancel_hold")
         else:
