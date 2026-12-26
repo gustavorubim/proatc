@@ -6,6 +6,7 @@ import logo from './assets/logo.svg'
 import { ControllerRail, ControllerTimeline } from './Controllers'
 import { CallsignForm } from './CallsignForm'
 import { FlightStrip } from './FlightStrip'
+import { RulesChoice } from './RulesChoice'
 import { FolderDialog } from './FolderDialog'
 import { KeyDialog } from './KeyDialog'
 import { builtinLight } from './LanguageModel'
@@ -254,6 +255,7 @@ function PlanCard({ engine, send, onOpen }: CardProps & { onOpen: (tab: PlanTab)
           {plan.cruise_ft ? <span className="chip">{formatLevel(plan.cruise_ft)}</span> : null}
         </div>
         {plan.route && <div className="route mono">{plan.route}</div>}
+        <RulesChoice engine={engine} send={send} />
         <PlanCycle engine={engine} />
         <PlanWarning engine={engine} />
         {(plan.briefing || plan.charts) && (
@@ -335,6 +337,7 @@ function PlanCard({ engine, send, onOpen }: CardProps & { onOpen: (tab: PlanTab)
           </div>
         </form>
       )}
+      <RulesChoice engine={engine} send={send} />
     </section>
   )
 }

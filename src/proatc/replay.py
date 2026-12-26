@@ -256,6 +256,8 @@ class _Replay:
                 self.pilot, self.missed = event, {}
             elif kind == "plan":  # a journal holds the plan where it was loaded or changed
                 _set_plan(self.engine, event.get("plan"))
+            elif kind == "rules":
+                self.engine.say_rules(str(event.get("rules")))
             elif kind == "runways":
                 seen_runways(event, self.atis)
             elif kind == "understood":

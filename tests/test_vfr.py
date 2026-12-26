@@ -383,7 +383,9 @@ def test_the_radar_service_is_what_the_country_calls_it(world):
     db, engine = world
     cruising = at(51.4, -1.0, feet=3000, heading=90)
     radar = db.station(124300, 51.0, -1.0)
-    assert labels(engine, radar, cruising)[1:4] == ["Request basic service", "Request traffic service", "Request zone transit"]
+    assert labels(engine, radar, cruising)[1:6] == [
+        "Inbound for landing", "Request vectors", "Request basic service", "Request traffic service", "Request zone transit"
+    ]  # fmt: skip
     assert "Request hold" not in labels(engine, radar, cruising)
     traffic_service = engine.handle(Intent("request_flight_following", service="traffic"), radar, ISSUE, cruising)
     code = say_code(engine)

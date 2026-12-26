@@ -632,7 +632,8 @@ def leave_frequency(engine, station, raw, callsign, hello, faa: bool):
     )  # fmt: skip
     if busy:
         return _reply(engine, f"{callsign}, {hello}unable, remain this frequency")
-    if flight.rules == "IFR" or (flight.rules is None and flight.plan and flight.plan.destination):
+    said_visual = flight.rules is None and flight.said_rules == "VFR"
+    if flight.rules == "IFR" or (flight.rules is None and flight.plan and flight.plan.destination and not said_visual):
         flight.away_from = station.key  # quiet until the pilot calls back
         return _reply(engine, f"{callsign}, {hello}approved, report back on frequency")
     if flight.following:

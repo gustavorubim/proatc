@@ -156,8 +156,16 @@ def cancel(engine, station, issue, raw, callsign: str, hello: str):
 
     flight, faa = engine.flight, _faa(station)
     on_ground, feet = bool(raw.get("on_ground", True)), raw.get("elevation_m", 0.0) / 0.3048
-    if flight.rules != "IFR":
-        return Reply(f"{callsign}, {hello}you are V F R already" if not on_ground else f"{callsign}, {hello}roger")
+    # A flight that was never cleared, and that radar has been treating as an instrument one because of its flight plan
+    # or its height, cancels like any other: it was told "you are V F R already" and vectored on.
+    if flight.rules != "IFR" and (on_ground or vfr.visual(flight, raw)):
+        if on_ground:
+            flight.said_rules = flight.said_rules if flight.rules else "VFR"
+            return Reply(f"{callsign}, {hello}roger")
+        if flight.arrival is None:
+            return Reply(f"{callsign}, {hello}you are V F R already")
+        vfr.own_way(flight)  # it had asked for vectors, and wants no more of them
+        return Reply(f"{callsign}, {hello}roger, resume own navigation, maintain V F R")
     if not on_ground and feet >= (CLASS_A_FT if faa else VISUAL_TOP_FT):
         where = "in class Alpha airspace" if faa else "above flight level one niner five"
         return Reply(f"{callsign}, {hello}unable {where}, maintain I F R")
@@ -397,9 +405,9 @@ def air_suggestions(engine, station, issue, raw, add) -> None:
     """In the air: a clearance for a visual flight, and the end of one for an instrument flight. That is offered all the
     way, not only on the arrival: where it cannot be had yet (`cancel`), the controller says why."""
     flight = engine.flight
-    if flight.rules == "VFR" or (flight.rules is None and not flight.plan):
+    if vfr.visual(flight, raw):
         if station.kind != "tower" or (flight.plan and flight.plan.destination != station.airport.ident):
             clearance_call(engine, add)
         return
-    if flight.rules == "IFR" and not flight.emergency:
+    if not flight.emergency:
         add("Cancel IFR", "cancel I F R", "cancel_ifr")
