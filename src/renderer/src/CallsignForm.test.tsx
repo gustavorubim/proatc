@@ -24,4 +24,9 @@ describe('the callsign form', () => {
     expect(draw('BAW123')).toContain('use the plan’s or the aircraft’s')
     expect(draw('BAW123')).not.toContain('disabled')
   })
+
+  it('has room for a name and letters said as words', () => {
+    const room = Number(/maxlength="(\d+)"/i.exec(draw(''))?.[1])
+    expect(room).toBeGreaterThanOrEqual('King Air four Golf Romeo'.length)
+  })
 })

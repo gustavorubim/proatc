@@ -63,9 +63,9 @@ The window comes in two layouts, and both show the same things. "Panels" is the 
 
 ## The callsign
 
-![The Flight card with the callsign being typed, and after it is set](docs/callsign.png)
+![The Flight card with "Cirrus 4 Golf Romeo" being typed, and after it is set, when the tower calls the flight Cirrus four Golf Romeo](docs/callsign.png)
 
-The controllers use the callsign of the flight plan and, with none filed, the registration in the aircraft's file. To fly under another one, press "change callsign" on the Flight card and type it: an airline's flight number (BAW123 is spoken "Speedbird one two three") or a registration (N512SR). It needs no flight plan and no change to the aircraft's files, and it is kept for the next flights. "Use the plan's or the aircraft's", in the same place, goes back, and so does loading a flight plan that has a callsign of its own.
+The controllers use the callsign of the flight plan and, with none filed, the registration in the aircraft's file. To fly under another one, press "change callsign" on the Flight card and type it: an airline's flight number (BAW123 is spoken "Speedbird one two three"), a registration (N512SR), or a name and a number (Cirrus 4GR is spoken "Cirrus four Golf Romeo"). "Cirrus 4 Golf Romeo" and "Speedbird 123" are read too. It needs no flight plan and no change to the aircraft's files, and it is kept for the next flights. "Use the plan's or the aircraft's", in the same place, goes back, and so does loading a flight plan that has a callsign of its own.
 
 ## The radio bar
 
@@ -94,7 +94,8 @@ Under the aircraft the map shows your route, the terrain, the water, borders, ai
 - **You are fitted in, never stopped.** Real aircraft cannot give way to you, so every wait has an end (two minutes for a departure), a clearance once given stands, and a real aircraft never sends you around.
 - **The runway they are using is yours.** The controllers read the runway in use from the real aircraft landing and departing, at any airport the feed covers, so you are not sent against the traffic.
 - **You hear them.** With chatter on, the other flights on your frequency are the real aircraft around you. When one is given a new level or heading, is cleared to land or takes off, you hear the controller say it to its real callsign, and the aircraft is marked on the map.
-- **Nothing is drawn in the sim.** The aircraft are on the map and in what the controllers say, not out of the window.
+- **Nothing is added to the sim.** The aircraft are on the map and on the radio, not out of the window or at the gates. The aim is a radio as busy as the real one, also where nobody is controlling online. To see aircraft in X-Plane, use its own AI aircraft or a traffic add-on: the controllers see those as well, and Pro ATC never adds, moves or removes one.
+- **Not every aircraft is there.** It shows those that broadcast their position (ADS-B) within reach of a volunteer's receiver. On the ground that is mostly aircraft taxiing: one parked at the gate with its transponder off is not on the map, and an airport with no receiver nearby may show none on the ground.
 - **Off unless you switch it on.** The data is open, from [adsb.lol](https://adsb.lol) (ODbL). To ask for it, your sim position rounded to about six miles is sent every 15 to 60 seconds. With a flight plan loaded, the position of your destination airport is sent too, from 200 miles out, to read its runways before you get there. Nothing else is sent. No account or key is needed.
 
 It has been flown gate to gate on flights in Florida, and at few other airports so far: [tell us how it went](https://github.com/gustavorubim/proatc/issues/new/choose). [How the controllers fit you in](docs/how-it-works.md).

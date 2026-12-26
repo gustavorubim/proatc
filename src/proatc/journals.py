@@ -242,7 +242,7 @@ def listing(folder: Path) -> list[str]:
 
 def callsigns(events: list[dict]) -> list[str]:
     """Every way the flight's callsign can be written or spoken in it, longest first."""
-    from .phraseology import airline_callsign, spoken_callsign
+    from .phraseology import callsign_forms
 
     found: set[str] = set()
     for event in events:
@@ -252,8 +252,7 @@ def callsigns(events: list[dict]) -> list[str]:
             if not written or not str(written).strip():
                 continue
             written = str(written).strip()
-            found |= {written, written.replace("-", ""), spoken_callsign(written)}
-            found.add(airline_callsign(written) or "")
+            found |= {written, written.replace("-", "")} | callsign_forms(written)
     return sorted((name for name in found if len(name) >= 3), key=len, reverse=True)
 
 

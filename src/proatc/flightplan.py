@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass, field, replace
 import httpx
 
 from . import briefing
+from . import phraseology as say
+from .callsigns import LONGEST_NAME, NOT_A_NAME, typed
 
 SIMBRIEF_URL = "https://www.simbrief.com/api/xml.fetcher.php"
 
@@ -135,10 +137,23 @@ def cruise_level(said: str | int | None) -> int | None:
 
 
 def callsign_text(written: str) -> str:
-    """A callsign typed in the app, as it is kept: 'baw 123' -> 'BAW123'. Empty when none was typed."""
-    callsign = "".join(written.split()).upper()
-    if callsign and not (2 <= len(callsign) <= 8 and callsign.replace("-", "").isalnum() and any(c.isalpha() for c in callsign)):
-        raise PlanError("The callsign must be letters and digits, such as BAW123 or N512SR.")
+    """A callsign typed in the app, as it is kept: 'baw 123' -> 'BAW123', 'Cirrus 4 GR' -> 'CIRRUS 4GR'. Empty when
+    none was typed."""
+    callsign = typed(written)
+    named = say.name_and_number(callsign)
+    if named:
+        if len(named[0]) > LONGEST_NAME:
+            raise PlanError(f"The name in a callsign can have {LONGEST_NAME} letters at most.")
+        if NOT_A_NAME & set(named[0].split()):
+            raise PlanError(f"{named[0].title()} means something else on the radio: it cannot be a callsign.")
+        return callsign
+    if callsign.isalpha() and len(callsign) > 5 and callsign.isascii():  # no registration is that long with letters alone
+        raise PlanError(f"A name needs a number after it to be a callsign, such as {callsign.title()} 4GR.")
+    plain = callsign.replace("-", "")
+    if callsign and not (2 <= len(callsign) <= 8 and plain.isalnum() and plain.isascii() and any(c.isalpha() for c in plain)):
+        raise PlanError(
+            "The callsign must be a flight number or a registration, such as BAW123 or N512SR, or a name and a number, such as Cirrus 4GR."
+        )
     return callsign
 
 

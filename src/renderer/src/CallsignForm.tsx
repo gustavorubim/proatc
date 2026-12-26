@@ -26,8 +26,8 @@ export function CallsignForm({ engine, send, onClose }: CallsignFormProps) {
       <input
         autoFocus
         aria-label="Callsign"
-        placeholder="Callsign, e.g. BAW123 or N512SR"
-        maxLength={10}
+        placeholder="Callsign, e.g. BAW123, N512SR or Cirrus 4GR"
+        maxLength={40}
         value={callsign}
         onChange={(event) => setCallsign(event.target.value)}
       />

@@ -1,4 +1,5 @@
-"""Finding a callsign where only part of it was said, so that a copy meant for others does not hold it.
+"""Reading a callsign as a pilot types it, and finding one where only part of it was said, so that a copy meant for
+others does not hold it.
 
 A callsign written whole is easily found. A pilot says "Speedbird 123", "one twenty three", "Charlie Delta" or is
 heard as "speed bird one two three", and none of those is the callsign as filed."""
@@ -18,6 +19,39 @@ TENS = {"ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen
 NOT_A_CALLSIGN = re.compile(r"\s*(?:decimal|point|thousand|hundred|knots|feet)\b", re.I)  # "one two three decimal four"
 
 
+AIRLINES = {name.upper().replace(" ", ""): code for code, name in say.TELEPHONY.items()}
+LONGEST_NAME = 20
+# Names that would be heard as something else on the radio.
+NOT_A_NAME = {"MAYDAY", "PAN", "EMERGENCY", "RUNWAY", "TOWER", "GROUND", "APPROACH", "DEPARTURE", "RADAR", "HEADING", "SQUAWK",
+              "TRAFFIC", "LEVEL"}  # fmt: skip
+
+
+def typed(written: str) -> str:
+    """A callsign as it is kept: 'baw 123' and 'Speedbird 123' -> 'BAW123', 'cirrus 4 golf romeo' -> 'CIRRUS 4GR',
+    'november 512 sr' -> 'N512SR'. Whether the result can be a callsign is for the caller to check."""
+    words = re.sub(r"\bX[- ]RAY\b", "XRAY", written.upper()).split()
+    compact = "".join(words)
+    if say.airline_callsign(compact):
+        return compact
+    split = re.sub(r"^([A-Z]{4,})(?=\d)", r"\1 ", " ".join(words).replace("-", " ")).split()  # "CIRRUS4GR"
+    for size in (3, 2, 1):  # the longest name: "Air Canada 12"
+        airline, number = AIRLINES.get("".join(split[:size])), _joined(split[size:])
+        if airline and say.airline_callsign(airline + number):
+            return airline + number
+    size = 0
+    while size < len(split) and len(split[size]) > 1 and split[size].isalpha() and split[size].lower() not in SAID:
+        size += 1
+    named = f"{' '.join(split[:size])} {_joined(split[size:])}"
+    if say.name_and_number(named):
+        return named
+    return _joined(words) if len(words) > 1 else compact
+
+
+def _joined(words: list[str]) -> str:
+    """'4', 'GOLF', 'ROMEO' -> '4GR'."""
+    return "".join(SAID.get(word.lower(), word) for word in words)
+
+
 class Partial:
     """Finds what was said of any of these callsigns: its flight number, its airline's name, two or more of its
     letters in order."""
@@ -25,6 +59,12 @@ class Partial:
     def __init__(self, names: list[str]):
         self.whole, self.airlines, self.numbers = set(), set(), set()
         for name in names:
+            named = say.name_and_number(name)
+            if named:
+                self.airlines.add(named[0].lower().replace(" ", ""))
+                self.numbers.add(named[1])
+                self.whole.add(named[1])  # "Golf Romeo" of 4GR, as of a registration
+                continue
             compact = re.sub(r"[^A-Z0-9]", "", name.upper()) if " " not in name.strip() else ""
             if not any(char.isalpha() for char in compact) or len(compact) > 8:
                 continue

@@ -321,7 +321,8 @@ export function trafficCaption(status: TrafficView['status']): CaptionLine[] {
   if (status.age_s === null) {
     if (!status.error) first.push('waiting for the first answer')
   } else {
-    first.push(`${status.count} aircraft`, `${Math.max(Math.round(status.age_s), 0)}s ago`)
+    // "not in the sim": or the pilot looks for them out of the window.
+    first.push(`${status.count} aircraft`, `${Math.max(Math.round(status.age_s), 0)}s ago`, 'not in the sim')
   }
   const lines: CaptionLine[] = [{ text: first.join(' · '), tone: 'plain' }]
   if (status.error) lines.push({ text: `${status.source}: ${status.error}`, tone: 'bad' })

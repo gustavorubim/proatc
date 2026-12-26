@@ -330,9 +330,11 @@ describe('traffic map geometry', () => {
   })
 
   it('captions the map with how fresh the traffic is and what is being held for it', () => {
-    expect(trafficCaption(status())).toEqual([{ text: 'Real traffic · 12 aircraft · 8s ago', tone: 'plain' }])
+    expect(trafficCaption(status())).toEqual([
+      { text: 'Real traffic · 12 aircraft · 8s ago · not in the sim', tone: 'plain' }
+    ])
     expect(trafficCaption(status({ recorded: true, source: 'recording' }))[0].text).toBe(
-      'Saved feed · 12 aircraft · 8s ago'
+      'Saved feed · 12 aircraft · 8s ago · not in the sim'
     )
     expect(trafficCaption(status({ age_s: null, count: 0 }))[0].text).toBe(
       'Real traffic · waiting for the first answer'
@@ -351,7 +353,7 @@ describe('traffic map geometry', () => {
         })
       ).map((line) => line.text)
     ).toEqual([
-      'Real traffic · 12 aircraft · 95s ago',
+      'Real traffic · 12 aircraft · 95s ago · not in the sim',
       "adsb.lol: today's requests are used up",
       '0 requests left today',
       'Holding your departure for real traffic, KTST 07L/25R: given anyway in 85 s',
