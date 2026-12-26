@@ -1,0 +1,151 @@
+1
+00:00:01,399 --> 00:00:07,253
+Pilot: Boston Tower, November one two three Alfa Bravo, holding short runway niner, ready for departure
+
+2
+00:00:07,802 --> 00:00:15,462
+Boston Tower: November one two three Alfa Bravo, Boston Tower, runway niner, cleared for takeoff, wind zero niner zero at one four
+
+3
+00:00:16,163 --> 00:00:19,565
+Nobody else is on this frequency. The controller is an app.
+
+4
+00:00:19,914 --> 00:00:25,480
+This is Pro ATC: free, open-source air traffic control for X-Plane 12.
+
+5
+00:00:26,379 --> 00:00:29,846
+It plays every controller on your flight, from the clearance to the gate.
+
+6
+00:00:30,146 --> 00:00:34,957
+You talk, it answers, from X-Plane’s own airports, frequencies and procedures.
+
+7
+00:00:35,656 --> 00:00:37,420
+Getting started takes three steps.
+
+8
+00:00:37,670 --> 00:00:47,268
+One: download it for Windows, Mac or Linux. The first start takes a few minutes, while it fetches the voices and the speech recognition that run on your computer.
+
+9
+00:00:47,618 --> 00:00:56,734
+Two: choose how it understands you. Your own OpenRouter key, for about a cent per flight, or a built-in model that is free and runs on your computer.
+
+10
+00:00:57,084 --> 00:01:01,203
+Three: start X-Plane and load a flight. There is no plugin to install.
+
+11
+00:01:02,003 --> 00:01:06,106
+Tune the next controller with a click. Then hold right Control, and talk.
+
+12
+00:01:06,406 --> 00:01:09,073
+Pilot: November one two three Alfa Bravo, request taxi
+
+13
+00:01:10,174 --> 00:01:15,802
+Boston Ground: November one two three Alfa Bravo, runway niner, taxi via Kilo and Mike, altimeter two niner eight zero
+
+14
+00:01:16,203 --> 00:01:18,504
+Then read it back, as on a real radio.
+
+15
+00:01:18,754 --> 00:01:25,260
+Pilot: Runway niner, taxi via Kilo and Mike, altimeter two niner eight zero, November one two three Alfa Bravo
+
+16
+00:01:25,960 --> 00:01:30,221
+Your taxi route is drawn on the airport map, with the runway to hold short of.
+
+17
+00:01:31,120 --> 00:01:36,236
+Not sure what to say? Every call is also a button, and the green one is usually next.
+
+18
+00:01:36,587 --> 00:01:38,430
+“What do I say?” gives you the words.
+
+19
+00:01:39,531 --> 00:01:46,254
+On the way in, approach gives you headings, levels and speeds, and slows you down where real airliners slow down.
+
+20
+00:01:46,754 --> 00:01:52,394
+New York Approach: November one two three Alfa Bravo, turn left heading two one zero, reduce speed to two one zero
+
+21
+00:01:53,295 --> 00:01:58,293
+Switch on real-world traffic, and the aircraft flying right now appear on a live map.
+
+22
+00:01:58,543 --> 00:02:00,721
+The controllers see them too, and fit you in.
+
+23
+00:02:01,171 --> 00:02:10,930
+Kennedy Tower: November one two three Alfa Bravo, number two, follow the traffic on a one mile final, runway one three left, cleared to land, wind zero niner zero at one four
+
+24
+00:02:11,629 --> 00:02:16,397
+You find them on the map and in the radio calls. They are not drawn in the simulator.
+
+25
+00:02:17,397 --> 00:02:24,634
+While you fly, shrink it to the radio bar. Control, Shift, B switches back and forth, from inside the simulator as well.
+
+26
+00:02:25,235 --> 00:02:31,027
+And any call can go on a key or a joystick button. Choose the call, press Record, and press the key.
+
+27
+00:02:32,328 --> 00:02:35,009
+Flying VFR? Say so on the flight card.
+
+28
+00:02:35,509 --> 00:02:39,835
+Pilot: Burlington Approach, November one two three Alfa Bravo, inbound for landing
+
+29
+00:02:40,835 --> 00:02:51,810
+Burlington Approach: November one two three Alfa Bravo, Burlington Approach, roger, proceed to the field VFR, expect runway three three, altimeter three zero zero zero, report the field in sight
+
+30
+00:02:52,310 --> 00:02:56,599
+You are told the runway and how to join, with no headings you did not ask for.
+
+31
+00:02:57,500 --> 00:03:00,533
+There is more: your SimBrief plan beside the radio,
+
+32
+00:03:00,633 --> 00:03:02,772
+FAA charts for the United States,
+
+33
+00:03:02,872 --> 00:03:05,151
+emergencies, holds and diversions,
+
+34
+00:03:05,252 --> 00:03:07,018
+and controllers who sound local.
+
+35
+00:03:07,418 --> 00:03:12,515
+Heathrow Tower: November one two three Alfa Bravo, runway two seven right, cleared to land
+
+36
+00:03:12,765 --> 00:03:17,223
+De Gaulle Tower: November one two three Alfa Bravo, runway two seven right, cleared to land
+
+37
+00:03:17,473 --> 00:03:22,342
+Tokyo Tower: November one two three Alfa Bravo, runway three four left, cleared to land
+
+38
+00:03:23,241 --> 00:03:27,468
+Pro ATC is free. Get it on GitHub, and tell us how your flight went.
