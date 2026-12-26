@@ -13,6 +13,38 @@ export interface Suggestion {
   /** What the app asks for before the call is made, and puts in place of its name in braces in `text`. */
   needs?: 'destination' | 'fix' | 'route'
   primary?: boolean
+  /** The key or button that makes this call, as the pilot recorded it. */
+  hotkey?: string
+}
+
+/** What a hotkey can be mapped to. */
+export interface HotkeyAction {
+  id: string
+  name: string
+  group: string
+}
+
+export interface Hotkey {
+  action: string
+  /** What is pressed, as the engine keeps it. */
+  on: string
+  /** What is pressed, for reading: "Ctrl+1", or a joystick and its button. */
+  label: string
+  /** What it does, for reading. */
+  name: string
+  /** Pressing it also writes something in a text field: it is a letter, say, with no Ctrl or Alt. */
+  types: boolean
+}
+
+/** The radio calls on keys and joystick buttons. */
+export interface Hotkeys {
+  keys: Hotkey[]
+  /** The action the next press is mapped to; null when nothing is being recorded. */
+  recording: string | null
+  /** The hotkey that press takes the place of. */
+  replaces: string | null
+  /** What came of the last recording, when there is something to say. */
+  note: string
 }
 
 export interface Frequency {
@@ -468,6 +500,7 @@ export interface EngineState {
   cost: { calls: number; prompt_tokens: number; completion_tokens: number; cost: number }
   /** "This computer" in the settings. */
   computer?: ComputerCheck[]
+  hotkeys?: Hotkeys | null
   sound_check?: { running: boolean; last: string }
   builtin?: BuiltinModels | null
   /** How the user's own local model did with a few calls; null until it has been tried. */
@@ -674,6 +707,8 @@ export type EngineEvent =
   | { type: 'coach'; text: string }
   | { type: 'phrase'; said: string; text: string; intent: Record<string, unknown> | null; note: string }
   | { type: 'capture'; active: boolean }
+  | ({ type: 'hotkeys' } & Hotkeys)
+  | { type: 'hotkey_actions'; actions: HotkeyAction[] }
   | { type: 'log_saved'; path: string }
   | { type: 'understood'; intent: string }
   /** `shown`: the message as the aircraft's datalink shows it, when it was written and not spoken. */
@@ -723,6 +758,13 @@ export type Command =
   | { cmd: 'tune'; mhz: string; radio?: 'other' }
   | { cmd: 'settings'; changes: Record<string, Record<string, unknown>> }
   | { cmd: 'capture_ptt' }
+  /** Map the next key, combination or joystick button to an action, in place of the hotkey `replaces`. */
+  | { cmd: 'record_hotkey'; action: string; replaces?: string }
+  | { cmd: 'cancel_hotkey' }
+  | { cmd: 'remove_hotkey'; on: string }
+  | { cmd: 'hotkey_actions' }
+  /** The keyboard is in a text field of this window, or no longer: letters typed there are not hotkeys. */
+  | { cmd: 'typing'; on: boolean }
   | { cmd: 'clear_joystick' }
   | { cmd: 'explain' }
   | { cmd: 'what_next' }

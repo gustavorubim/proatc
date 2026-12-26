@@ -79,6 +79,7 @@ Most settings are changed in the app's settings screen and remembered in `settin
 - `src/proatc/procedures.py`, `centers.py`, `flightplan.py`, `taxi.py`: SIDs/STARs/approaches, en-route centres, the filed plan, taxi routes
 - `src/proatc/airac.py`: the AIRAC cycle of the sim's navigation data, the one in force by the calendar, and the warning for a plan made on another
 - `src/proatc/radio.py`: station on the tuned frequency, controller briefing, ATIS broadcast thread
+- `src/proatc/hotkeys.py`: radio calls on keys and joystick buttons; `joystick.py`: the buttons, also for push-to-talk
 - `src/proatc/stt.py`, `tts.py`, `radio_fx.py`, `audio_io.py`, `ptt.py`: audio chain
 - `src/proatc/llm.py`: OpenRouter or local-model client and the free-form controller prompt
 - `src/proatc/heard.py`: what a call says by its words alone: standard calls, readbacks, every value in it

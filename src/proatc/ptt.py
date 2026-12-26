@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 
 from pynput import keyboard
 
 from .config import NO_KEY
+
+log = logging.getLogger(__name__)
 
 
 def _parse_key(name: str):
@@ -34,8 +37,9 @@ def _same_key(one, other) -> bool:
 
 
 class PushToTalk:
-    def __init__(self, key_name: str, on_down=None, on_up=None):
+    def __init__(self, key_name: str, on_down=None, on_up=None, hotkeys=None):
         self.key = _parse_key(key_name)
+        self.hotkeys = hotkeys  # hears the same keys (hotkeys.py): one listener for both
         self.on_down = on_down  # called once each time transmission starts
         self.on_up = on_up  # called once each time it ends: the key let go, a window gone, or too long
         self.pressed = threading.Event()
@@ -55,12 +59,25 @@ class PushToTalk:
             self.release()
         self.key = key
 
-    def _on_press(self, key) -> None:
+    def is_key(self, key) -> bool:
+        return self.key is not None and key is not None and _same_key(key, self.key)
+
+    def _on_press(self, key, injected: bool = False) -> None:
+        try:
+            if self.hotkeys is not None and self.hotkeys.key_down(key):
+                return  # a hotkey is being recorded
+        except Exception:  # an error here would end the listener, and push-to-talk with it
+            log.exception("a key could not be looked up among the hotkeys")
         if self.key is not None and _same_key(key, self.key):  # a key the system cannot name comes as None too
             self._held = key
             self.press()
 
-    def _on_release(self, key) -> None:
+    def _on_release(self, key, injected: bool = False) -> None:
+        try:
+            if self.hotkeys is not None:
+                self.hotkeys.key_up(key)
+        except Exception:
+            log.exception("a key let go could not be looked up among the hotkeys")
         if (self.key is not None and _same_key(key, self.key)) or (self._held is not None and _same_key(key, self._held)):
             self._held = None
             self.release()

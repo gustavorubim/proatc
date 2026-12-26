@@ -52,6 +52,7 @@ from .engine import Engine
 from .events import Emit, console
 from .flightlog import WITH_CONTEXT, FlightLog
 from .health import check, for_app
+from .hotkeys import Hotkeys
 from .intents import Intent, IntentParser, _clean, in_words
 from .joystick import JoystickButtons
 from .llm import Controller, LlmError, one_call
@@ -172,6 +173,17 @@ class Session:
         self.options: dict = {"inputs": [], "outputs": [], "voices": [], "joysticks": []}
         self.capturing = False
         self.joystick = None
+        # Radio calls on keys and buttons. Everything it is given is looked up when it is needed: most comes later.
+        self.hotkeys = Hotkeys(
+            act=self._hotkey,
+            save=lambda entries: self.apply_settings({"hotkeys": {"keys": entries}}),
+            tell=lambda text: self.emit({"type": "info", "text": text}),
+            talk_key=lambda key: self.ptt.is_key(key),
+            talk_button=lambda: (config.ptt.joystick, config.ptt.joystick_button),
+            talking=lambda: self.capturing or self.ptt.pressed.is_set(),
+        )
+        self.hotkeys.on_change = self._recording
+        self.hotkeys.use(config.hotkeys.keys)
         self._traced, self._traced_plan = None, False  # the plan is noted the first time, even when there is none
         self._last_atc: tuple[str, str] | None = None
         self._read_back: tuple | None = None  # (instruction, reminded) the copilot has already read back
@@ -409,14 +421,17 @@ class Session:
             clock=self.clock,
         )  # fmt: skip
         self.second_radio.start()
-        self.ptt = PushToTalk(config.ptt.key, on_down=self._key_down, on_up=self._key_up)
+        self.ptt = PushToTalk(config.ptt.key, on_down=self._key_down, on_up=self._key_up, hotkeys=self.hotkeys)
         self.ptt.start()
+        self.hotkeys.start()
         self.navdata = airac.installed(root)
         self.computer = system_check.this_computer(self.ptt.listening())
         self.computer += [check for check in [airac.computer_check(self.navdata)] if check]
         for note in system_check.startup_notes(self.computer):
             emit({"type": "info", "text": note})
         self.joystick = JoystickButtons(self._joystick_button, config.ptt.joystick, config.ptt.joystick_button)
+        self.joystick.watch(self.hotkeys.buttons, self.hotkeys.button_down)
+        self.joystick.on_state = self._joysticks_seen
         self.joystick.start()
         self.recorder = Recorder(
             config.audio.input_device, limit_s=MAX_TRANSMISSION_S, name=config.audio.input_name, tell=self._device_told
@@ -510,9 +525,45 @@ class Session:
         )
 
     def _joystick_button(self, down: bool) -> None:
-        if self.capturing:
+        if down and (self.capturing or self.hotkeys.recording):
             return
         self.ptt.press() if down else self.ptt.release()
+
+    def _joysticks_seen(self) -> None:
+        """Joysticks were looked for: "This computer" says what was found, or why none can be read."""
+        check = system_check.joystick(self.joystick.names, self.joystick.error)
+        self.computer = [other for other in self.computer if other["id"] != check["id"]] + [check]
+        for note in system_check.startup_notes([check]):
+            self.emit({"type": "info", "text": note})
+
+    # ---- hotkeys --------------------------------------------------------------
+
+    def record_hotkey(self, action: str, replaces: str | None = None) -> None:
+        """Map the next key, combination or joystick button pressed to an action (hotkeys.py)."""
+        if not self.ready:
+            raise ValueError("Pro ATC is still starting.")
+        if self.capturing:
+            raise ValueError("A push-to-talk key is being chosen: finish that first.")
+        self.hotkeys.record(action, replaces)
+
+    def _recording(self) -> None:
+        """A recording began, ended, or changed what there is: the settings show it at once."""
+        self.emit({"type": "hotkeys", **self.hotkeys.view()})
+        if self.joystick is None:
+            return
+        if self.hotkeys.recording:
+            self.joystick.capture(self.hotkeys.button_recorded)
+        else:
+            self.joystick.cancel_capture()
+
+    def _hotkey(self, action: str, what) -> None:
+        """Do what a hotkey is mapped to, as its button in the window would."""
+        if action == "tune":
+            self.tune(what)
+        elif what is None:
+            self.ask(action)
+        else:
+            self.submit(what["text"], Intent.from_dict(what["intent"]), what["label"])
 
     def set_key(self, key: str | None) -> None:
         """Use this OpenRouter key from now on (None: only the calls to click work). A local model needs no key."""
@@ -585,6 +636,9 @@ class Session:
         cleaned = validate(changes)
         _apply(self.config, cleaned)
         save_overrides(cleaned)
+        if "hotkeys" in cleaned:
+            self.hotkeys.use(self.config.hotkeys.keys)
+            self.emit({"type": "hotkeys", **self.hotkeys.view()})
         if {"provider", "local_url", "local_model", "builtin_model", "builtin_graphics"} & set(cleaned.get("llm", {})):
             self.set_key(openrouter_key())
         if not self.ready:
@@ -768,7 +822,7 @@ class Session:
         """Bind push-to-talk to the next keyboard key or joystick button pressed."""
         from pynput import keyboard
 
-        if self.capturing or not self.ready:
+        if self.capturing or self.hotkeys.recording or not self.ready:
             return
         self.capturing = True
         self.emit({"type": "capture", "active": True})
@@ -788,16 +842,27 @@ class Session:
                     self.emit({"type": "error", "text": str(error)})
             self.emit({"type": "capture", "active": False})
 
+        def taken(by: str) -> None:
+            self.emit({"type": "error", "text": f"That is the hotkey for “{by}”: remove it there first, or choose another."})
+            finish(None)
+
         def on_key(key) -> None:
             name = key.char if isinstance(key, keyboard.KeyCode) else key.name
-            if name and name != "esc":
+            used = self.hotkeys.uses_key(key)
+            if used:
+                taken(used)
+            elif name and name != "esc":
                 finish({"key": name})
             else:
                 finish(None)
 
+        def on_button(device: str, button: int) -> None:
+            used = self.hotkeys.uses_button(device, button)
+            taken(used) if used else finish({"joystick": device, "joystick_button": button})
+
         listener = keyboard.Listener(on_press=on_key)
         listener.start()
-        self.joystick.capture(lambda device, button: finish({"joystick": device, "joystick_button": button}))
+        self.joystick.capture(on_button)
         timer = threading.Timer(seconds, lambda: finish(None))
         timer.daemon = True
         timer.start()
@@ -1254,6 +1319,7 @@ class Session:
         self.second_radio.stop()
         self.player.stop()
         self.ptt.stop()
+        self.hotkeys.stop()
         if self.joystick:
             self.joystick.stop()
         self.bridge.stop()

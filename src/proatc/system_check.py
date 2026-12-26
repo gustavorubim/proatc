@@ -86,6 +86,17 @@ def keyboard(listening: bool | None, system: str | None = None, env=None, access
     return item("keyboard", label, True, "The push-to-talk key works while X-Plane has the focus.")
 
 
+def joystick(names: list[str], error: str) -> dict:
+    """What the reader of joystick buttons found (joystick.py). When it cannot start, only its own words say why."""
+    label = "Joystick or yoke"
+    if error:
+        return item("joystick", label, False, f"Joystick buttons cannot be read ({error}).",
+                    "Use a keyboard key or the Hold to talk button, and send a problem report: it holds this line.")  # fmt: skip
+    if names:
+        return item("joystick", label, True, f"Found: {', '.join(names)}.")
+    return item("joystick", label, None, "None found. One plugged in later is found by itself.")
+
+
 def sound_library_fix(system: str) -> str:
     if system.startswith("linux"):
         return "Install PortAudio (sudo apt install libportaudio2, or sudo dnf install portaudio), then restart Pro ATC."
