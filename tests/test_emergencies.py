@@ -8,6 +8,7 @@ from proatc.flightplan import FlightPlan
 from proatc.intents import Intent, in_words, parse_json
 from proatc.navfix import MSA_AIRPORT, Hold, NavFix
 from proatc.procedures import Leg
+from proatc.routemap import route_points
 from proatc.weather import Cloud, Weather
 from tests.test_backtrack import THRESHOLD_27L, TOWER, airport, jet
 from tests.test_gate import ISSUE as GATE_ISSUE
@@ -287,6 +288,37 @@ def test_a_diversion_from_far_out_is_by_the_arrival_that_leads_in(flying, monkey
     calls = questions.calls(world.engine, west, None, raw, "")
     assert calls[0]["text"] == "due weather, two hours fuel remaining"
     assert world.says(west, raw, "report_details", nature="weather", minutes=120) == f"{CALLSIGN}, roger"
+
+
+@pytest.mark.parametrize("trouble", [None, "mayday"])
+def test_a_flight_the_centre_diverts_still_comes_from_where_it_took_off(flying, trouble):
+    """The plan card showed the airport it was no longer going to as the departure."""
+    world, west = flying(1.0, plan=FlightPlan("EHXX", "EGXX", [], 36000))
+    if trouble:
+        world.says(west, cruise(1.0), trouble)
+    world.says(west, cruise(1.0), "request_diversion", destination="LFXX")
+    assert (world.flight.plan.origin, world.flight.plan.destination) == ("EHXX", "LFXX")
+    # Diverted once more: still from there, and not from the first alternate.
+    world.says(west, cruise(1.2), "request_diversion", destination="EGXX")
+    assert (world.flight.plan.origin, world.flight.plan.destination) == ("EHXX", "EGXX")
+
+
+def test_without_a_plan_a_diverted_flight_comes_from_where_it_was_seen_to_leave(flying):
+    world, west = flying(1.0, plan=None)
+    world.says(west, cruise(1.0), "request_diversion", destination="LFXX")
+    assert (world.flight.plan.origin, world.flight.plan.destination) == ("EGXX", "LFXX")
+
+
+def test_a_return_from_the_centre_is_drawn_from_where_the_flight_turned_back(flying):
+    world, west = flying(1.0)
+    world.says(west, cruise(1.0), "mayday")
+    world.says(west, cruise(1.0), "request_return")
+    assert (world.flight.plan.origin, world.flight.plan.destination) == ("EGXX", "EGXX")
+    points = route_points(world.engine, cruise(0.8))
+    assert [(point[0], point[3]) for point in points] == [("", "start"), ("EGXX", "airport")]
+    assert points[0][1:3] == (51.0, 1.0)  # and not where the aircraft is by now
+    world.engine.set_plan(FlightPlan("EGXX", "LFXX", [], 36000))
+    assert route_points(world.engine, cruise(0.8))[0][0] == "EGXX"
 
 
 def test_in_an_emergency_the_way_there_is_a_heading(flying):

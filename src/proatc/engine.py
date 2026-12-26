@@ -261,6 +261,7 @@ class Flight:
     stand: object | None = None  # taxi.Parking assigned after landing
     go_arounds: int = 0
     diverting: bool = False  # on the way to another airport after a missed approach
+    diverted_at: tuple[float, float] | None = None  # where it was when it was cleared to another airport
     # Visual flying (see vfr.py)
     service: str | None = None  # the radar service a VFR flight has: flight following, basic, traffic, ...
     circuits: bool = False  # staying in the circuit after takeoff
@@ -339,8 +340,8 @@ KEPT_ON_THE_WAY = (
     "phase", "said_rules", "rules", "destination", "squawk", "squawk_asked", "has_been_airborne", "origin", "origin_ident",
     "contacted", "last_said", "last_instruction", "calls", "told_departure", "told_leaving", "plan", "cleared_ft", "handoffs",
     "away_from", "emergency", "code_before", "service", "following", "atis_seen", "bust_called_for", "level_seen",
-    "level_from_ft", "seen_ft", "off_level_since", "diverting", "vfr_from", "special_vfr", "airspace_called", "last_note",
-    "last_event", "seen_at", "nature", "fuel_min", "fuel_at", "people", "minimum_fuel", "no_radio", "ident_seen",
+    "level_from_ft", "seen_ft", "off_level_since", "diverting", "diverted_at", "vfr_from", "special_vfr", "airspace_called",
+    "last_note", "last_event", "seen_at", "nature", "fuel_min", "fuel_at", "people", "minimum_fuel", "no_radio", "ident_seen",
     "code_asked", "code_since", "ifr_cancelled", "released_by", "release_ends",
 )  # fmt: skip
 
@@ -463,7 +464,7 @@ class Engine:
             if stopped and not on_its_way and (flight.has_been_airborne or flight.squawk or flight.contacted):
                 self.reset()
             self.flight.plan = plan
-            self.flight.route_points = None
+            self.flight.route_points = self.flight.diverted_at = None
             prefer_airports([plan.origin, plan.destination, plan.alternate] if plan else [])
             self.share_plan_runways()
 

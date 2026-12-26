@@ -77,6 +77,13 @@ def test_a_clearance_without_a_sid_draws_none(tmp_path):
     assert names(route_points(engine, GATE))[:3] == ["EGXX", "ALFAX", "BRAVO"]
 
 
+def test_a_flight_sent_elsewhere_from_the_air_is_drawn_without_a_departure(tmp_path):
+    _, engine, _ = flight(tmp_path)
+    assert names(route_points(engine, GATE))[:5] == ["EGXX", "W27A", "WMID", "WCOM", "ALFAX"]
+    engine.flight.diverted_at = (51.0, 1.0)
+    assert names(route_points(engine, GATE))[:2] == ["EGXX", "ALFAX"]
+
+
 def test_the_route_drawn_is_the_one_the_controllers_watch(tmp_path):
     _, engine, _ = flight(tmp_path)
     points = route_points(engine, GATE)
