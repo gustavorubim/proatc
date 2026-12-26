@@ -10,6 +10,7 @@ import { RulesChoice } from './RulesChoice'
 import { FolderDialog } from './FolderDialog'
 import { KeyDialog } from './KeyDialog'
 import { builtinLight } from './LanguageModel'
+import { keyFor, shortKey } from './hotkeys'
 import { controllers, formatLevel, KIND_LABEL, type Layout, rememberLayout, savedLayout } from './layout'
 import { downloadMb } from './loading'
 import { PlanCycle, PlanWarning } from './PlanAirac'
@@ -1078,6 +1079,7 @@ export function App() {
                   onClick={() => send({ cmd: 'what_next' })}
                 >
                   What do I say?
+                  {keyFor(engine?.hotkeys, 'what_next') && <kbd>{keyFor(engine?.hotkeys, 'what_next')}</kbd>}
                 </button>
                 {engine?.flight?.next_frequency && engine.status.can_tune && (
                   <button
@@ -1086,6 +1088,7 @@ export function App() {
                     onClick={() => send({ cmd: 'tune', mhz: engine.flight!.next_frequency! })}
                   >
                     Tune {engine.flight.next_frequency}
+                    {keyFor(engine.hotkeys, 'tune') && <kbd>{keyFor(engine.hotkeys, 'tune')}</kbd>}
                   </button>
                 )}
                 {(engine?.suggestions ?? []).map((suggestion) => (
@@ -1097,6 +1100,7 @@ export function App() {
                     onClick={() => click(suggestion)}
                   >
                     {suggestion.label}
+                    {suggestion.hotkey && <kbd>{shortKey(suggestion.hotkey)}</kbd>}
                   </button>
                 ))}
                 {ready && engine?.status.sim && (engine?.suggestions.length ?? 0) === 0 && (
@@ -1142,6 +1146,7 @@ export function App() {
       {settingsOpen && engine && (
         <SettingsDialog
           engine={engine}
+          hotkeyActions={store.hotkeyActions}
           layout={layout}
           onLayout={chooseLayout}
           send={send}

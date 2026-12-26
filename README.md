@@ -19,6 +19,7 @@ These links always give the newest version. [All releases](https://github.com/gu
 - **Two layouts.** "Panels", above, or "Flight strip": your flight as a controller's strip across the top and your controllers down the side. Choose in Settings. [See it](#two-layouts).
 - **A radio bar.** A small window above the sim with only the radio and a button for each call. Ctrl+Shift+B changes between it and the full window. [See it](#the-radio-bar).
 
+- **Hotkeys you record.** Put any radio call on a key, a key combination or a joystick button by pressing it. They work while you fly, and each button shows its key.
 - **Real ATC, not a script.** Controllers use the sim's real frequencies, taxiways, SIDs, STARs, approaches and airspace. Nothing is made up.
 - **Arrivals paced like real ones.** Approach slows you down where real airliners slow down, measured on 48,400 real arrivals: nothing below 250 knots while you are still high, 220 or 210 on the way round, 180 near final. No two arrivals are slowed at exactly the same mile. Your final is as long as the traffic makes it: about 9 miles when nobody else is landing, 12 behind three others, measured on 20,370 real arrivals. Approach leaves you on the arrival you filed for as long as it takes you where it would. You can ask for normal speed or for a short approach, and a centre may give you a shortcut. [How it works](docs/how-it-works.md).
 - **Airport map.** Your taxi route is highlighted on a map of the airport, with the runway to hold short of.

@@ -48,6 +48,7 @@ from .builtin import BY_KEY
 from .config import PROJECT_DIR, Config, editable_values, load_settings, save_settings, write_whole
 from .events import failure
 from .flightplan import PlanError, callsign_text, fetch_simbrief, manual
+from .hotkeys import ACTIONS
 from .intents import Intent
 from .llm import check_key
 from .mapdata import MapData, MapWorker, line_jobs, tile_jobs
@@ -91,14 +92,14 @@ REMOTE_SLOW_COMMANDS = frozenset(("chart", "simbrief"))
 # Commands that wait for the network or read much from disk. Each connection does these one after another beside its
 # others: the talk button let go of while a plan is fetched was heard only when the plan had come.
 SLOW_COMMANDS = frozenset(("chart", "simbrief", "plan", "clear_plan", "set_key", "report", "review_flight", "share_flight",
-                           "save_log", "settings", "builtin", "charts", "chart_page"))  # fmt: skip
+                           "save_log", "settings", "remove_hotkey", "builtin", "charts", "chart_page"))  # fmt: skip
 CHART_COMMANDS = frozenset(("charts", "chart_page"))  # their answer is one the window waits for: a refusal is one too
 SLOW_WAITING = 16  # of those, for one connection: beyond it, it is not read until one is done
-# Events for the computer's own window only: they name files on it.
-PRIVATE_EVENTS = frozenset(("log_saved", "report_saved", "flight_review", "flight_shared", "xplane_folder"))
+# Events for the computer's own window only: they name files on it, or its keys.
+PRIVATE_EVENTS = frozenset(("hotkeys", "log_saved", "report_saved", "flight_review", "flight_shared", "xplane_folder"))
 # Parts of the state a paired device is not sent: the SimBrief ID, the settings (a local model's address may
 # carry a password), this computer's checks, the pairing code, the sound check.
-PRIVATE_STATE = ("simbrief_user", "settings", "computer", "remote", "sound_check", "builtin", "model_test")
+PRIVATE_STATE = ("simbrief_user", "settings", "hotkeys", "computer", "remote", "sound_check", "builtin", "model_test")
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -467,6 +468,7 @@ def build_state(session: Session, db: AirportDB, failed: list | None = None) -> 
         "datalink": _part(failed, "datalink", lambda: session.datalink.status() if session.datalink else None),
         "navdata": _part(failed, "navigation data", lambda: navdata_view(session)),
         "settings": {"values": editable_values(config), "options": session.options, "capturing": session.capturing},
+        "hotkeys": _part(failed, "hotkeys", lambda: session.hotkeys.view()),
         "cost": {**session.usage, "cost": round(session.usage["cost"], 5)},
         "computer": session.computer,
         "builtin": _part(failed, "built-in model", lambda: session.builtin.status()),
@@ -673,6 +675,7 @@ class AppServer:
         self._device_of: dict = {}  # paired connection -> its device (the hash of its token)
         self._expires: dict = {}  # paired connection -> when its device must pair again (time.time())
         self._outbox: dict = {}  # every connection -> what waits to be sent to it
+        self._typing: set = set()  # the windows with the keyboard in a text field: letters there are not hotkeys
         self._ptt_owner = None  # the connection that keyed the microphone, while it is keyed
         self._last_remote_state = ""
         self._address = lan_address()
@@ -690,7 +693,7 @@ class AppServer:
     def emit(self, event: dict) -> None:
         if event.get("type") == "loading":
             self._loading = event  # a window that opens later is told only how far start-up is now
-        elif event.get("type") not in ("tx", "calling"):  # about this moment: nothing to a window that opens later
+        elif event.get("type") not in ("tx", "calling", "hotkeys"):  # about this moment: nothing to a window that opens later
             self.backlog.append(event)
         self._broadcast(json.dumps(event), None if event.get("type") in PRIVATE_EVENTS else json.dumps(event))
         if event.get("type") in ("status", "error", "info"):
@@ -754,20 +757,24 @@ class AppServer:
         stop = threading.Event()
         while not stop.wait(0.7):
             failed: list = []
+            shown: tuple = ([], None)
             try:
                 if self.session.ready and db is None:
                     db = AirportDB()
                     db.centers, db.metars = self.session.centers, self.session.metars
                 state = build_state(self.session, db, failed)
                 state["remote"] = self.remote_info()
-                message = json.dumps(state)
                 remote_message = json.dumps(for_remote(state))
+                shown = (state["suggestions"], (state["flight"] or {}).get("next_frequency"))
+                state["suggestions"] = self.session.hotkeys.marked(state["suggestions"])
+                message = json.dumps(state)
             except Exception as error:
                 failed.append(("window", error))
                 message = remote_message = None
             self._report(failed)
             if message is None:
                 continue  # the window keeps what it last had; what failed has been said
+            self.session.hotkeys.shown(*shown)
             if message != self._last_state or remote_message != self._last_remote_state:
                 self._last_state, self._last_remote_state = message, remote_message
                 self._broadcast(message, remote_message)
@@ -905,6 +912,9 @@ class AppServer:
                 threading.Thread(target=slow.put, args=(None,), name="slow-end", daemon=True).start()  # it may be full
             with self.lock:
                 self._unregister(connection)
+            if connection in self._typing:
+                self._typing.discard(connection)
+                self.session.hotkeys.typing = bool(self._typing)
             if self._ptt_owner is connection and getattr(self.session, "ptt", None) is not None:
                 # The window that keyed the microphone has gone: the transmission ends, the microphone stops.
                 self._ptt_owner = None
@@ -1092,6 +1102,14 @@ class AppServer:
             journal = journal if isinstance(journal, str) and journal else None
             (session.review_flight if name == "review_flight" else session.share_flight)(journal)
             return
+        if name == "hotkey_actions":  # these two while it still starts too: a window says them once
+            if connection is not None:
+                self._to(connection, {"type": "hotkey_actions", "actions": ACTIONS})
+            return
+        if name == "typing":
+            (self._typing.add if command.get("on") else self._typing.discard)(connection)
+            session.hotkeys.typing = bool(self._typing)
+            return
         if not session.ready:
             return
         if name == "sound_check":
@@ -1148,6 +1166,13 @@ class AppServer:
             session.tune(str(command.get("mhz", "")), other=command.get("radio") == "other")
         elif name == "capture_ptt":
             session.capture_ptt()
+        elif name == "record_hotkey":
+            replaces = command.get("replaces")
+            session.record_hotkey(str(command.get("action", "")), replaces if isinstance(replaces, str) else None)
+        elif name == "cancel_hotkey":
+            session.hotkeys.cancel()
+        elif name == "remove_hotkey":
+            session.hotkeys.remove(str(command.get("on", "")))
         elif name == "clear_joystick":
             session.remove_joystick()
         elif name in ("explain", "what_next", "debrief"):

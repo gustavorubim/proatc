@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { Command, EngineMessage } from '../../shared/protocol'
+import { writes } from './hotkeys'
 import { initialStore, reduce } from './store'
 
 /** A button that waited this long for its answer is given back: something went wrong on the way. */
@@ -117,6 +118,26 @@ export function useEngine() {
     dispatch({ type: 'clicked', label })
     setTimeout(() => dispatch({ type: 'click_forgotten', label }), CLICK_FORGOTTEN_MS)
   }, [])
+
+  // The engine hears the keyboard whatever has the focus: while a text field here has it, letters are not hotkeys.
+  const { link } = store
+  useEffect(() => {
+    if (!inApp || link !== 'open') return
+    let told = false
+    const tell = (): void => {
+      const now = document.hasFocus() && writes(document.activeElement)
+      if (now !== told) send({ cmd: 'typing', on: now })
+      told = now
+    }
+    // Between a field losing the focus and the next one having it, nothing has: looked at when both are over.
+    const later = (): void => void setTimeout(tell)
+    tell()
+    const events = ['focusin', 'focusout', 'focus', 'blur']
+    for (const name of events) window.addEventListener(name, later)
+    return () => {
+      for (const name of events) window.removeEventListener(name, later)
+    }
+  }, [link, send])
 
   const answerSoundCheck = useCallback(
     (heard: boolean | null) => {

@@ -14,7 +14,8 @@ import type {
   MapRoute,
   MapTile,
   SoundCheckEvent,
-  Suggestion
+  Suggestion,
+  HotkeyAction
 } from '../../shared/protocol'
 import { withContact, type Contact } from './layout'
 import { initialLoading, withEngine, withLine, type Loading } from './loading'
@@ -59,6 +60,8 @@ export interface Store {
   briefing: Briefing | null
   /** The FAA's charts of the flight's airports, and the page of one, as the engine sent them last. */
   charts: Charts | null
+  /** What a hotkey can be mapped to: asked for when the settings are opened. */
+  hotkeyActions: HotkeyAction[]
   chartPage: ChartPage | null
   /** A browser on another device: 'ask' for the pairing code, 'wrong' when the engine refused it. */
   pairing: 'no' | 'ask' | 'wrong'
@@ -128,6 +131,7 @@ export const initialStore: Store = {
   mapRoute: null,
   briefing: null,
   charts: null,
+  hotkeyActions: [],
   chartPage: null,
   phrase: null,
   pairing: 'no',
@@ -360,6 +364,13 @@ function reduceMessage(store: Store, message: EngineMessage): Store {
       return { ...store, chartPage: message }
     case 'capture':
       return store
+    case 'hotkeys': {
+      const { keys, recording, replaces, note } = message
+      const hotkeys = { keys, recording, replaces, note }
+      return store.engine ? { ...store, engine: { ...store.engine, hotkeys } } : store
+    }
+    case 'hotkey_actions':
+      return { ...store, hotkeyActions: message.actions }
     case 'sound_check':
       if (message.state === 'done' && message.verdict) {
         return { ...push(store, 'note', '', message.verdict), soundCheck: message }

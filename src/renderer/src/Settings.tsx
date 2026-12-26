@@ -1,4 +1,12 @@
-import type { Command, ComputerCheck, Datalink, EngineState, SoundCheckEvent } from '../../shared/protocol'
+import type {
+  Command,
+  ComputerCheck,
+  Datalink,
+  EngineState,
+  HotkeyAction,
+  SoundCheckEvent
+} from '../../shared/protocol'
+import { HotkeySettings } from './HotkeySettings'
 import { LanguageModel } from './LanguageModel'
 import { type Layout, LAYOUTS } from './layout'
 import { Row, Toggle } from './Row'
@@ -245,9 +253,11 @@ export function SettingsDialog({
   onAnswer,
   onCloseCheck,
   layout,
-  onLayout
+  onLayout,
+  hotkeyActions
 }: {
   engine: EngineState
+  hotkeyActions: HotkeyAction[]
   send: Send
   onClose: () => void
   onKey: () => void
@@ -350,6 +360,16 @@ export function SettingsDialog({
             )}
           </Row>
           {options.joysticks.length === 0 && <div className="setting-hint">No joystick or yoke detected.</div>}
+
+          {inApp && engine.hotkeys && (
+            <HotkeySettings
+              hotkeys={engine.hotkeys}
+              actions={hotkeyActions}
+              ready={engine.ready && !capturing}
+              unheard={(engine.computer ?? []).find((check) => check.id === 'keyboard' && check.ok === false)?.text}
+              send={send}
+            />
+          )}
 
           <h3>Copilot</h3>
           <Row

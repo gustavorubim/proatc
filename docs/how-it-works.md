@@ -150,6 +150,19 @@ The window has two layouts, chosen under Settings > Window and kept on the devic
 
 The radio bar (`views.ts`, `RadioBar.tsx`) is a second window on the same page, with its own connection to the engine, which sends a window that opens later what was said before. Only one of the two is shown at a time. It has no frame, so the page draws a grip at each side and the app resizes the window as one is pulled: Windows puts the edge it resizes a frameless window by outside what is drawn. The bar is as high as its contents and grows up instead of down in the lower half of the screen. On Windows it does not take the keyboard from the sim, except while the destination of a clearance request is typed. The key that changes between the two is taken from the whole computer while the app runs; when another program has it, the buttons still work.
 
+Hotkeys (`hotkeys.py`): any call can be put on a key, a combination of keys or a joystick button, under Hotkeys in the settings: choose what it does, press Record, press the key. What it does is a call by its name, the call at a place on the screen, the highlighted call, "Tune the frequency given", "What do I say?" or "Explain the last instruction". A press does what the button in the window does, and only when that call is on offer; when it is not, the window says so. The buttons show their keys, in the radio bar too.
+
+- Nothing is mapped until something is recorded, and the keys are only listened to: X-Plane gets them too.
+- The keys held must be the same as when it was recorded, left or right. A key held down counts once.
+- No hotkey is sent while the microphone is open, and none on letters and digits while something is typed in the app's window. In another program a letter or digit alone does count: the settings say so.
+- A place on the screen, and the highlighted call, mean what the pilot saw: when the calls changed less than a second before the press, nothing is sent and the window asks for the press again.
+- The push-to-talk key or button cannot be a hotkey, nor the other way round. A press already in use moves to the new action, and that is said.
+- Keys need what push-to-talk needs: Input Monitoring on macOS, an X11 session on Linux. Joystick buttons work without.
+
+![Hotkeys in the settings](hotkeys.png)
+
+![The radio bar, with the key of each call](hotkeys-bar.png)
+
 Also in the app: a settings screen (the window's layout, microphone, speakers, push-to-talk on a keyboard key or a joystick or yoke button, voices, model, holding, traffic); a copilot that reads instructions back, or also tunes hand-off frequencies and checks in with the next controller; an instructor that explains the last instruction and tells you what to say next; "Save log", which writes the flight's radio work to a transcript and a JSON file for bug reports; and what the session has spent on OpenRouter, in the header.
 
 Known simplifications: the sim's other aircraft are seen but not controlled, so there is no sequencing between them; real aircraft are not drawn in the sim, and your flight is fitted in among them by waiting, extending and number-two calls, not by speed control; an R NAV approach with no initial fix to suit where the aircraft is (or none published) is flown from vectors to final like an I L S; a circling approach is cleared but the circling itself is not watched; station names are whatever X-Plane's data calls them.

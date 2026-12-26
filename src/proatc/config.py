@@ -15,6 +15,8 @@ from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from . import hotkeys
+
 # Where the key, settings, speech models and airport index live. From a source checkout that is the
 # project folder; the installed app points PROATC_HOME at its own data folder.
 PROJECT_DIR = Path(os.environ["PROATC_HOME"]) if os.environ.get("PROATC_HOME") else Path(__file__).resolve().parents[2]
@@ -41,6 +43,11 @@ class Ptt:
     key: str = "ctrl_r"  # keyboard key, by its pynput name; "none" for no key (a joystick button, or the window's)
     joystick: str | None = None  # name of the joystick or yoke that carries the push-to-talk button
     joystick_button: int | None = None
+
+
+@dataclass
+class Hotkeys:
+    keys: list = field(default_factory=list)  # {"action", "on", "label"} for each, recorded in the app (hotkeys.py)
 
 
 @dataclass
@@ -139,6 +146,7 @@ class Remote:
 class Config:
     sim: Sim = field(default_factory=Sim)
     ptt: Ptt = field(default_factory=Ptt)
+    hotkeys: Hotkeys = field(default_factory=Hotkeys)
     audio: Audio = field(default_factory=Audio)
     stt: Stt = field(default_factory=Stt)
     llm: Llm = field(default_factory=Llm)
@@ -157,6 +165,7 @@ EDITABLE: dict[str, dict[str, object]] = {
         "output_device": (int, type(None)),
     },  # fmt: skip
     "ptt": {"key": str, "joystick": (str, type(None)), "joystick_button": (int, type(None))},
+    "hotkeys": {"keys": list},
     "tts": {
         "engine": ("kokoro", "phonon"),
         "voice": str,
@@ -230,6 +239,8 @@ def validate(changes: dict) -> dict:
                 ok = value.startswith(("http://", "https://"))
             if ok and (section, key) == ("ptt", "key"):
                 ok = push_to_talk_key(value)
+            if ok and (section, key) == ("hotkeys", "keys"):
+                ok = hotkeys.valid(value)
             if not ok:
                 raise ValueError(f"'{value}' is not a valid value for {section}.{key}.")
             cleaned.setdefault(section, {})[key] = value
@@ -242,6 +253,8 @@ def still_valid(remembered) -> dict:
     kept: dict = {}
     for section, values in remembered.items() if isinstance(remembered, dict) else ():
         for key, value in values.items() if isinstance(values, dict) else ():
+            if (section, key) == ("hotkeys", "keys"):
+                value = hotkeys.readable(value)  # one of them that is not known does not take the others with it
             try:
                 kept.setdefault(section, {}).update(validate({section: {key: value}})[section])
             except (ValueError, TypeError):
@@ -416,7 +429,7 @@ def save_settings(changes: dict) -> None:
 # Settings a released version of the app does not know yet. A version that finds one key it does not know among
 # the remembered changes ignores all of them, and this data folder may be shared with an installed, older app
 # while a newer one is tried from source: these are remembered apart, where the older one does not look.
-NEWER: dict[str, tuple[str, ...]] = {"atc": ("real_traffic", "datalink")}
+NEWER: dict[str, tuple[str, ...]] = {"atc": ("real_traffic", "datalink"), "hotkeys": ("keys",)}
 
 
 def save_overrides(changes: dict) -> None:

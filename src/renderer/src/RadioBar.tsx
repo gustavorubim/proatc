@@ -4,6 +4,7 @@
 import { type FormEvent, useEffect, useState } from 'react'
 import type { Command, Suggestion } from '../../shared/protocol'
 import { barText } from './bar'
+import { keyFor, shortKey } from './hotkeys'
 import { ACTIVITY_LABEL, xplaneLight } from './status'
 import { askFor, filled, stillOffered, type Store } from './store'
 import { Talk, talkHint } from './Talk'
@@ -124,6 +125,7 @@ export function RadioBar({ store, send, viewKey, onFull, onExit, onKeyboard }: R
               onClick={() => send({ cmd: 'tune', mhz: next })}
             >
               Tune {next}
+              {keyFor(engine.hotkeys, 'tune') && <kbd>{keyFor(engine.hotkeys, 'tune')}</kbd>}
             </button>
           )}
           {(engine?.suggestions ?? []).map((suggestion) => (
@@ -135,6 +137,7 @@ export function RadioBar({ store, send, viewKey, onFull, onExit, onKeyboard }: R
               onClick={() => click(suggestion)}
             >
               {suggestion.label}
+              {suggestion.hotkey && <kbd>{shortKey(suggestion.hotkey)}</kbd>}
             </button>
           ))}
           <button
@@ -144,6 +147,7 @@ export function RadioBar({ store, send, viewKey, onFull, onExit, onKeyboard }: R
             onClick={() => send({ cmd: 'what_next' })}
           >
             What do I say?
+            {keyFor(engine?.hotkeys, 'what_next') && <kbd>{keyFor(engine?.hotkeys, 'what_next')}</kbd>}
           </button>
         </div>
       )}
