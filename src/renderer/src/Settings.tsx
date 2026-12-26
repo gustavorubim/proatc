@@ -420,7 +420,7 @@ export function SettingsDialog({
           </Row>
           <Row
             label="Real-world traffic"
-            hint="Real aircraft around you on a live map, seen by the controllers, who fit you in among them. Off by default: your sim position, rounded to about six miles, is sent to adsb.lol every 15 to 60 seconds. With Real-world runways on and a flight plan loaded, so is the position of your destination airport, to read its runways from the aircraft landing there. Nothing else is sent. Without a key adsb.lol answers 500 times a day."
+            hint="Real aircraft around you on a live map, seen by the controllers, who fit you in among them. They are on the map and on the radio only: nothing is added to the sim. Off by default: your sim position, rounded to about six miles, is sent to adsb.lol every 15 to 60 seconds. With Real-world runways on and a flight plan loaded, so is the position of your destination airport, to read its runways from the aircraft landing there. Nothing else is sent. Without a key adsb.lol answers 500 times a day."
           >
             <Toggle on={values.atc.real_traffic} onChange={(on) => change('atc', 'real_traffic', on)} />
           </Row>

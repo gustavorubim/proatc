@@ -93,7 +93,8 @@ def addressed(text: str, callsign: str = "", station: str = "") -> Tokens:
     own = _folded(tokens(callsign))
     if own:
         words = _without(words, "".join(own))
-        for short in (own[:1] + own[-3:], own[-3:], own[:1] + own[-2:]):  # "Bravo Charlie Delta", "November Alfa Bravo"
+        name = own[: max(1, next((at for at, word in enumerate(own) if len(word) == 1), 1))]  # "king air" of its four words
+        for short in (name + own[-3:], own[-3:], name + own[-2:]):  # "Bravo Charlie Delta", "November Alfa Bravo"
             if len(own) > 3 and any(not word.isdigit() for word in short):
                 words = _without(words, "".join(short))
     called = tokens(station)

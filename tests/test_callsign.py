@@ -6,7 +6,9 @@ import json
 import pytest
 
 from proatc import config as config_module
-from proatc import flightreview, journals, realtraffic, replay
+from proatc import flightreview, heard, journals, realtraffic, replay, report
+from proatc import phraseology as say
+from proatc.callsigns import Partial
 from proatc.config import Config
 from proatc.flightplan import PlanError, callsign_text, manual
 from proatc.intents import Intent
@@ -101,3 +103,81 @@ def test_the_real_flight_of_that_number_is_not_other_traffic():
     other = {"id": "abc001", "callsign": "BAW123", "registration": "", "lat": 51.1, "lon": -1.0, "on_ground": False,
              "heading_true": 90.0, "speed_kt": 200.0, "altitude_ft": 5000.0, "ignored": ""}  # fmt: skip
     assert realtraffic.screen([other], {**PARKED, "callsign": "BAW123"})[0]["ignored"] == "your callsign"
+
+
+# ---- a name and a number: "Cirrus 4 Golf Romeo" ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "written, kept, spoken",
+    [
+        ("Cirrus 4 GR", "CIRRUS 4GR", "Cirrus four Golf Romeo"),  # a tester's: the field took ten characters
+        ("Cirrus 4 Golf Romeo", "CIRRUS 4GR", "Cirrus four Golf Romeo"),
+        ("cirrus four golf romeo", "CIRRUS 4GR", "Cirrus four Golf Romeo"),
+        ("Cirrus4GR", "CIRRUS 4GR", "Cirrus four Golf Romeo"),
+        ("Cirrus N4GR", "CIRRUS N4GR", "Cirrus November four Golf Romeo"),
+        ("King Air 4GR", "KING AIR 4GR", "King Air four Golf Romeo"),
+        ("Air Force One", "AIR FORCE 1", "Air Force one"),
+        ("Medevac 12", "MEDEVAC 12", "Medevac one two"),
+        # An airline by its name on the radio is its flight number: its gates and its runways go with it.
+        ("Speedbird 123", "BAW123", "Speedbird one two three"),
+        ("Air Canada 12", "ACA12", "Air Canada one two"),
+        ("K L M 123", "KLM123", "K L M one two three"),
+        ("Delta 45", "DAL45", "Delta four five"),
+        # Letters said as words, with no name.
+        ("Delta Echo Alfa Bravo Charlie", "DEABC", "Delta Echo Alfa Bravo Charlie"),
+        ("November 512 Sierra Romeo", "N512SR", "November five one two Sierra Romeo"),
+        # As before: a code with no known name, and registrations.
+        ("XQZ 77", "XQZ77", "X-ray Quebec Zulu seven seven"),
+        ("N 512 SR", "N512SR", "November five one two Sierra Romeo"),
+        ("VH-ABC", "VH-ABC", "Victor Hotel Alfa Bravo Charlie"),
+        ("RA-12345", "RA-12345", "Romeo Alfa one two three four five"),
+    ],
+)
+def test_it_may_be_typed_as_it_is_said(written, kept, spoken):
+    assert callsign_text(written) == kept and say.filed_callsign(kept) == spoken
+    assert callsign_text(kept) == kept  # typed again as the app shows it
+
+
+@pytest.mark.parametrize(
+    "wrong", ["Cirrus", "Mayday 1", "Runway 27", "Cirrus 1234567", "Cirrus $4", "Cirrus \u00e94", "A" * 21 + " 1"]
+)
+def test_a_name_that_would_be_no_callsign_is_refused_with_the_reason(wrong):
+    with pytest.raises(PlanError):
+        callsign_text(wrong)
+
+
+def test_a_name_is_used_shown_and_kept(app):
+    app._command({"cmd": "callsign", "callsign": "Cirrus 4 Golf Romeo"})
+    assert shown(app) == ("CIRRUS 4GR", "CIRRUS 4GR") and said(app).startswith("Cirrus four Golf Romeo, ")
+    assert config_module.load_settings()["callsign"] == "CIRRUS 4GR"
+    assert app.session.engine._airline() is None  # not parked and cleared as an airliner
+    app.session.set_plan(manual("LFXX", callsign="King Air four Golf Romeo"))
+    assert shown(app) == ("KING AIR 4GR", "") and said(app).startswith("King Air four Golf Romeo, ")
+
+
+def test_a_name_is_taken_out_of_what_the_pilot_says():
+    for own, calls in {
+        "CIRRUS 4GR": ("Cirrus 4 Golf Romeo, request taxi", "Request taxi, Cirrus 4GR", "Cirrus Golf Romeo request taxi",
+                       "request taxi, four golf romeo"),
+        "KING AIR 4GR": ("King Air 4GR request taxi", "Request taxi, King Air Golf Romeo"),
+    }.items():  # fmt: skip
+        for call in calls:
+            assert heard.addressed(call, say.filed_callsign(own)) == ["request", "taxi"], call
+
+
+def test_a_name_is_hidden_in_a_copy_to_share_and_the_copy_still_replays():
+    raw = {**PARKED, "callsign": "CIRRUS 4GR"}
+    events = [
+        {"type": "atc", "text": "Cirrus four Golf Romeo, taxi via Golf", "context": {"raw": raw}},
+        {"type": "pilot", "text": "taxi via Golf, Cirrus 4 golf romeo"},
+        {"type": "pilot", "text": "Cirrus Golf Romeo, ready"},
+    ]
+    copy = "".join(flightreview.anonymous(events, []))
+    assert not {"cirrus", "4gr", "golf romeo"} & {part for part in ("cirrus", "4gr", "golf romeo") if part in copy.lower()}
+    assert "via Golf" in copy
+    stand_in = json.loads(flightreview.anonymous(events, [])[0])["context"]["raw"]["callsign"]
+    assert stand_in == flightreview.STAND_IN  # a callsign as filed, not the words it is said with
+    names = report.callsigns(events)
+    assert {"CIRRUS 4GR", "Cirrus four Golf Romeo"} <= set(names) and {"CIRRUS 4GR"} <= set(journals.callsigns(events))
+    assert "irrus" not in Partial(names).sub("#", "Cirrus, four golf romeo")

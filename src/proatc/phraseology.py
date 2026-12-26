@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 DIGITS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "niner"]
 LETTERS = (
     "Alfa Bravo Charlie Delta Echo Foxtrot Golf Hotel India Juliett Kilo Lima Mike November "
@@ -140,12 +142,40 @@ TELEPHONY = {
 
 def filed_callsign(filed: str | None) -> str | None:
     """The callsign of a flight plan as it is said: an airline's flight number by its radio name ('BAW123' ->
-    'Speedbird one two three'), and any other spelled out ('N512SR' -> 'November five one two Sierra Romeo').
+    'Speedbird one two three'), a name and a number as they are ('CIRRUS 4GR' -> 'Cirrus four Golf Romeo'), and any
+    other spelled out ('N512SR' -> 'November five one two Sierra Romeo').
     None when the plan has none to say: nothing filed, or digits alone, a flight number with no airline."""
+    named = named_callsign(filed)
+    if named:
+        return named
     compact = "".join(c for c in (filed or "").upper() if c.isalnum())
     if not any(c.isalpha() for c in compact):
         return None
     return airline_callsign(compact) or spoken_callsign(compact) or None
+
+
+# A name said as a word, of one to three words, then a number that may have letters. The space tells it from a
+# registration, and four letters from an airline's code: "XQZ 77" is spelled out.
+NAMED = re.compile(r"([A-Z]{2,}(?: [A-Z]{2,}){0,2}) (?=[A-Z]*\d)([A-Z0-9]{1,6})")
+
+
+def name_and_number(filed: str | None) -> tuple[str, str] | None:
+    """'King Air 4GR' -> ('KING AIR', '4GR'); None for a flight number or a registration."""
+    found = NAMED.fullmatch(" ".join((filed or "").upper().split()))
+    if not found or len(found.group(1)) < 4:
+        return None
+    return found.group(1), found.group(2)
+
+
+def named_callsign(filed: str | None) -> str | None:
+    """'CIRRUS 4GR' -> 'Cirrus four Golf Romeo'; None when it is not a name and a number."""
+    found = name_and_number(filed)
+    return f"{found[0].title()} {' '.join(PHONETIC[c] for c in found[1])}" if found else None
+
+
+def callsign_forms(written: str) -> set[str]:
+    """Every way a callsign may be said: spelled out, by its airline's name, by its own name."""
+    return {spoken_callsign(written), airline_callsign(written) or "", named_callsign(written) or ""}
 
 
 def airline_callsign(filed: str) -> str | None:

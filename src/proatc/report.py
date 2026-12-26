@@ -151,7 +151,7 @@ def callsigns(entries: list) -> list[str]:
                 walk(inner)
 
     walk(entries)
-    spoken = {say.spoken_callsign(name) for name in found} | {say.airline_callsign(name) or "" for name in found}
+    spoken = {said for name in found for said in say.callsign_forms(name)}
     return sorted({name for name in found | spoken if len(name) >= 2}, key=len, reverse=True)
 
 

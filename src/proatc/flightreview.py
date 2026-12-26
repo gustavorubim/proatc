@@ -550,12 +550,10 @@ def anonymous(events: list, hidden: list[str]) -> list[str]:
 
     # The pilot's own callsign only: the real aircraft around have callsigns too, and keep them.
     names = callsigns([_without_traffic(event) for event in events if isinstance(event, dict)])
-    spoken = {say.spoken_callsign(name).lower() for name in names} | {
-        (say.airline_callsign(name) or "").lower() for name in names
-    }
+    spoken = {said.lower() for name in names for said in say.callsign_forms(name)}
     swaps = []
     for name in names:  # longest first, as `callsigns` gives them
-        said = name.lower() in spoken or " " in name.strip()
+        said = name.lower() in spoken or (" " in name.strip() and not say.name_and_number(name))
         swaps.append((re.compile(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", re.I),
                       say.spoken_callsign(STAND_IN) if said else STAND_IN))  # fmt: skip
 

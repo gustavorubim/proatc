@@ -61,6 +61,7 @@ from .voice_loop import Session
 from .xpbridge import SimUnavailable, describe, magnetic_variation, same_channel, transmit_radio
 
 BACKLOG = 200
+CALLSIGN_MAX = 40  # characters read of a callsign as typed: "Cirrus four Golf Romeo"
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I: the code is typed on a phone
 MAX_BAD_CODES = 5  # wrong pairing codes from one source within LOCKOUT_S before it is refused for a while
 LOCKOUT_S = 300
@@ -1132,11 +1133,14 @@ class AppServer:
                 self.emit({"type": "info", "text": warning})
         elif name == "plan":
             plan = manual(str(command.get("destination", "")), command.get("cruise"), str(command.get("route", "")),
-                          callsign=str(command.get("callsign", ""))[:12])  # fmt: skip
+                          callsign=str(command.get("callsign", ""))[:CALLSIGN_MAX])  # fmt: skip
             session.set_plan(plan)
             self.emit({"type": "info", "text": f"Flight plan set: destination {plan.destination}."})
         elif name == "callsign":
-            session.set_callsign(callsign_text(str(command.get("callsign") or "")[:12]))
+            callsign = callsign_text(str(command.get("callsign") or "")[:CALLSIGN_MAX])
+            session.set_callsign(callsign)
+            if callsign:
+                self.emit({"type": "info", "text": f"Callsign set. On the radio: {say.filed_callsign(callsign)}."})
         elif name == "rules":
             session.say_rules(str(command.get("rules", "")))
         elif name == "clear_plan":
