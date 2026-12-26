@@ -2416,8 +2416,11 @@ def divert(engine, intent, station, raw, variation, callsign, lead: str, hello: 
         level = min(level, max(flight.cleared_ft, int(math.ceil(safe / 1000) * 1000)))  # not back up without its cabin
     left_from = station.airport.ident if station.airport else (plan.destination if plan else None)
     base = plan or _blank_plan()
+    # An airport's controller takes the flight on as one that leaves there. With a centre it still comes from where it
+    # took off: the airport it is no longer going to is not one it has been to.
+    came_from = station.airport.ident if station.airport else base.origin or flight.origin_ident
     flight.plan = replace(
-        base, origin=left_from, destination=target.ident, route=[way[1][0]] if way else [], sid=None,
+        base, origin=came_from, destination=target.ident, route=[way[1][0]] if way else [], sid=None,
         star=way[0].name if way else None, departure_runway=None, arrival_runway=None, cruise_ft=level, alternate=None,
     )  # fmt: skip
     # On a frequency several airports share, it is now this one's station that is meant.
@@ -2425,6 +2428,7 @@ def divert(engine, intent, station, raw, variation, callsign, lead: str, hello: 
     engine.share_plan_runways()  # the new plan names no runway: the old one's no longer sets any airport's runways
     flight.new_destination()
     flight.rules, flight.destination, flight.diverting = "IFR", target.spoken_name, True
+    flight.diverted_at = (raw["lat"], raw["lon"])
     if station.airport:
         flight.origin_ident = station.airport.ident
     flight.cleared_ft = level

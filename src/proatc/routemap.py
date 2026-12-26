@@ -88,11 +88,15 @@ def route_points(engine, raw: dict) -> list[Point]:
     destination = engine.db.airport(plan.destination)
     fixes = route_fixes(plan.route)
     path: list[Point] = []
-    if origin is not None:
+    if flight.diverted_at and origin and destination and origin.ident == destination.ident:
+        # Back to where it took off: the way there begins where it turned back, not at the airport it ends at.
+        path.append(("", *flight.diverted_at, START))
+    elif origin is not None:
         path.append((origin.ident, origin.lat, origin.lon, AIRPORT))
     elif flight.origin:
         path.append(("", flight.origin[0], flight.origin[1], START))  # where the aircraft was first seen parked
-    path = _joined(path, [(name, lat, lon, SID) for name, lat, lon in _sid(engine, origin, fixes)])
+    if not flight.diverted_at:  # sent elsewhere from the air: its way there begins with no departure
+        path = _joined(path, [(name, lat, lon, SID) for name, lat, lon in _sid(engine, origin, fixes)])
     # The engine works the route out once and keeps it for the controllers, from the departure airport or else from
     # where it last saw the aircraft: not asked for before it knows either, or it would keep a route found from nowhere.
     placed = flight.route_points is not None or engine.db.airport(plan.origin or "") or "lat" in engine.last_raw
