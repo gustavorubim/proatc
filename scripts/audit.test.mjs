@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { advisories, importsOf, packageOf, shipped } from './audit.mjs'
+import { advisories, importsOf, packageOf, shipped, sources } from './audit.mjs'
 
 describe('what ships in the app', () => {
   it('is known by what the code imports', () => {
@@ -39,7 +39,9 @@ describe('what ships in the app', () => {
 
   it('has Electron, React and the PDF reader in it today', () => {
     const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'))
+    const { dependencies } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    const places = shipped(sources(), dependencies, lock)
     for (const name of ['electron', 'react', 'react-dom', 'pdfjs-dist', 'electron-updater'])
-      expect(lock.packages).toHaveProperty([`node_modules/${name}`])
+      expect(places).toContain(`node_modules/${name}`)
   })
 })

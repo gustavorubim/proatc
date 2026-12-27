@@ -280,6 +280,9 @@ def visual_is_left_alone(said: Said) -> Iterator[str]:
 # ---- the watch ----------------------------------------------------------------------------------------------------------
 
 
+SILENCE = "a silence has its reason"  # every one was shown as "Readback correct"
+
+
 class Watch:
     """Between the tests and the engine: every reply is held to every rule."""
 
@@ -295,7 +298,9 @@ class Watch:
         )
 
     def look(self, engine: Any, before: Before, intent: Any, station: Any, raw: dict[str, Any], reply: Any) -> None:
-        if reply is None or not getattr(reply, "text", ""):
+        if reply is not None and not reply.text and not reply.note and intent is not None:
+            self.broken.append((SILENCE, f"nothing said to {intent.intent!r}, and no word of why (Reply.note)"))
+        if reply is None or not reply.text:
             return
         self.heard += 1
         idents = [getattr(station.airport, "ident", None), getattr(engine.flight.plan, "origin", None)]

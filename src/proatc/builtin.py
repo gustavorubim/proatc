@@ -179,7 +179,7 @@ def unpack(archive: Path, folder: Path) -> None:
         with zipfile.ZipFile(archive) as packed:
             packed.extractall(fresh)
     else:
-        with tarfile.open(archive) as packed:
+        with tarfile.open(archive) as packed:  # the "data" filter keeps every file inside
             packed.extractall(fresh, filter="data")
     if program(fresh) is None:
         shutil.rmtree(fresh, ignore_errors=True)

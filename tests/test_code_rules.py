@@ -36,6 +36,7 @@ class Rule:
     only: tuple[str, ...] = ()  # the modules it is for; empty: all
     home: tuple[str, ...] = ()  # the modules where this is done, for the others to use
     tests: bool = False  # for the tests' own code, not the engine's
+    a_word_will_do: bool = False  # any comment on the line allows it
 
 
 def called(node: ast.AST) -> str:
@@ -138,6 +139,38 @@ def without_time_limit(tree: ast.AST) -> Iterator[int]:
             yield node.lineno
 
 
+def swallowed(tree: ast.AST) -> Iterator[int]:
+    """`except Exception:` and nothing done about it: the line has to have a word on why."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ExceptHandler) and (node.type is None or ast.unparse(node.type) in ("Exception", "BaseException")):
+            if len(node.body) == 1 and isinstance(node.body[0], (ast.Pass, ast.Continue)):
+                yield node.body[0].lineno
+
+
+def own_attributes_asked_for(tree: ast.AST) -> Iterator[int]:
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and called(node) == "getattr"
+            and ast.unparse(node.args[0]) == "self"
+            and len(node.args) == 3
+        ):
+            yield node.lineno
+
+
+def shutdowns(tree: ast.AST) -> Iterator[int]:
+    """One side of a connection closed, with nothing there to catch that the other side has gone already."""
+    caught = {
+        inside
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Try) or (isinstance(node, ast.With) and "suppress(" in ast.unparse(node.items[0]))
+        for inside in ast.walk(node)
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and called(node).endswith(".shutdown") and node.args and node not in caught:
+            yield node.lineno
+
+
 def ports_chosen_beforehand(tree: ast.AST) -> Iterator[int]:
     """A function that opens port 0, closes it and gives its number to something that opens it later."""
     for function in ast.walk(tree):
@@ -210,11 +243,32 @@ RULES = {
         bad="def f():\n    return subprocess.run(['x'])",
         good="def f():\n    return subprocess.run(['x'], timeout=5)",
     ),
+    "swallowed": Rule(
+        "An error nobody hears of is a fault nobody finds: say on that line what is lost by going on.",
+        swallowed,
+        bad="def f():\n    try:\n        g()\n    except Exception:\n        pass",
+        good="def f():\n    try:\n        g()\n    except OSError:\n        pass",
+        a_word_will_do=True,
+    ),
+    "own attribute": Rule(
+        "The second radio asked itself for an engine nobody had given it, got None, and never used the real runways: "
+        "written plainly, the type checker finds what is not there.",
+        own_attributes_asked_for,
+        bad="def f(self):\n    return getattr(self, 'engine', None)",
+        good="def f(self, one):\n    return self.engine or getattr(one, 'engine', None)",
+    ),
     "port": Rule(
         "CI failed when another program took the port a test had looked for: open port 0 and ask what it became.",
         ports_chosen_beforehand,
         bad="def free_port():\n    with socket.socket() as s:\n        s.bind(('127.0.0.1', 0))\n        return s.getsockname()[1]",
         good="def f():\n    server = serve(handle, '127.0.0.1', 0)\n    return server.socket.getsockname()[1]",
+        tests=True,
+    ),
+    "shutdown": Rule(
+        "macOS refuses to shut down a connection the other side has closed: a test failed there and nowhere else.",
+        shutdowns,
+        bad="def f(client):\n    client.shutdown(socket.SHUT_WR)",
+        good="def f(client):\n    try:\n        client.shutdown(socket.SHUT_WR)\n    except OSError:\n        pass",
         tests=True,
     ),
 }
@@ -231,6 +285,8 @@ def test_the_engine_keeps_the_rule(name):
         lines = text.splitlines()
         for number in sorted(set(rule.find(ast.parse(text)))):
             near = lines[max(number - 2, 0) : number]  # on the line, or the one above it
+            if rule.a_word_will_do and re.search(r"#\s*\w+ \w+", near[-1]):
+                continue
             if not any((found := ALLOWED.search(line)) and found[1] == name for line in near):
                 faults.append(f"{path.name}:{number}: {lines[number - 1].strip()[:100]}")
     assert not faults, f"{rule.why}\nIf it is right here, say why: # allowed({name}): ...\n" + "\n".join(faults)

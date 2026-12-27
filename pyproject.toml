@@ -55,10 +55,20 @@ line-length = 130
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
+select = [
+    "E", "F", "I", "B", "UP",
+    "PLE", "PLW1510",  # certain errors; a program run and its failure not looked at
+    "RUF012", "RUF100",  # a list shared by every object of a class; an exception to a rule that is needed no more
+    "S113", "S310", "S324", "S501", "S506",  # no time limit; unsafe addresses, hashes, certificates
+    "SIM115", "LOG", "G",
+]
+external = ["BLE001", "N802", "E402"]
 ignore = ["E501", "B905"]  # long lines are left to the formatter; zip() inputs here are sim arrays of matching length
 
-# The types of the engine (docs/testing.md, "Guardrails"): `python scripts/typecheck.py`. Read as on Linux and without
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "SIM115", "PLW1510"]
+
+# The types of the engine (docs/testing.md, "Guardrails"): `uvx mypy@1.18.2`. Read as on Linux and without
 # the libraries installed, so that every machine finds the same.
 [tool.mypy]
 files = ["src/proatc"]

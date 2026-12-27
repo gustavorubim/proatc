@@ -7,7 +7,7 @@ How to know a change is right. Written for whoever works on this next, person or
 Before opening a pull request, run all of this. It takes about two minutes.
 
 ```bash
-uvx ruff@0.17.5 format --check . && uvx ruff@0.17.5 check .
+uvx ruff@0.17.5 format --check . && uvx ruff@0.17.5 check . && uvx mypy@1.18.2
 ```
 
 ```bash
@@ -85,6 +85,36 @@ gh variable delete SKIP_MACOS_CHECKS            # have it back
 ```
 
 The "CI passed" job prints whether macOS was checked. Have it back as soon as the runners are, and re-run CI on `main` then: until that passes, nothing merged meanwhile has been tested on macOS.
+
+## Guardrails: the kind of fault, not the one fault
+
+A regression test finds one fault again. A guardrail finds the next one of its kind, in code nobody has written yet. When something has broken, write the regression test, then ask which of these should have found it, and go up the list only as far as needed:
+
+| What finds it | Where | What it is for |
+|---|---|---|
+| Types | `uvx mypy@1.18.2` (settings in `pyproject.toml`), `npm run typecheck` | Something missing taken for something there; a station with no airport; a word that is not one of those allowed; a value that a branch forgets. Every function of the engine says what it takes and gives |
+| Lint | ruff in `pyproject.toml`, `eslint.config.mjs` | What is wrong wherever it is written: "undefined" shown to the pilot, a field too short for its text, a program run and its failure not looked at |
+| Code rules | `tests/test_code_rules.py` | What is wrong in this program only: longitudes subtracted without the date line, a measured 0 taken for nothing measured, a file written in place, a clock or a database shared between threads, a pattern that a long text freezes. Each rule says why, with an example of what is wrong and what is right |
+| The contract between the window and the engine | `src/shared/protocol.ts`, `tests/protocol.json`, `tests/contract.py` | Every message made in any test of the engine is one the window's types allow. After a change to `protocol.ts`: `node scripts/protocol-schema.mjs` |
+| What holds for every reply | `tests/invariants.py` | Everything a controller says, in every test there is: no climb to a level below, no frequency a radio does not have, no runway there is not, no clearance that does not fit where the aircraft is, no silence without its reason |
+| The window, with anything the engine may send | `src/renderer/src/App.test.tsx`, `src/testing/engine.ts` | Whatever the types allow is shown without failing, each call on offer can be reached, and each thing the engine tells is on a screen or in a list that says why not |
+| The app around the window | `src/main/index.test.ts` | Permissions, links, messages from the page, and the end of the program |
+| Workflows and packages | `tests/test_build.py`, zizmor, actionlint, `scripts/audit.mjs` | What may change a release runs nobody's packages; a check that nothing waits for; a version with a known hole; the page's policy |
+| How the tests are run | `tests/conftest.py`, `ci.yml` | Nothing is written among the program's own files; each system runs the tests at another time of day |
+
+To run the ones that are not in `pytest` and `npm run check`:
+
+```bash
+uvx mypy@1.18.2
+```
+
+```bash
+uvx --from actionlint-py==1.7.12.24 actionlint && uvx zizmor@1.33.1 --offline .github/workflows
+```
+
+A line that breaks a rule and is right says so where it is, with the reason: `# allowed(longitude): both are on this side of the line`. A test that breaks a rule for replies on purpose names it: `@pytest.mark.breaks("...")`. A rule that has to be excused often is a bad rule: change it.
+
+A new rule is shown at work: a wrong example it finds and a right one it does not (`test_code_rules.py`, `test_invariants.py`). A check that finds nothing any more goes on passing, and nobody notices.
 
 ## What each layer is for
 

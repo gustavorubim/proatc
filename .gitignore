@@ -18,3 +18,4 @@ docs/plan*.md
 *.bundle
 .coverage
 requirements-audit.txt
+.mypy_cache/

@@ -12,3 +12,4 @@ uv.lock
 .ruff_cache
 docs
 vendor
+.mypy_cache

@@ -1,11 +1,12 @@
 """Shared by every test."""
 
 import os
+import sys
 import time
 
 import pytest
 
-from proatc import atis, flightlog, server
+from proatc import atis, config, flightlog, server
 from proatc.engine import Engine
 
 from . import contract, invariants
@@ -23,6 +24,30 @@ def no_secrets_of_this_computer(monkeypatch):
     """The flight log hides the OpenRouter key and the SimBrief username wherever they appear. Tests do not read
     this computer's: a test of the hiding plants placeholders of its own (tests/test_journal.py)."""
     monkeypatch.setattr(flightlog, "known_secrets", lambda: [])
+
+
+PROJECT = str(config.PROJECT_DIR.resolve()).lower()
+written_here: list[str] = []  # what a test wrote among the program's own files
+
+
+def note_a_file_written(event: str, given: tuple) -> None:
+    """A test that writes to the program's own folders (data, logs, settings) changes the next one, and at a
+    developer's computer their own settings and journals: it writes under `tmp_path`."""
+    if event != "open" or not isinstance(given[0], str) or not given[2] & (os.O_WRONLY | os.O_RDWR):
+        return
+    path = os.path.abspath(given[0]).lower()
+    if path.startswith(PROJECT + os.sep) and "cache" not in path and ".coverage" not in path:
+        written_here.append(given[0])
+
+
+sys.addaudithook(note_a_file_written)
+
+
+@pytest.fixture(autouse=True)
+def nothing_is_written_among_the_programs_own_files():
+    written_here.clear()
+    yield
+    assert not written_here, f"written outside tmp_path: {written_here}"
 
 
 def hours_on(hours: float) -> None:

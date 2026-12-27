@@ -289,7 +289,7 @@ class Session:
             # whole picture: what the log keeps with a call (`replay.snapshot`) is only the aircraft near enough to matter.
             around = self.bridge.snapshot().get("real_traffic")
             context["traffic"] = realtraffic.journal_note(self.real_traffic.status(), around)
-            broadcaster = getattr(self, "broadcaster", None)
+            broadcaster = getattr(self, "broadcaster", None)  # allowed(own attribute): none before load()
             if broadcaster is not None and self.config.atc.chatter != "off":
                 # Chatter is not written to the journal. What the real aircraft's calls were doing is: a frequency
                 # that stayed silent with real-world traffic on could not be explained from a flight's record.
@@ -436,7 +436,7 @@ class Session:
         self.second_radio = SecondRadio(
             self.bridge, second_db, self.tts,
             Player(config.audio.output_device, alongside=True, name=config.audio.output_name), self.book, config, emit,
-            clock=self.clock,
+            clock=self.clock, engine=self.engine,
         )  # fmt: skip
         self.second_radio.start()
         self.ptt = PushToTalk(config.ptt.key, on_down=self._key_down, on_up=self._key_up, hotkeys=self.hotkeys)
@@ -489,7 +489,7 @@ class Session:
         timer.start()
         khz = tuned_khz(self.bridge.snapshot()) if self.ready and self.bridge.connected else None
         call = self._speaking = Keyed(khz, getattr(self.ptt, "presses", None))
-        recorder = getattr(self, "recorder", None)
+        recorder = getattr(self, "recorder", None)  # allowed(own attribute): none before load()
         if recorder is not None:
             try:
                 recorder.start()
@@ -506,7 +506,7 @@ class Session:
         if timer is not None:
             timer.cancel()
         call, self._speaking = self._speaking, None
-        recorder = getattr(self, "recorder", None)
+        recorder = getattr(self, "recorder", None)  # allowed(own attribute): none before load()
         if recorder is not None:
             try:
                 heard = recorder.stop()
@@ -780,13 +780,13 @@ class Session:
 
     def _share_feed(self) -> None:
         """Tell the radio whether real aircraft are about: they are then the other flights on the frequency."""
-        broadcaster = getattr(self, "broadcaster", None)
+        broadcaster = getattr(self, "broadcaster", None)  # allowed(own attribute): none before load()
         if broadcaster is not None:
             broadcaster.traffic_feed = self.real_traffic
 
     def _own_callsigns(self) -> tuple[str, ...]:
         """The flight number the user flies under: the real flight of that number is not other traffic."""
-        plan = self.engine.flight.plan if getattr(self, "engine", None) else None
+        plan = self.engine.flight.plan if getattr(self, "engine", None) else None  # allowed(own attribute): none before load()
         callsign = getattr(plan, "callsign", None)
         return (callsign,) if callsign else ()
 
@@ -1272,7 +1272,7 @@ class Session:
             self.jobs.put(("after", None, None))  # then look again: something may have been said meanwhile
 
     def _keyed(self) -> bool:
-        ptt = getattr(self, "ptt", None)  # none before load()
+        ptt = getattr(self, "ptt", None)  # allowed(own attribute): none before load()
         return ptt is not None and ptt.pressed.is_set()
 
     def _wait_for_quiet(self, longest: float = 30.0) -> bool:

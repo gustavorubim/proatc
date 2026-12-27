@@ -65,7 +65,7 @@ export function advisories(report, places) {
     )
 }
 
-function sources() {
+export function sources() {
   return readdirSync(join(ROOT, 'src'), { recursive: true })
     .filter((path) => /\.tsx?$/.test(path) && !/\.test\.tsx?$/.test(path) && !path.startsWith(`testing${sep}`))
     .map((path) => readFileSync(join(ROOT, 'src', path), 'utf8'))
