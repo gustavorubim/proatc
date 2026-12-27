@@ -845,3 +845,23 @@ def test_descents_begin_earlier_into_the_contiguous_united_states_only():
     assert _descent_lead_nm("KORD") == _descent_lead_nm("KTPA") == US_DESCENT_EARLY_NM[-1][1] > 0
     assert _descent_lead_nm("CYYZ") == _descent_lead_nm("PANC") == _descent_lead_nm("EGLL") == _descent_lead_nm("") == 0
     assert _descent_lead_nm("K34") == 0  # a local code, not an ICAO one
+
+
+def test_a_check_in_at_the_cleared_level_says_that_level_not_what_the_altimeter_shows(world):
+    """Before: a hundred feet off its level, the call offered was "level flight level three six one"."""
+    _, engine, centers = world
+    west = centers.on_frequency(127500, 51.0, 0.0)
+    engine.flight.has_been_airborne, engine.flight.cleared_ft = True, 36000
+    calls = engine.suggestions(west, None, at(51.0, 0.0, feet=36100, heading=90))
+    offered = {item["label"]: item["text"] for item in calls}
+    assert offered["Check in"].endswith("level flight level three six zero")
+
+
+def test_an_aircraft_above_its_cruise_when_it_checks_in_is_not_told_to_climb_down_to_it(world):
+    """Before: at 7,000 ft with a cruise of 5,000 ft in its plan, departure said "climb altitude five thousand feet"."""
+    db, engine, _ = world
+    engine.set_plan(dataclasses.replace(PLAN, cruise_ft=5000))
+    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.cleared_ft = True, "EGXX", 3000
+    told = engine.handle(Intent("check_in"), db.station(125500, 51.0, -1.1), ISSUE, at(51.0, -1.1, feet=7000))
+    assert told.text.endswith("identified, maintain flight level zero seven zero"), told.text
+    assert told.expect == {"altitude": 7000} and engine.flight.cleared_ft == 7000

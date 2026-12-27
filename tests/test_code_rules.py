@@ -62,16 +62,39 @@ LONGITUDE = re.compile(r"(\w+_)?lon\d?|longitude")
 TURNS = ("wrap_lon", "wrapped", "sin", "cos", "radians")  # what makes a difference of longitudes, or an angle, right
 
 
+def second_of(side: ast.AST) -> str:
+    """'here' for `here[1]`: the longitude, where `here` is a place written (latitude, longitude)."""
+    if isinstance(side, ast.Subscript) and isinstance(side.slice, ast.Constant) and side.slice.value == 1:
+        return ast.unparse(side.value)
+    return ""
+
+
+def is_longitude(side: ast.AST) -> bool:
+    return bool(LONGITUDE.fullmatch(last_name(side)))
+
+
+def statement_of(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> ast.AST:
+    while not isinstance(node, ast.stmt):
+        node = parents[node]
+    return node
+
+
 def flat_longitudes(tree: ast.AST) -> Iterator[int]:
-    """`a.lon - b.lon` and `lon + x`, not turned into -180 to 180."""
+    """`a.lon - b.lon`, `b[1] - a[1]` of two places, and `lon + x`, not turned into -180 to 180."""
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     for node in ast.walk(tree):
         if not (isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub))):
             continue
         if any(isinstance(side, ast.Constant) for side in (node.left, node.right)):
             continue  # half a degree further on, or a whole turn
-        sides = [bool(LONGITUDE.fullmatch(last_name(side))) for side in (node.left, node.right)]
-        if not (all(sides) or (isinstance(node.op, ast.Add) and any(sides))):
+        sides = [is_longitude(side) for side in (node.left, node.right)]
+        places = [second_of(side) for side in (node.left, node.right)]
+        if isinstance(node.op, ast.Sub) and any(places):
+            # `b[1] - a[1]` where `b[0] - a[0]` is taken too, and `lon - a[1]`.
+            stands_by = ast.unparse(statement_of(node, parents))
+            if not (all(places) and f"{places[0]}[0] - {places[1]}[0]" in stands_by) and not any(sides):
+                continue
+        elif not (all(sides) or (isinstance(node.op, ast.Add) and any(sides))):
             continue
         around: ast.AST | None = node
         while around is not None and not isinstance(around, ast.stmt):

@@ -156,3 +156,15 @@ def test_the_app_asks_for_a_map_by_name(tmp_path, monkeypatch):
     for nothing in ("ZZZZ", "", None, ["EGXX"], "x" * 500):
         app._command({"cmd": "chart", "ident": nothing})
     assert len(seen) == 1
+
+
+def test_off_the_route_with_no_way_on_the_route_that_was_given_stays_on_the_map(tmp_path, monkeypatch):
+    """Before: with a runway still to cross, the map failed, and the window with it."""
+    _, engine, ground = ground_world(tmp_path)
+    engine.handle(Intent("request_taxi"), ground, ISSUE, taxiing(*APRON))
+    given = engine.flight.taxi_route
+    assert engine.flight.crossings == ["09R/27L"]
+    monkeypatch.setattr(engine, "_route_from", lambda airport, raw: None)  # no taxiway leads there from here
+    view = engine.taxi_map(taxiing(50.997, -1.01))  # half a mile west of the route
+    assert engine.flight.taxi_route is given and view["route"]["goal"]["label"] == "Holding point 27R"
+    assert view["route"]["hold"]["runway"] == "09R"

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 
+from proatc import answers
 from proatc.atis import compose, runways_in_use, split_runways
 from proatc.datis import RealAtis, RealRunways, notes, read, runways
 from proatc.engine import Engine
@@ -320,3 +321,17 @@ def test_a_jet_is_sent_to_the_runway_the_real_atis_tells_jets_to_expect_and_a_li
     assert engine.expected_by_atis(testville, ["1R", "1L"], jet) == "1L"
     assert engine.expected_by_atis(testville, ["1R", "1L"], light) is None
     assert engine.expected_by_atis(testville, ["26L"], jet) is None  # only one of those landing
+
+
+def test_a_jet_is_cleared_to_the_runway_the_real_atis_tells_jets_to_expect(tmp_path):
+    """Before: the runway was read and not used: a jet was given the one with the nearest threshold, and was told by the
+    centre to expect the first one landing."""
+    db, engine, _ = real_world(tmp_path, {"KXXX": [{"type": "arr", "datis": TPA.replace("EXP RY 1L", "EXP RY 1R")}]})
+    testville = db.airport("KXXX")
+    engine.real_runways(testville, REAL_WEATHER)
+    lat, lon = engine._threshold(testville, "1L")
+    jet = {**parked(lat - 0.1, lon), "aircraft_type": "A320", "on_ground": 0, **REAL_WEATHER}  # nearest to 1L
+    engine.last_raw = jet
+    active = engine.active_runways(testville, issue(SOUTH))
+    assert engine._landing_runway(testville, issue(SOUTH), jet, Intent("inbound")) == "1R"
+    assert answers.landing_runway(engine, testville, active, SOUTH) == "1R"

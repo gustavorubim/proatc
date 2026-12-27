@@ -612,7 +612,8 @@ def _unable_handoff(engine: Engine, station: AnyStation, callsign: str, hello: s
     flight.next_frequency = None
     arrival = flight.arrival
     if arrival and arrival.stage == "tower" and station.kind == "approach":
-        arrival.stage = "procedure" if arrival.via else "intercept"  # approach keeps the flight until it can go
+        # Approach keeps the flight until it can go. One cleared for the visual flies no procedure, whatever fix it was given.
+        arrival.stage = "procedure" if arrival.via and arrival.procedure else "intercept"
     if station.kind in ifr.RADAR_KINDS:
         flight.told_sector, flight.sector_ahead = None, None
         if not arrival:

@@ -80,7 +80,7 @@ def second_radio(tmp_path, state, **settings):
     bridge = FakeBridge(state)
     db = make_db(tmp_path)
     db.centers = None
-    radio = SecondRadio(bridge, db, Tts(), Speaker(), AtisBook(), config, events.append)
+    radio = SecondRadio(bridge, db, Tts(), Speaker(), AtisBook(), config, events.append, engine=None)
     return radio, bridge, events
 
 
@@ -199,3 +199,13 @@ def test_the_app_shows_and_tunes_the_second_radio(tmp_path, monkeypatch):
     app._command({"cmd": "tune", "mhz": "118.100"})
     app._command({"cmd": "tune", "mhz": "118.100", "radio": ["other"]})
     assert asked == [("120.580", True), ("118.100", False), ("118.100", False)]
+
+
+def test_the_atis_on_the_second_radio_gives_the_runways_really_in_use(tmp_path):
+    """The engine is asked for them before the ATIS is put together, or it would give another runway than the tower."""
+    radio, _, _ = second_radio(tmp_path, BOTH)
+    asked = []
+    engine = SimpleNamespace(real_runways=lambda airport, state: asked.append((airport.ident, len(radio.tts.spoken))))
+    listening = SecondRadio(radio.bridge, radio.db, radio.tts, radio.player, radio.book, radio.config, engine=engine)
+    listening.tick()
+    assert asked == [("EGGW", 0)] and len(radio.tts.spoken) == 1  # asked first, then said

@@ -206,3 +206,15 @@ def test_on_its_arrival_beyond_the_sector_circle_the_floor_is_the_arrivals_own_a
     assert 5000 <= approach_first["LOWS1A"] < 9000
     # Where the arrival's next waypoint publishes nothing, the terrain below still sets the floor.
     assert approach_first["MUTE1A"] == 9000
+
+
+def test_on_its_arrival_an_aircraft_is_let_down_to_the_arrivals_own_altitude_under_the_sector_altitude(tmp_path):
+    """Before: approach held it at the sector altitude, and it came to final 3,000 ft above the glide path."""
+    db, engine, _ = flight(tmp_path, "VIAS1A", msa={"LFXX": 5000})
+    approach = db.station(124300, 51.0, 5.0)
+    engine.flight.cleared_ft = 9000
+    engine.handle(Intent("check_in"), approach, ISSUE, at(50.95, 4.835, feet=9000, heading=3))
+    for lon, feet in ((4.95, 7000), (5.1, 7000), (5.2, 6500), (5.3, 6000)):  # along the downwind leg to Dwend
+        engine.flight.pending = None
+        engine.tick(approach, ISSUE, at(51.1, lon, feet=feet, heading=90))
+    assert engine.flight.cleared_ft == 4000  # as published at Dwend

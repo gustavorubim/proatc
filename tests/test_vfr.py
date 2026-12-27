@@ -464,3 +464,11 @@ def test_chatter_at_quiet_airfields_is_other_pilots_not_a_controller(world):
     )
     said = [chatter.exchange(db.station(119100, 60.0, 15.0), ISSUE, engine, rng, CALLSIGN) for _ in range(15)]
     assert all("cleared" not in line[1] for line in said) and any("at your discretion" in line[1] for line in said)
+
+
+def test_an_information_service_gives_its_own_runway_not_the_one_of_the_airport_before(world):
+    """Before: it read out the runway kept from the last airport, which this one does not have."""
+    db, engine = world
+    engine.flight.runway = "18"
+    said = engine.handle(Intent("request_taxi"), db.station(119100, 60.0, 15.0), ISSUE, parked(60.001, 15.0)).text
+    assert "runway two seven in use" in said and engine.flight.runway == "27"

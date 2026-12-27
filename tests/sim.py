@@ -525,7 +525,7 @@ class Rig:
         )  # fmt: skip
         session.broadcaster._rng = random.Random(seed)  # the chatter, the same on every run
         session.second_radio = SecondRadio(self.bridge, self._thread_db(), session.tts, SimPlayer(self.clock, alongside=True),
-                                           session.book, config, session.emit, clock=self.clock)  # fmt: skip
+                                           session.book, config, session.emit, clock=self.clock, engine=engine)  # fmt: skip
         session.ready = True
         self.session = session
         self.script: list[Scripted] = []

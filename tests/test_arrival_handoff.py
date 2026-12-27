@@ -321,3 +321,61 @@ def test_a_radar_controller_on_the_way_does_not_vector_the_flight_to_its_own_air
     said = engine.handle(Intent("check_in"), station, None, passing, 0.0)
     assert said.text.endswith("radar contact") and engine.flight.arrival is None  # on a real flight: an ILS to this airport
     assert engine.tick(station, None, passing) is None
+
+
+def test_after_a_diversion_a_shared_frequency_is_that_of_the_airport_diverted_to(city):
+    """Before: it still meant the airport the flight had been going to."""
+    engine = Engine(city, seed=1, procedures=lambda ident: parse_cifp([]))
+    engine.set_plan(FlightPlan("KAAA", "KBIG", [], 38000))
+    engine.flight.has_been_airborne = True
+    raw = {**at(39.05, -77.55, feet=9000, heading=180), "com1_khz": 125050}
+    metro = current_station(city, raw)[1]
+    assert metro.airport.ident == "KBIG"
+    engine.handle(Intent("request_diversion", destination="KSML"), metro, None, raw)
+    assert engine.flight.plan.destination == "KSML"
+    assert current_station(city, raw)[1].airport.ident == "KSML"  # two miles from it, nine from Metro
+
+
+def test_a_centre_gives_no_more_descents_once_it_has_handed_the_flight_to_approach(arriving):
+    db, engine, out = arriving
+    engine.flight.cleared_ft = 18000
+    east = tuned(db, EAST, out(50, 18000))
+    engine.flight.contacted.add(east.key)
+    assert "contact Eastfield Approach" in engine.tick(east, None, out(44, 18000)).text
+    engine.flight.pending = None
+    for miles in (43, 42, 40):  # the pilot is still on the centre's frequency
+        assert engine.tick(east, None, out(miles, 18000)) is None
+
+
+def test_along_a_ragged_boundary_a_flight_is_not_handed_back_to_the_centre_it_came_from(arriving):
+    db, engine, _ = arriving
+    engine.flight.plan = FlightPlan("EGXX", "ZZZZ", [], 13000)  # on past the airport, with no approach to be handed to
+    over = at(51.0, 3.75, feet=13000, heading=90, speed=230.0)
+    assert "contact Eastland" in engine.tick(tuned(db, WEST, over), None, over).text
+    engine.flight.pending = None
+    across = at(51.0, 3.85, feet=13000, heading=90, speed=230.0)
+    east = tuned(db, EAST, across)
+    engine.handle(Intent("check_in"), east, None, across)
+    engine.tick(east, None, across)
+    engine.flight.pending = None
+    back = at(51.0, 3.7, feet=13000, heading=180, speed=230.0)  # four miles inside Westland's airspace again
+    assert engine.tick(east, None, back) is None
+
+
+def test_a_corner_of_the_next_centres_airspace_is_crossed_without_a_hand_off(arriving, monkeypatch):
+    """Before: the flight was handed over and back within minutes."""
+    db, engine, _ = arriving
+    engine.flight.plan = FlightPlan("EGXX", "ZZZZ", [], 13000)
+    raw = at(51.0, 2.0, feet=13000, heading=90, speed=230.0)
+    west, east = tuned(db, WEST, raw), tuned(db, EAST, at(51.0, 4.5, feet=13000))
+
+    def corner_until(lon_end):
+        """Eastland's airspace also reaches across the track from two miles ahead, as far as this."""
+        ours = lambda lat, lon: lon < 3.8 and not 2.05 < lon < lon_end  # noqa: E731
+        monkeypatch.setattr(west.center, "contains", ours)
+        monkeypatch.setattr(engine.centers, "at", lambda lat, lon, feet=None: (west if ours(lat, lon) else east).center)
+
+    corner_until(2.8)  # 28 miles of it
+    assert engine.tick(west, None, raw) is None
+    corner_until(3.8)  # and all the way to the boundary: that is no corner
+    assert "contact Eastland Control" in engine.tick(west, None, raw).text

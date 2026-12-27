@@ -321,3 +321,15 @@ def test_another_device_can_not_download_or_remove_a_model():
     from proatc.server import PRIVATE_STATE, REMOTE_COMMANDS, SLOW_COMMANDS
 
     assert "builtin" not in REMOTE_COMMANDS and {"builtin", "model_test"} <= set(PRIVATE_STATE) and "builtin" in SLOW_COMMANDS
+
+
+def test_a_language_model_whose_program_was_taken_away_is_said_to_have_failed(models, monkeypatch):
+    """Before: with the program gone (an antivirus program takes it) the app said for ever that the model was starting."""
+    told = []
+    models.tell = lambda kind, text: told.append(text)
+    models.use(MODELS[0].key)
+    assert until(lambda: models.state == "ready")
+    monkeypatch.setattr(Builtin, "_server", lambda self: None)
+    models._process.kill()
+    assert until(lambda: models.state == "failed"), models.state
+    assert "could not be started" in models.status()["note"] and models.address() is None

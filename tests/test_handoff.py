@@ -283,3 +283,16 @@ def test_every_centre_in_the_sims_own_data_is_loaded():
         checked += len(expected)
     if checked == 0:
         pytest.skip("no atc.dat in this X-Plane")
+
+
+def test_a_hand_off_tuned_by_the_pilot_is_still_there_for_the_copilot_to_check_in_on(world, tmp_path, monkeypatch):  # noqa: F811
+    """Before: drawing the window once the new frequency was tuned forgot the hand-off, and nobody ever checked in."""
+    monkeypatch.setattr(config_module, "PROJECT_DIR", tmp_path)
+    db, engine = in_the_cruise(world)
+    engine.flight.next_frequency = "132.100"
+    session = Session(Config(), emit=lambda event: None)
+    session.bridge = FakeBridge({**at(51.0, 2.3, feet=36000, heading=90), "com1_khz": EAST, "zulu_seconds": 43200.0})
+    session.db, session.book, session.engine = db, AtisBook(), engine
+    session.stt, session.ready = SimpleNamespace(device="cpu"), True
+    assert "next_frequency" not in build_state(session, db)["flight"]  # tuned: no longer offered
+    assert engine.flight.next_frequency == "132.100"  # and not yet followed: that takes a call

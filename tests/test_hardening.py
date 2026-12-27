@@ -301,3 +301,20 @@ def test_the_optional_voice_model_is_pinned_to_the_revision_tested():
     from proatc.tts import PHONON_MODEL
 
     assert re.fullmatch(r"hf://gradium/phonon-31m-en@[0-9a-f]{40}", PHONON_MODEL)
+
+
+def test_a_wrong_code_does_not_make_the_computer_look_at_its_disk(app, monkeypatch):
+    """Before: every attempt to sign in asked the disk whether settings.json had changed."""
+    import pathlib
+
+    asked, real, here = [], pathlib.Path.stat, threading.get_ident()
+
+    def stat_of(self, **options):
+        if self.name == "settings.json" and threading.get_ident() == here:
+            asked.append(self)
+        return real(self, **options)
+
+    monkeypatch.setattr(pathlib.Path, "stat", stat_of)
+    for number in range(3):
+        assert app._allowed(f"guess-{number}", remote=True, source="192.0.2.31") is False
+    assert asked == []

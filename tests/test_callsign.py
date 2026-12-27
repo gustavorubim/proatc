@@ -6,8 +6,9 @@ import json
 import pytest
 
 from proatc import config as config_module
-from proatc import flightreview, heard, journals, realtraffic, replay, report
+from proatc import flightreview, heard, journals, realtraffic, replay, report, voice_loop
 from proatc import phraseology as say
+from proatc.atis import AtisBook
 from proatc.callsigns import Partial
 from proatc.config import Config
 from proatc.flightplan import PlanError, callsign_text, manual
@@ -15,6 +16,7 @@ from proatc.intents import Intent
 from proatc.server import REMOTE_COMMANDS, AppServer, build_state
 from proatc.xpbridge import XPBridge, describe
 from tests.test_ifr import ISSUE, world  # noqa: F401  (a fixture)
+from tests.test_radio_loop import FakeBridge, FakePlayer, FakePtt, FakeTts
 from tests.test_state_errors import PARKED, session_at
 
 
@@ -181,3 +183,23 @@ def test_a_name_is_hidden_in_a_copy_to_share_and_the_copy_still_replays():
     names = report.callsigns(events)
     assert {"CIRRUS 4GR", "Cirrus four Golf Romeo"} <= set(names) and {"CIRRUS 4GR"} <= set(journals.callsigns(events))
     assert "irrus" not in Partial(names).sub("#", "Cirrus, four golf romeo")
+
+
+def test_a_free_reply_is_given_the_callsign_the_pilot_flies_under_not_the_registration(world, tmp_path):  # noqa: F811
+    """Before: the language model was told the sim aircraft's registration, and answered the flight by it."""
+    session, db = session_at(world, PARKED)
+    session.engine.set_plan(manual("LFXX", callsign="Cirrus 4GR"))
+    raw, asked = {**PARKED, "com1_khz": 118100}, []
+
+    class Model:
+        def reply(self, transcript, context, station_key="free", **more):
+            asked.append(context)
+            return "Roger."
+
+        def remember(self, station_key, transcript, answer):
+            pass
+
+    session.engine.handle = lambda *args, **more: None  # not a standard call: left to the model
+    voice_loop._respond("how is your day", "typed", None, 0.0, Config(), FakeBridge(raw), db, AtisBook(), FakeTts(), Model(),
+                        FakePlayer(), FakePtt, engine=session.engine, emit=lambda event: None)  # fmt: skip
+    assert (asked[0]["callsign"], asked[0]["callsign_spoken"]) == ("CIRRUS 4GR", "Cirrus four Golf Romeo")

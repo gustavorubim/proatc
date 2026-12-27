@@ -196,3 +196,30 @@ def test_the_level_of_a_descend_via_is_checked_at_the_fix_it_is_for():
     assert check(3000)[0] == ["cleared below the minimum safe altitude"]
     # A level above the chart's (the approach's own altitude at the fix) is the one flown to.
     assert check(5000) == ([], [((51.0, 4.6), 10000, None), ((51.0, 4.9), 5000, None)])
+
+
+def test_an_aircraft_on_a_curved_approach_is_not_told_that_it_is_high(tmp_path, faa, monkeypatch):
+    """Before: nine miles from the runway and fourteen along the published legs, on the path those legs make, the pilot
+    was told "you appear well above the glide path"."""
+    engine, approach, _ = arrive(tmp_path)
+    legs = [(51.0, 5.62), (51.08, 5.55), (51.0, 5.46)]  # out to the north of final, and back to it
+    monkeypatch.setattr(ifr, "procedure_points", lambda *_: legs)
+    engine.flight.pending, engine.flight.arrival.via_reached = None, True
+    said = engine.tick(approach, ISSUE, at(51.005, 5.615, feet=4800, heading=330)).text
+    assert "glide path" not in said and "contact Eastfield Tower" in said
+
+
+@pytest.mark.parametrize("fix_passed", [True, False])
+def test_a_visual_approach_the_pilot_cannot_leave_approach_for_goes_on_with_approach(tmp_path, faa, fix_passed):
+    """Before: cleared via an initial fix, then for the visual, then "unable" to the tower's frequency: the engine
+    failed at every look from then on, and the pilot heard nothing more. With the fix not reached yet, approach
+    waited for the aircraft to fly to it, and never sent it to the tower."""
+    engine, approach, _ = arrive(tmp_path)
+    engine.flight.arrival.via_reached = fix_passed
+    near = at(51.0, 5.62, feet=3000, heading=270)
+    assert "cleared visual approach" in engine.handle(Intent("request_visual"), approach, ISSUE, near).text
+    stay = engine.handle(Intent("unable"), approach, ISSUE, near)
+    assert "remain this frequency" in stay.text
+    engine.flight.pending, engine.flight.handoffs_held_until = None, 0.0  # a minute later
+    said = engine.tick(approach, ISSUE, at(51.0, 5.6, feet=2700, heading=270))
+    assert said is not None and "contact Eastfield Tower" in said.text

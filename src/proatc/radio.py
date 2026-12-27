@@ -228,7 +228,8 @@ class SecondRadio(threading.Thread):
         config: Config,
         emit: Emit = console,
         clock: Clock = REAL,
-        engine: Engine | None = None,
+        *,
+        engine: Engine | None,
     ) -> None:
         super().__init__(name="second-radio", daemon=True)
         self.engine = engine

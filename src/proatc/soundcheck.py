@@ -428,7 +428,7 @@ def run_in_terminal(config: Config, state: SimState, ask_person: Callable = inpu
     tts = TextToSpeech(config.tts)
     tts.speak("Radio check.")
     player = Player(config.audio.output_device)
-    second = SecondRadio(None, None, tts, Player(config.audio.output_device, alongside=True), None, config)  # type: ignore[arg-type]  # only its player is used
+    second = SecondRadio(None, None, tts, Player(config.audio.output_device, alongside=True), None, config, engine=None)  # type: ignore[arg-type]  # only its player is used
     kit = Kit(tts, player, second, Recorder(config.audio.input_device), config, lambda: load_engines(tts, config.tts))
 
     def tell(step: int, total: int, title: str, text: str) -> None:

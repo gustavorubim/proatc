@@ -73,6 +73,7 @@ def thinned(points: list[tuple[float, float]], apart: float, closed: bool = Fals
         return list(points)
     kept = [points[0]]
     for point in points[1:-1]:
+        # allowed(longitude): a line that crosses the date line is cut there before it comes here
         if abs(point[0] - kept[-1][0]) >= apart or abs(point[1] - kept[-1][1]) >= apart:
             kept.append(point)
     kept.append(points[-1])
@@ -121,7 +122,7 @@ def parse_borders(lines: Iterable[str]) -> list[Border]:
                 d1, m1, s1, ns, d2, m2, s2, ew = match.groups()
                 lat = (int(d1) + int(m1) / 60 + float(s1) / 3600) * (1 if ns == "N" else -1)
                 lon = (int(d2) + int(m2) / 60 + float(s2) / 3600) * (1 if ew == "E" else -1)
-                if points and abs(lon - points[-1][1]) > 180:
+                if points and abs(lon - points[-1][1]) > 180:  # allowed(longitude): this is the look for the line
                     finish()  # across the date line: two lines, not one drawn round the world
                     points = []
                 points.append((lat, lon))

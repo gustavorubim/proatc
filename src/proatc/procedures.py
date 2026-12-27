@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import phraseology as say
+from .navdata import wrap_lon
 
 CIFP_DIRS = ("Custom Data/CIFP", "Resources/default data/CIFP")
 NAV_FILES = ("Custom Data/earth_nav.dat", "Resources/default data/earth_nav.dat")
@@ -412,8 +413,8 @@ class NavaidNames:
         options = self._names.get(ident, [])
         if not options:
             return None
-        nearest = min(options, key=lambda o: (o[0] - lat) ** 2 + (o[1] - lon) ** 2)
-        if abs(nearest[0] - lat) > 3.5 or abs(nearest[1] - lon) > 6:
+        nearest = min(options, key=lambda o: (o[0] - lat) ** 2 + wrap_lon(o[1] - lon) ** 2)
+        if abs(nearest[0] - lat) > 3.5 or abs(wrap_lon(nearest[1] - lon)) > 6:
             return None
         return nearest[2].title()
 

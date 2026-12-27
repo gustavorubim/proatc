@@ -109,7 +109,7 @@ def kit_on(card, monkeypatch, engines=None, voice=None):
     config = Config()
     voice = voice or TextToSpeech(Tts(), Backend("kokoro", streams=False))
     player = Player(device=3)
-    second = SecondRadio(None, None, voice, Player(device=3, alongside=True), AtisBook(), config)
+    second = SecondRadio(None, None, voice, Player(device=3, alongside=True), AtisBook(), config, engine=None)
     engines = engines if engines is not None else [("kokoro", voice), ("phonon", TextToSpeech(Tts(), Backend("phonon")))]
     return soundcheck.Kit(voice, player, second, Recorder(), config, lambda: engines, sleep=lambda seconds: None)
 
@@ -332,7 +332,7 @@ def test_the_second_radio_leaves_the_check_alone_while_it_runs():
         def stop(self):
             played.append(-1)
 
-    radio = SecondRadio(FakeBridge({}, connected=False), None, None, Quiet(), AtisBook(), Config())
+    radio = SecondRadio(FakeBridge({}, connected=False), None, None, Quiet(), AtisBook(), Config(), engine=None)
     radio.hold.set()
     radio.tick()  # with nothing to listen to it would stop the player: held, it does not touch it
     assert played == []
@@ -375,3 +375,10 @@ def test_the_terminal_check_is_refused_in_flight_and_asks_in_the_terminal(tmp_pa
     assert "[1/4] The first radio" in out and "the microphone heard something, but not you" in out
     journal = next((tmp_path / "logs" / "journal").glob("session-*.jsonl"))
     assert '"sound_check"' in journal.read_text(encoding="utf-8") and (tmp_path / "logs" / soundcheck.RESULT_FILE).exists()
+
+
+def test_the_sound_check_tries_the_other_voice_too(monkeypatch):
+    """Before: every sound check said that the other voice was not available, whether it was or not."""
+    monkeypatch.setattr("proatc.tts.Phonon", lambda threads: Backend("phonon"))  # what loading it for real would give
+    found = dict(soundcheck.load_engines(TextToSpeech(Tts(), Backend("kokoro", streams=False)), Tts()))
+    assert found["phonon"].engine_name == "phonon"

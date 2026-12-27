@@ -1,5 +1,6 @@
 """Radio calls on keys and joystick buttons: what is pressed, how it is recorded, and what goes out."""
 
+import os
 import random
 import re
 import sys
@@ -746,3 +747,16 @@ def test_the_window_shows_the_keys_and_tells_when_something_is_typed(session, tm
         assert until(lambda: not app.session.hotkeys.typing)  # the window closed with the cursor in a field
     finally:
         server.shutdown()
+
+
+def test_reading_joysticks_does_not_keep_the_engine_from_ending_with_the_window(monkeypatch):
+    """Before: on Linux the joystick library took the signal that ends the engine, which ran on after the window had
+    closed. The library is told not to, before it is first loaded."""
+    import runpy
+
+    from proatc import joystick
+
+    monkeypatch.setenv("SDL_NO_SIGNAL_HANDLERS", "0")  # what is there now is put back after the test
+    monkeypatch.delenv("SDL_NO_SIGNAL_HANDLERS")
+    runpy.run_path(joystick.__file__)
+    assert os.environ.get("SDL_NO_SIGNAL_HANDLERS") == "1"

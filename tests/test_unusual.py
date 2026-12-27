@@ -397,3 +397,23 @@ def test_a_call_not_yet_said_is_said_when_the_other_controller_on_the_frequency_
     elsewhere = world.db.station(124300, 51.0, 5.35)
     assert radio._still_to_say(elsewhere) is None and radio._unsaid  # another frequency: kept for when it is tuned again
     assert radio._still_to_say(dataclasses.replace(elsewhere, khz=127500)) is reply
+
+
+def test_no_low_altitude_alert_from_approach_while_an_aircraft_goes_around(en_route):
+    """Before: approach, called while the aircraft was still sinking, said "low altitude alert"."""
+    world = en_route()
+    approach, tower = on_final_with_the_tower(world)
+    low = {**at(51.0, 5.385, feet=400, heading=270), "vs_fpm": -700.0}
+    assert "go around" in world.hears(tower, with_traffic(low, ON_THE_EAST_RUNWAY))
+    world.flight.contacted.add(approach.key)
+    still_sinking = {**at(51.0, 5.38, feet=350, heading=270), "vs_fpm": -600.0}
+    assert "low altitude" not in world.hears(approach, still_sinking, seconds=2)
+
+
+def test_a_beacons_name_cut_short_in_the_data_is_not_said_with_half_a_bracket(tmp_path):
+    """Before: "Green Hill (Westf". The sim's file cuts long names."""
+    folder = tmp_path / "Resources" / "default data"
+    folder.mkdir(parents=True)
+    row = "3 51.000000 1.000000 1880 11080 130 -7.0 GHL ENRT ZZ GREEN HILL (WESTF"
+    (folder / "earth_nav.dat").write_text(f"I\n1150 Version\n\n{row}\n99\n", encoding="utf-8")
+    assert NavaidNames(tmp_path).name("GHL", 51.0, 1.0) == "Green Hill"

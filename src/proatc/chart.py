@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
-from .navdata import Airport, latlon
+from .navdata import Airport, latlon, wrap_lon
 from .taxi import TaxiNetwork
 
 if TYPE_CHECKING:
@@ -25,7 +25,7 @@ Point = tuple[float, float]
 
 def project(origin: Point, lat: float, lon: float) -> Point:
     """(metres east, metres north) of `origin`."""
-    east = (lon - origin[1]) * math.cos(math.radians(origin[0])) * 111_320
+    east = wrap_lon(lon - origin[1]) * math.cos(math.radians(origin[0])) * 111_320
     north = (lat - origin[0]) * 110_574
     return round(east, 1), round(north, 1)
 
@@ -158,6 +158,7 @@ def split_route(path: list[Point], position: Point, hold_index: int | None) -> t
         length = math.dist(a, b)
         if length >= need:
             part = need / length if length else 0.0
+            # allowed(longitude): metres on the drawing
             stop = (round(b[0] + (a[0] - b[0]) * part, 1), round(b[1] + (a[1] - b[1]) * part, 1))
             return [*rest[:k], stop], [stop, *rest[k:]], stop
         need -= length
