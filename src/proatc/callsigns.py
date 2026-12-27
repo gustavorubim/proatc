@@ -56,7 +56,7 @@ class Partial:
     """Finds what was said of any of these callsigns: its flight number, its airline's name, two or more of its
     letters in order."""
 
-    def __init__(self, names: list[str]):
+    def __init__(self, names: list[str]) -> None:
         self.whole, self.airlines, self.numbers = set(), set(), set()
         for name in names:
             named = say.name_and_number(name)

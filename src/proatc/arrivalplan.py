@@ -64,7 +64,7 @@ class Plan:
         }
 
 
-def miles(legs) -> float:
+def miles(legs: tuple) -> float:
     """The miles of these legs. Added up one after another: `sum` rounds differently from one version of Python
     to another, and a replay must give the same miles."""
     total = 0.0
@@ -73,7 +73,7 @@ def miles(legs) -> float:
     return total
 
 
-def track(points) -> tuple[Leg, ...]:
+def track(points: list) -> tuple[Leg, ...]:
     """The legs of a track through these points: an arrival (STAR), or what is left of one."""
     return tuple(Leg("arrival", a, b, distance_nm(*a, *b)) for a, b in itertools.pairwise(points))
 

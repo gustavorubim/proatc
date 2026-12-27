@@ -25,7 +25,7 @@ STEPS: dict[str, int] = {
 class Startup:
     """Sends `{"type": "loading", "percent": n}` each time the whole percentage grows. It never goes back."""
 
-    def __init__(self, emit: Callable[[dict], None], steps: dict[str, int] = STEPS):
+    def __init__(self, emit: Callable[[dict], None], steps: dict[str, int] = STEPS) -> None:
         self.emit, self.steps = emit, steps
         self.total = sum(steps.values())
         self._lock = threading.Lock()

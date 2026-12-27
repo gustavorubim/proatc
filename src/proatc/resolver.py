@@ -23,9 +23,18 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .intents import FIELDS, INTENTS, Intent, in_words, parse_json
 from .llm import LlmError
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from .atis import Issue
+    from .centers import AnyStation
+    from .engine import Engine
+    from .simstate import SimState
 
 CONVERSATION = 12  # the last few exchanges on this frequency
 CALLS_SHOWN = 24
@@ -88,7 +97,7 @@ class Reading:
 UNCLEAR = Reading("unclear")
 
 
-def situation(engine, station, issue, raw: dict, history: list[dict]) -> dict:
+def situation(engine: Engine, station: AnyStation, issue: Issue | None, raw: SimState, history: list[dict]) -> dict:
     """What a controller would have in mind when the call came: everything the second reading may use."""
     from . import questions
 
@@ -133,7 +142,7 @@ def brief(about: dict) -> str:
     return "Flight situation (for context only): " + "\n".join(lines)
 
 
-def read(controller, about: dict, transcript: str) -> Reading:
+def read(controller: Any, about: dict, transcript: str) -> Reading:
     """The second reading. Anything the model gets wrong in form (no JSON, an unknown intent, a call with no
     meaning) is "unclear": the caller then answers as it did before there was a second reading."""
     user = f"Situation: {json.dumps(about, default=str)}\nPilot transmission: {transcript}"

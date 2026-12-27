@@ -19,6 +19,7 @@ import time
 import traceback
 from collections import Counter
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from . import chatter, restrictions, vfr
 from .airspace import open_airspace
@@ -33,6 +34,13 @@ from .navfix import open_navfix
 from .procedures import NavaidNames, choose_approach, route_fixes, spoken_name
 from .taxi import assign_stand, route_to_point, route_to_runway
 from .weather import Cloud, Weather
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
+
+    from .engine import Reply
+    from .navdata import Airport
 
 WINDS = (0, 90, 180, 270)
 # What a controller's sentence must never contain: a value that was not filled in, or broken joins.
@@ -70,7 +78,7 @@ def pick_airports(db: AirportDB, count: int, seed: int = 1) -> list[str]:
     return big + rest[: count - len(big)]
 
 
-def _raw(airport, north_nm: float, east_nm: float, feet: float, heading: float, ground: bool = False) -> dict:
+def _raw(airport: Airport, north_nm: float, east_nm: float, feet: float, heading: float, ground: bool = False) -> dict:
     lat = airport.lat + north_nm / 60
     lon = airport.lon + east_nm / (60 * max(math.cos(math.radians(airport.lat)), 0.05))
     return {
@@ -81,7 +89,7 @@ def _raw(airport, north_nm: float, east_nm: float, feet: float, heading: float, 
     }  # fmt: skip
 
 
-def sweep(db: AirportDB, idents: list[str], progress=None) -> Report:
+def sweep(db: AirportDB, idents: list[str], progress: Any = None) -> Report:
     report = Report()
     root = db.xplane_root
     shared = {
@@ -90,7 +98,7 @@ def sweep(db: AirportDB, idents: list[str], progress=None) -> Report:
     }  # fmt: skip
     started = time.perf_counter()
 
-    def check(ident: str, name: str, action) -> object:
+    def check(ident: str, name: str, action: Callable) -> object:
         report.checks[name] += 1
         try:
             return action()
@@ -98,7 +106,7 @@ def sweep(db: AirportDB, idents: list[str], progress=None) -> Report:
             report.failures.append((ident, name, traceback.format_exc(limit=4).strip()))
             return None
 
-    def said(ident: str, name: str, reply) -> None:
+    def said(ident: str, name: str, reply: Reply | None) -> None:
         text = getattr(reply, "text", reply) or ""
         if text and BAD_TEXT.search(text):
             report.failures.append((ident, name, f"reads wrong: {text}"))

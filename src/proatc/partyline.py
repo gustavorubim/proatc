@@ -30,12 +30,22 @@ import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from . import phraseology as say
 from . import realrunways
 from .atis import split_runways, uses_faa_style
 from .navdata import bearing, distance_nm
 from .realtraffic import move, plain
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .atis import Issue
+    from .centers import AnyStation
+    from .engine import Engine
+    from .navdata import Airport
+    from .simstate import SimState
 
 FRESH_S = 45.0  # a call that has waited longer than this is no longer what the map shows: dropped
 AGAIN_S = 40.0  # between two calls to the same aircraft
@@ -115,7 +125,7 @@ class Call:
 class _Craft:
     """A real aircraft as the feed's snapshot lists it, shaped as `realrunways.uses` reads one."""
 
-    def __init__(self, entry: dict):
+    def __init__(self, entry: dict) -> None:
         self.hex, self.lat, self.lon = entry["id"], entry["lat"], entry["lon"]
         self.on_ground, self.track = bool(entry["on_ground"]), entry.get("heading_true")
         self.baro_ft, self.geom_ft = entry.get("altitude_ft"), None
@@ -152,7 +162,7 @@ def _level(feet: float, faa: bool) -> str:
 class PartyLine:
     """The real aircraft on the tuned frequency: what each is seen to do, and the calls that explain it."""
 
-    def __init__(self, clock=time.monotonic, rng: random.Random | None = None):
+    def __init__(self, clock: Callable = time.monotonic, rng: random.Random | None = None) -> None:
         self._clock = clock
         self._rng = rng  # which of the usual ways an instruction is put; None: always the first
         self._heard: dict[str, Heard] = {}
@@ -175,7 +185,7 @@ class PartyLine:
 
     # ---- for the radio ----------------------------------------------------------
 
-    def listen(self, station, issue, engine, raw: dict, own_callsign: str = "") -> None:
+    def listen(self, station: AnyStation, issue: Issue | None, engine: Engine, raw: SimState, own_callsign: str = "") -> None:
         """Look at the real aircraft now, and queue what the tuned station would just have said to each."""
         now = self._clock()
         tuned = station.key != self._station
@@ -237,7 +247,7 @@ class PartyLine:
 
     # ---- inside -------------------------------------------------------------------
 
-    def _queue(self, ident, name, key, said, answered, heard: Heard, now: float, quiet: bool) -> bool:
+    def _queue(self, ident: str, name: str, key: str, said: str, answered: str, heard: Heard, now: float, quiet: bool) -> bool:
         """True when the call was made, or had been before this frequency was tuned."""
         if key in WAITS and not quiet and now - heard.spoke_at < AGAIN_S:
             return False  # it is still talking to it: the hand-off is made a little later, not left out
@@ -266,7 +276,9 @@ class PartyLine:
 class _Scene:
     """One look at the aircraft from one station: what is the same for every aircraft in it."""
 
-    def __init__(self, station, issue, engine, raw: dict, rng: random.Random | None = None):
+    def __init__(
+        self, station: AnyStation, issue: Issue | None, engine: Engine, raw: SimState, rng: random.Random | None = None
+    ) -> None:
         self._rng = rng
         self.station, self.issue, self.engine, self.raw = station, issue, engine, raw
         self.kind = station.kind
@@ -343,7 +355,9 @@ class _Scene:
             (f"{callsign} now on {on}", f"over to {callsign} on {on}"),
         )
 
-    def _station_to(self, key: str, kind: str, airport=None, bearing_from: float | None = None) -> list[tuple[str, str, str]]:
+    def _station_to(
+        self, key: str, kind: str, airport: Airport | None = None, bearing_from: float | None = None
+    ) -> list[tuple[str, str, str]]:
         """The hand-off to this kind of station of the airport, when it has one on another frequency."""
         target = self.engine.db.station_of(airport or self.airport, kind, bearing_from)
         return [self._to(key, target.callsign, target.khz)] if target and target.khz != self.station.khz else []
@@ -390,7 +404,7 @@ class _Scene:
         nearest = self.engine.db.with_runway(craft.lat, craft.lon, TOWER_NM + 2, MAIN_RUNWAY_M[-1], limit=1)
         return not nearest or nearest[0][1].ident == airport.ident  # and not to the next airport over
 
-    def _points_at(self, craft: _Craft, airport) -> bool:
+    def _points_at(self, craft: _Craft, airport: Airport) -> bool:
         return (
             craft.track is not None and _off(bearing(craft.lat, craft.lon, airport.lat, airport.lon), craft.track) <= TOWARDS_DEG
         )

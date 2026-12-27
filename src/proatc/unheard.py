@@ -10,6 +10,12 @@ the decision stands again only if that call left it open. Otherwise the controll
 from __future__ import annotations
 
 from copy import copy
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from .engine import Flight
 
 # What deciding an instruction may change in a flight. Not what was seen of the aircraft in the same look: that stands.
 DECIDED = (
@@ -25,11 +31,11 @@ DECIDED = (
 )  # fmt: skip
 
 
-def _copied(value):
+def _copied(value: Any) -> Any:
     return copy(value) if isinstance(value, (dict, list, set)) else value
 
 
-def decided(flight) -> dict:
+def decided(flight: Flight) -> dict:
     """What has been decided for this flight, as it stands."""
     arrival = flight.arrival
     return {
@@ -39,7 +45,7 @@ def decided(flight) -> dict:
     }
 
 
-def change(flight, now: dict, then: dict) -> None:
+def change(flight: Flight, now: dict, then: dict) -> None:
     """Make what is as in `now` as it is in `then`. What has changed since `now` is left as it has become."""
     for name in DECIDED:
         if _same(getattr(flight, name), now["flight"][name]):
@@ -53,7 +59,7 @@ def change(flight, now: dict, then: dict) -> None:
                 setattr(item, name, before[name])
 
 
-def _same(one, other) -> bool:
+def _same(one: Any, other: Any) -> bool:
     if isinstance(one, (dict, list, set, str, int, float, bool, tuple)) or one is None:
         return one == other
     return one is other
@@ -62,13 +68,13 @@ def _same(one, other) -> bool:
 class Unheard:
     """One such instruction: the flight before it was decided, and after."""
 
-    def __init__(self, before: dict, flight):
+    def __init__(self, before: dict, flight: Flight) -> None:
         self.before, self.after = before, decided(flight)
 
-    def take_back(self, flight) -> None:
+    def take_back(self, flight: Flight) -> None:
         change(flight, self.after, self.before)
 
-    def put_back(self, flight) -> bool:
+    def put_back(self, flight: Flight) -> bool:
         """Whether it still stands: no other instruction has been given meanwhile, and none was read back."""
         if flight.pending is not self.before["flight"]["pending"]:
             return False

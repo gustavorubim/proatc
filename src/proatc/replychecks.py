@@ -13,9 +13,20 @@ the controller's words with where the aircraft is and with what the engine has c
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from . import phraseology as say
 from .radio import who_answers
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .atis import Issue
+    from .centers import AnyStation
+    from .engine import Engine, Reply
+    from .intents import Intent
+    from .navdata import Station
+    from .simstate import SimState
 
 DIGIT = "(?:zero|one|two|three|four|five|six|seven|eight|niner)"
 FREQUENCY = rf"({DIGIT}(?: {DIGIT})* decimal {DIGIT}(?: {DIGIT})*)"
@@ -44,17 +55,17 @@ class ReplyWatch:
     """Between the simulated pilot and the engine. `problem(kind, detail)` is told what was wrong; `airport()` gives
     the airport the aircraft is really at (its origin until it has flown, its destination from then on)."""
 
-    def __init__(self, engine, problem, airport):
+    def __init__(self, engine: Engine, problem: Callable, airport: Callable) -> None:
         self.engine, self.problem, self.airport = engine, problem, airport
         self.unasked: list[tuple[float, str, str]] = []  # (when, station, words) of what a controller said by itself
 
-    def tick(self, station, issue, raw: dict):
+    def tick(self, station: AnyStation, issue: Issue | None, raw: SimState) -> Reply | None:
         return self._watched(station, raw, lambda: self.engine.tick(station, issue, raw), asked=False)
 
-    def handle(self, intent, station, issue, raw: dict):
+    def handle(self, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState) -> Reply:
         return self._watched(station, raw, lambda: self.engine.handle(intent, station, issue, raw, 0.0), asked=True)
 
-    def _watched(self, station, raw: dict, call, asked: bool):
+    def _watched(self, station: AnyStation, raw: SimState, call: Callable, asked: bool) -> Reply | None:
         flight = self.engine.flight
         squawk, level = flight.squawk, flight.cleared_ft
         reply = call()
@@ -79,7 +90,7 @@ class ReplyWatch:
             self._repeated(station, text)
         return reply
 
-    def _changed(self, kind: str, before, after, text: str, words: list[str]) -> None:
+    def _changed(self, kind: str, before: int | None, after: int | str, text: str, words: list[str]) -> None:
         if after is None or not any(said and said in text for said in words):
             self.problem(kind, f"from {before} to {after}: {text or '(nothing said)'}")
 
@@ -88,7 +99,7 @@ class ReplyWatch:
         """The ways a level may be said, above and below the transition altitude."""
         return [] if feet is None else [say.altitude(feet), f"flight level {say.digits(f'{round(feet / 100):03d}')}"]
 
-    def _on_the_ground(self, station, raw: dict, text: str) -> None:
+    def _on_the_ground(self, station: Station, raw: SimState, text: str) -> None:
         engine, airport, flight = self.engine, self.airport(), self.engine.flight
         ends = {say.runway(end): end for runway in airport.runways for end in (runway.end1, runway.end2)}
         for named in RUNWAY.findall(text):
@@ -116,10 +127,10 @@ class ReplyWatch:
                 who = answering.callsign if answering else "nobody"
                 self.problem("a frequency given is not answered by that controller", f"{who} answers: {text}")
 
-    def answering(self, raw: dict, khz: int):
+    def answering(self, raw: SimState, khz: int) -> Station | None:
         return who_answers(self.engine.db, khz, raw)
 
-    def _repeated(self, station, text: str) -> None:
+    def _repeated(self, station: AnyStation, text: str) -> None:
         now = self.engine.now()
         letter = NEW_ATIS.search(text) is not None
         words = "new ATIS letter" if letter else text

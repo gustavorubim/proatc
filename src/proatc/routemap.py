@@ -14,10 +14,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+from typing import TYPE_CHECKING
 
 from . import restrictions
 from .navdata import bearing, distance_nm
 from .procedures import choose_sid, choose_star, route_fixes
+
+if TYPE_CHECKING:
+    from .engine import Engine
+    from .navdata import Airport
+    from .restrictions import LegGap
+    from .simstate import SimState
 
 LEGS_AHEAD = 3  # the leg being flown is looked for among this many, from the one last flown
 SOONER_NM = 0.05  # the next leg is the one being flown once it is this much nearer than the one before it
@@ -42,7 +49,7 @@ def _joined(path: list[Point], part: list[Point]) -> list[Point]:
     return [*path, *part]
 
 
-def _sid(engine, origin, fixes: list[str]) -> list:
+def _sid(engine: Engine, origin: Airport | None, fixes: list[str]) -> list:
     """The departure's waypoints: as cleared, or before the clearance as the plan files it."""
     flight, plan = engine.flight, engine.flight.plan
     if flight.sid_constraints is not None:  # the clearance has been given, with a SID or without one
@@ -54,7 +61,7 @@ def _sid(engine, origin, fixes: list[str]) -> list:
     return restrictions.named_path(engine, sid, "SID", origin, runway or NO_RUNWAY, fixes) if sid else []
 
 
-def _star(engine, destination, fixes: list[str]) -> list:
+def _star(engine: Engine, destination: Airport, fixes: list[str]) -> list:
     """The arrival's waypoints: the ones the centre descends the flight along, or will."""
     flight, plan = engine.flight, engine.flight.plan
     if flight.constraints is not None:  # looked up already (ifr._star)
@@ -63,7 +70,7 @@ def _star(engine, destination, fixes: list[str]) -> list:
     return restrictions.named_path(engine, star, "STAR", destination, plan.arrival_runway, fixes) if star else []
 
 
-def _approach(engine, destination) -> list[Point]:
+def _approach(engine: Engine, destination: Airport) -> list[Point]:
     """The approach an approach controller has given: its legs from the initial fix it was cleared via, or its
     final segment when it is flown on vectors, and the runway."""
     from .ifr import procedure_fixes
@@ -75,7 +82,7 @@ def _approach(engine, destination) -> list[Point]:
     return [*((name, lat, lon, APPROACH) for name, lat, lon in legs), (f"RW{arrival.flown}", *arrival.threshold, RUNWAY)]
 
 
-def route_points(engine, raw: dict) -> list[Point]:
+def route_points(engine: Engine, raw: SimState) -> list[Point]:
     """The whole route in the order it is flown; empty without a plan. With a destination and no route, the
     departure airport and the destination. Called with the engine's lock held."""
     flight, plan = engine.flight, engine.flight.plan
@@ -118,7 +125,7 @@ def route_id(points: list[Point]) -> str:
     return hashlib.sha256(json.dumps(points).encode()).hexdigest()[:12]
 
 
-def _leg(points: list[Point], lat: float, lon: float, last: int | None, heading: float | None = None):
+def _leg(points: list[Point], lat: float, lon: float, last: int | None, heading: float | None = None) -> LegGap:
     """The leg the aircraft is flying. From the one it was last on, the legs are taken in order: the next one once
     the aircraft is abeam the end of this one, or nearer to the next (a turn begun before the waypoint), so that a
     route that turns back over itself is followed out and then back. The nearest leg of all is taken instead when
@@ -131,7 +138,7 @@ def _leg(points: list[Point], lat: float, lon: float, last: int | None, heading:
     nearest = min(leg.away_nm for leg in gaps)
     near = [leg for leg in gaps if leg.away_nm <= nearest + AS_NEAR_NM]
 
-    def off(leg) -> float:
+    def off(leg: LegGap) -> float:
         """How far from the leg's direction the aircraft is pointing; nothing when that is not known."""
         if heading is None:
             return 0.0
@@ -164,12 +171,12 @@ def _distance(miles: float) -> float:
 class RouteMap:
     """The route for one session's map: the points last worked out, and which leg the aircraft was last on."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.id = ""
         self.points: list[Point] = []
         self.leg: int | None = None
 
-    def _read(self, engine, raw: dict) -> None:
+    def _read(self, engine: Engine, raw: SimState) -> None:
         points = route_points(engine, raw)
         ident = route_id(points) if points else ""
         if ident != self.id:
@@ -184,7 +191,7 @@ class RouteMap:
                 leg = places[was[1][:3]] - 1
             self.id, self.points, self.leg = ident, points, leg
 
-    def progress(self, engine, raw: dict) -> dict | None:
+    def progress(self, engine: Engine, raw: SimState) -> dict | None:
         """What changes as the flight goes on: the waypoint being flown to, how far it is, and how far to which
         side of the track the aircraft is. None without a plan."""
         with engine.lock:
@@ -226,7 +233,7 @@ class RouteMap:
             view["side"] = ("right" if leg.right else "left") if view["off_nm"] >= 0.1 else ""
         return view
 
-    def message(self, engine, raw: dict) -> dict:
+    def message(self, engine: Engine, raw: SimState) -> dict:
         """The points, for the window that asked. Each is [name, latitude, longitude, kind]."""
         with engine.lock:
             self._read(engine, raw)

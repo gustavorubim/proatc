@@ -8,9 +8,17 @@ to be on the way, and the route goes on from there to the destination. Functions
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from . import phraseology as say
 from .navdata import bearing, distance_nm
+
+if TYPE_CHECKING:
+    from .centers import AnyStation
+    from .engine import Engine, Reply
+    from .intents import Intent
+    from .navdata import Airport
+    from .simstate import SimState
 
 NEAR_NM = 400  # a waypoint farther from the aircraft than this is another one of the same name, or a misheard one
 DETOUR = 1.5  # a route may be this many times the straight line to the destination,
@@ -22,12 +30,12 @@ ARRIVAL_DETOUR = 1.3  # an arrival is given when the way along it is not longer 
 ARRIVAL_TURN_DEG = 70  # and begins ahead of the aircraft on its way there
 
 
-def _destination(engine):
+def _destination(engine: Engine) -> Airport:
     plan = engine.flight.plan
     return engine.db.airport(plan.destination) if plan and plan.destination else None
 
 
-def take(engine, points: list[tuple[str, float, float]], keep_arrival: bool) -> None:
+def take(engine: Engine, points: list[tuple[str, float, float]], keep_arrival: bool) -> None:
     """The flight's route from here on is these waypoints. What was worked out for the old one is forgotten: the
     track that is watched, and the arrival when the route no longer ends where it did."""
     flight = engine.flight
@@ -42,7 +50,7 @@ def take(engine, points: list[tuple[str, float, float]], keep_arrival: bool) -> 
         flight.star_path, flight.star_fixes, flight.via_arrival = [], [], False
 
 
-def _ahead(engine, raw) -> list[tuple[str, float, float]]:
+def _ahead(engine: Engine, raw: SimState) -> list[tuple[str, float, float]]:
     """The waypoints of the route still in front of the aircraft."""
     from .airways import next_point
 
@@ -55,7 +63,7 @@ def _length(track: list[tuple[float, float]]) -> float:
     return sum(distance_nm(*a, *b) for a, b in zip(track, track[1:], strict=False))
 
 
-def _too_far(raw, points, landing) -> bool:
+def _too_far(raw: SimState, points: list, landing: Airport | None) -> bool:
     if landing is None:
         return False
     here, end = (raw["lat"], raw["lon"]), (landing.lat, landing.lon)
@@ -66,7 +74,7 @@ def _spelled(token: str) -> str:
     return " ".join(say.PHONETIC[c] for c in token if c in say.PHONETIC)
 
 
-def direct(engine, intent, station, raw, callsign: str):
+def direct(engine: Engine, intent: Intent, station: AnyStation, raw: SimState, callsign: str) -> Reply | None:
     """'Request direct TOBAK', which the filed route does not pass: direct there, and back to the route beyond it.
     None for a waypoint the navigation data does not have near here: a name misheard, most likely."""
     from . import ifr
@@ -97,7 +105,7 @@ def direct(engine, intent, station, raw, callsign: str):
     return ifr._reply(engine, f"{callsign}, {'proceed' if ifr._faa(station) else 'route'} direct {word}{then}")
 
 
-def new_route(engine, intent, station, raw, callsign: str, lead: str):
+def new_route(engine: Engine, intent: Intent, station: AnyStation, raw: SimState, callsign: str, lead: str) -> Reply | None:
     """'Request reroute via BIBAX, J45, ROMOK': cleared as asked when every name is known and it leads to the
     destination, joining the filed route again where the two meet; else what was wrong with it."""
     from . import ifr
@@ -134,7 +142,7 @@ def new_route(engine, intent, station, raw, callsign: str, lead: str):
     return ifr._reply(engine, f"{callsign}, {lead}cleared to {landing.spoken_name} via {', '.join(names)}, {end}")
 
 
-def _gets_down(feet, here, at, placed) -> bool:
+def _gets_down(feet: float, here: tuple[float, float], at: tuple[float, float], placed: list) -> bool:
     """Whether an aircraft at `feet` can be as low as each waypoint of an arrival wants it by the time it is there."""
     miles, last = distance_nm(*here, *at), at
     for leg, where in placed:
@@ -144,7 +152,7 @@ def _gets_down(feet, here, at, placed) -> bool:
     return True
 
 
-def way_in(engine, raw, target):
+def way_in(engine: Engine, raw: SimState, target: Airport) -> tuple | None:
     """(arrival, its first waypoint as (name, lat, lon)) for a flight diverting to `target`: the one that begins ahead
     and costs the fewest miles. None for an airport too near, or one no arrival leads to from here."""
     if not engine.navfix or "lat" not in raw:

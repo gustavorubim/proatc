@@ -8,8 +8,12 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, fields
+from typing import TYPE_CHECKING
 
 from .emergency import NATURES, said
+
+if TYPE_CHECKING:
+    from typing import Any
 
 INTENTS = {
     "radio_check": "radio check or test call",
@@ -300,7 +304,7 @@ def parse_json(text: str) -> Intent:
 
 
 class IntentParser:
-    def __init__(self, controller):
+    def __init__(self, controller: Any) -> None:
         self.controller = controller  # reuses the OpenRouter client, retries and fallback models
 
     def parse(self, transcript: str, last_instruction: str = "", known: list[str] | None = None, situation: str = "") -> Intent:

@@ -15,6 +15,10 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # IOHIDCheckAccess (IOKit, macOS 10.15 and newer): may this program listen to keyboard events?
 IOKIT = "/System/Library/Frameworks/IOKit.framework/IOKit"
@@ -50,12 +54,14 @@ def input_monitoring() -> str:
     return ACCESS.get(int(check(LISTEN_EVENT)), "unknown")
 
 
-def on_wayland(env=None) -> bool:
+def on_wayland(env: dict | None = None) -> bool:
     env = os.environ if env is None else env
     return env.get("XDG_SESSION_TYPE", "").lower() == "wayland" or bool(env.get("WAYLAND_DISPLAY"))
 
 
-def keyboard(listening: bool | None, system: str | None = None, env=None, access=input_monitoring) -> dict:
+def keyboard(
+    listening: bool | None, system: str | None = None, env: dict | None = None, access: Callable = input_monitoring
+) -> dict:
     """Whether the push-to-talk key can be heard while X-Plane has the focus.
 
     `listening` is whether the app's key listener is running (None when there is none, as from the terminal).
@@ -103,7 +109,7 @@ def sound_library_fix(system: str) -> str:
     return "Reinstall Pro ATC: the sound library comes with it."
 
 
-def sound(system: str | None = None, load=None) -> list[dict]:
+def sound(system: str | None = None, load: Callable | None = None) -> list[dict]:
     """The sound library, and whether there is something to play on and something to record from."""
     system = system or sys.platform
     try:
@@ -141,8 +147,8 @@ def sound(system: str | None = None, load=None) -> list[dict]:
     ]  # fmt: skip
 
 
-def this_computer(listening: bool | None = None, system: str | None = None, env=None, access=input_monitoring,
-                  load=None) -> list[dict]:  # fmt: skip
+def this_computer(listening: bool | None = None, system: str | None = None, env: dict | None=None, access: Callable=input_monitoring,
+                  load: Callable | None=None) -> list[dict]:  # fmt: skip
     """Every check, in the order the settings show them."""
     return [*sound(system, load), keyboard(listening, system, env, access)]
 

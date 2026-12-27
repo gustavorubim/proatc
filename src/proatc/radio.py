@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import threading
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -18,11 +19,23 @@ from .vfr import service as vfr_service
 from .weather import Weather, from_snapshot
 from .xpbridge import magnetic_variation, other_radio, tuned_khz
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from typing import Any
+
+    from .audio_io import Player
+    from .centers import AnyStation
+    from .config import Config, Radio
+    from .engine import Engine, Reply
+    from .navdata import Airport
+    from .soundcheck import Timed
+    from .tts import TextToSpeech
+
 
 class SimClock:
     """Seconds of simulated flight: it stops while the sim is paused, so a hold or a reminder does not run out."""
 
-    def __init__(self, clock: Clock = REAL):
+    def __init__(self, clock: Clock = REAL) -> None:
         self.running = True
         self._time = clock
         self._total = 0.0
@@ -76,7 +89,7 @@ def who_answers(db: AirportDB, khz: int, state: dict) -> Station | None:
                 memory[khz] = kept
 
 
-def observe(db: AirportDB, airport, state: dict) -> Weather | None:
+def observe(db: AirportDB, airport: Airport, state: dict) -> Weather | None:
     """The airport's weather: its own METAR while the sim is on real weather, else the sim's weather at the aircraft."""
     metars = getattr(db, "metars", None)
     if metars is not None and state.get("wx_source") == 1:
@@ -86,11 +99,11 @@ def observe(db: AirportDB, airport, state: dict) -> Weather | None:
     return from_snapshot(state, airport.elev_ft)
 
 
-def prime(pieces):
+def prime(pieces: tuple) -> Iterator:
     """Wait for the first piece of sound, then give all of them: what follows starts playing at once."""
     first = next(pieces, None)
 
-    def all_of_them():
+    def all_of_them() -> Iterator:
         try:
             if first is not None:
                 yield first
@@ -103,7 +116,15 @@ def prime(pieces):
     return all_of_them()
 
 
-def transmit(tts, player, text: str, voice: dict, radio, on_sound=None, go=None) -> int | None:
+def transmit(
+    tts: TextToSpeech | Timed,
+    player: Player,
+    text: str,
+    voice: dict,
+    radio: Radio,
+    on_sound: Callable | None = None,
+    go: Callable | None = None,
+) -> int | None:
     """Say `text` on the frequency. With a voice engine that gives sound in pieces, it is played as it is made:
     the controller starts speaking before the sentence is finished. Returns the player's ticket.
 
@@ -130,7 +151,7 @@ def transmit(tts, player, text: str, voice: dict, radio, on_sound=None, go=None)
     return player.play(samples, rate)
 
 
-def station_voice(tts, station) -> dict:
+def station_voice(tts: Any, station: AnyStation | None) -> dict:
     """The arguments for `tts.speak` that give this station its own voice."""
     pick = getattr(tts, "for_station", None)
     if station is None or pick is None:
@@ -187,7 +208,17 @@ class SecondRadio(threading.Thread):
     """The COM radio the pilot is not transmitting on, when the audio panel has it on: its ATIS is heard
     under whatever happens on the first radio. Listening only: nobody on it is talking to this aircraft."""
 
-    def __init__(self, bridge, db: AirportDB, tts, player, book: AtisBook, config, emit: Emit = console, clock: Clock = REAL):
+    def __init__(
+        self,
+        bridge: Any,
+        db: AirportDB,
+        tts: TextToSpeech | None,
+        player: Player,
+        book: AtisBook,
+        config: Config,
+        emit: Emit = console,
+        clock: Clock = REAL,
+    ) -> None:
         super().__init__(name="second-radio", daemon=True)
         self.bridge, self.db, self.tts, self.player, self.book, self.config = bridge, db, tts, player, book, config
         self.emit = emit
@@ -202,7 +233,7 @@ class SecondRadio(threading.Thread):
         self._halt.set()
         self.player.stop()
 
-    def broadcast(self, samples, rate: int, gain: float) -> int:
+    def broadcast(self, samples: np.ndarray, rate: int, gain: float) -> int:
         """Play a recording on this radio, under whatever the first radio is saying. Returns the player's ticket."""
         return self.player.play_stream(iter([samples * gain]), rate)
 
@@ -214,7 +245,7 @@ class SecondRadio(threading.Thread):
                 self.emit({"type": "error", "text": f"Second radio: {error}"})
                 self.clock.wait(self._halt, 5)
 
-    def heard(self, state: dict):
+    def heard(self, state: dict) -> tuple | None:
         """(frequency, ATIS station, loudness) the second radio is playing now, or None."""
         if not self.config.atc.second_radio or state.get("paused"):
             return None
@@ -263,18 +294,18 @@ class AtisBroadcaster(threading.Thread):
 
     def __init__(
         self,
-        bridge,
+        bridge: Any,
         db: AirportDB,
-        tts,
-        player,
+        tts: Any,
+        player: Any,
         book: AtisBook,
-        config,
+        config: Config,
         busy: threading.Event,
-        engine=None,
+        engine: Engine | None = None,
         emit: Emit = console,
-        after=None,
+        after: Callable | None = None,
         clock: Clock = REAL,
-    ):
+    ) -> None:
         super().__init__(name="atis", daemon=True)
         self.bridge, self.db, self.tts, self.player, self.book, self.config = bridge, db, tts, player, book, config
         self.emit = emit
@@ -386,7 +417,7 @@ class AtisBroadcaster(threading.Thread):
             self.after()
         return True
 
-    def _still_to_say(self, station: Station):
+    def _still_to_say(self, station: Station) -> Reply | None:
         """A call that was decided and not said, if it is still this station's to say. An instruction that has
         been replaced, or a station that is no longer tuned, drops it: the engine says it again if it must."""
         if self._unsaid is None:
@@ -411,14 +442,14 @@ class AtisBroadcaster(threading.Thread):
         self._unsaid = None
         return reply if same else None
 
-    def _saying(self, reply, event: dict, began: float | None = None) -> None:
+    def _saying(self, reply: Reply, event: dict, began: float | None = None) -> None:
         """The call is heard from now: it goes in the log, and the wait for its readback starts now."""
         self.engine.on_air(reply)
         if began is not None:
             event["voice_s"] = round(self.clock.monotonic() - began, 1)  # how long the voice took to make
         self.emit(event)
 
-    def _not_said(self, callsign: str, reply, why: str, began: float | None = None) -> None:
+    def _not_said(self, callsign: str, reply: Reply, why: str, began: float | None = None) -> None:
         """For the journal only: a call that was decided and has not been heard, so that it can be found later."""
         note = {"type": "unsaid", "station": callsign, "text": reply.text, "why": why}
         if began is not None:
@@ -437,7 +468,7 @@ class AtisBroadcaster(threading.Thread):
             self.player.stop()
         self._chatter_key, self._chatter_until = None, 0.0
 
-    def _real_voices(self, station: Station) -> bool:
+    def _real_voices(self, station: Station | None) -> bool:
         """Whether the other flights on this frequency are the real aircraft around: real-world traffic is on,
         its feed is answering, and the station is one whose traffic the feed shows. A clearance delivery's
         flights are parked and say nothing to the feed, and an airfield with no controller has light aircraft

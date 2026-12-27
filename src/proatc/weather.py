@@ -36,7 +36,7 @@ SAMPLE = Weather(
 )
 
 
-def _as_list(value) -> list:
+def _as_list(value: list | None) -> list:
     if value is None:
         return []
     return list(value) if isinstance(value, (list, tuple)) else [value]

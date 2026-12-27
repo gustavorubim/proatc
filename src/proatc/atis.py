@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from . import phraseology as say
 from .countries import in_us
 from .navdata import Airport
 from .weather import Weather
+
+if TYPE_CHECKING:
+    from .datis import RealRunways
+    from .realrunways import Observed
 
 CALM_KT = 3
 RUNWAY_TAILWIND_KT = 5  # a runway asked for, or named in the flight plan, is used with no more tailwind than this
@@ -29,11 +34,11 @@ _CLOSED: dict[str, frozenset[str]] = {}
 # What the airport's real digital ATIS says of its runways (datis.RealRunways), by airport: the runways landing
 # and departing there now, and the ones closed. Where it is known it comes before the wind and the flight plan:
 # an airport is not always run the way the wind suggests. Set by the engine, on real weather only.
-_REAL: dict[str, object] = {}
+_REAL: dict[str, RealRunways] = {}
 # What real aircraft are seen to be doing at the airport (realrunways.Observed), by airport, and whether it is
 # believed whatever the wind: enough aircraft, on real weather. Used where the real ATIS says nothing, which is
 # nearly everywhere. Set by the engine while real-world traffic is on.
-_SEEN: dict[str, tuple[object, bool]] = {}
+_SEEN: dict[str, tuple[Observed, bool]] = {}
 PARALLEL_DEG = 5  # runways within this of each other's direction are parallels
 FEW_SEEN = 3  # fewer aircraft than this seen on a use: the parallels of its runways are not ruled out
 
@@ -42,7 +47,7 @@ class RunwaysInUse(list):
     """The runways in use where it is known which land and which depart: the list of all of them, with the two
     uses kept. `split_runways` gives them back as they are, not by halves."""
 
-    def __init__(self, landing, departing):
+    def __init__(self, landing: list | tuple, departing: list | tuple) -> None:
         super().__init__([*landing, *(end for end in departing if end not in landing)])
         self.landing, self.departing = list(landing), list(departing)
 
@@ -62,12 +67,12 @@ def plan_runways(origin: str | None, departure: str | None, destination: str | N
         _PLANNED_ARRIVAL[destination.upper()] = arrival.strip().upper()
 
 
-def close_runways(ident: str, ends) -> None:
+def close_runways(ident: str, ends: set) -> None:
     """The runway ends at this airport no taxiway reaches."""
     _CLOSED[ident.upper()] = frozenset(ends)
 
 
-def real_runways(ident: str, found) -> None:
+def real_runways(ident: str, found: RealRunways | None) -> None:
     """What the airport's real ATIS says of its runways, or None when nothing is known (or it is not to be used)."""
     if found is None:
         _REAL.pop(ident.upper(), None)
@@ -87,7 +92,7 @@ def real_summary() -> dict:
     }  # fmt: skip
 
 
-def observed_runways(ident: str, found, believed: bool = False) -> None:
+def observed_runways(ident: str, found: Observed | None, believed: bool = False) -> None:
     """What real aircraft are seen landing on and leaving at the airport, or None when nothing is seen (or it
     is not to be used). `believed`: whatever the wind; otherwise only where the wind allows those runways."""
     if found is None:
@@ -192,7 +197,7 @@ def runways_in_use(airport: Airport, wind_dir_true: float, wind_kt: float) -> li
     return parallel
 
 
-def _from_traffic(ident: str, ends: list[tuple[str, float, float]], wind_dir_true: float, wind_kt: float):
+def _from_traffic(ident: str, ends: list[tuple[str, float, float]], wind_dir_true: float, wind_kt: float) -> RunwaysInUse | None:
     """The runways real aircraft are seen using, of those the airport could give (`ends`: long enough, not
     closed). None when nothing is seen, or when it is too little to go against the wind and the wind is against it.
 
@@ -467,7 +472,7 @@ class AtisBook:
     """The current ATIS per airport. Like a real one, it keeps broadcasting the weather
     as it was when issued and only moves to the next letter after a significant change."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._issues: dict[str, Issue] = {}
         self._runways: dict[str, list[str]] = {}  # the runways in use each airport's current letter gives
 

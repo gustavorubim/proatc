@@ -6,9 +6,14 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 import sounddevice as sd
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from typing import Any
 
 MIC_RATE = 16000  # what speech-to-text models expect
 
@@ -26,12 +31,12 @@ on_look = None  # called after the devices were listed again (the session's choi
 class _stream_open:
     """While a stream is open, the devices are not listed again."""
 
-    def __enter__(self):
+    def __enter__(self) -> None:
         global _in_use
         with _card:
             _in_use += 1
 
-    def __exit__(self, *error):
+    def __exit__(self, *error: Any) -> bool:
         global _in_use
         with _card:
             _in_use -= 1
@@ -84,7 +89,9 @@ class Chosen:
     kind = "output"
     what = "speakers or headset"
 
-    def __init__(self, device: int | None = None, name: str | None = None, tell: Callable[[str, str], None] | None = None):
+    def __init__(
+        self, device: int | None = None, name: str | None = None, tell: Callable[[str, str], None] | None = None
+    ) -> None:
         self.device, self.name = device, name
         self.tell = tell  # called with ("info" or "error", what to say) when the device is lost and when it is back
         self.lost = ""  # "other": the system's default stands in for it; "all": nothing works
@@ -92,7 +99,7 @@ class Chosen:
     def choose(self, name: str | None) -> None:
         self.device, self.name, self.lost = None, name, ""
 
-    def _places(self):
+    def _places(self) -> Iterator:
         """The devices to try, one after another: what comes next is looked for only when the last did not work."""
         for again in (False, True):
             if again and not look_again():
@@ -133,7 +140,9 @@ class Recorder(Chosen):
     kind = "input"
     what = "microphone"
 
-    def __init__(self, device: int | None = None, limit_s: float | None = None, name: str | None = None, tell=None):
+    def __init__(
+        self, device: int | None = None, limit_s: float | None = None, name: str | None = None, tell: Any = None
+    ) -> None:
         super().__init__(device, name, tell)
         self.limit_s = limit_s  # the most one recording keeps: then the microphone stops by itself
         self._chunks: list[np.ndarray] = []
@@ -143,7 +152,7 @@ class Recorder(Chosen):
         self._stream: sd.InputStream | None = None
         self._using: _stream_open | None = None
 
-    def _callback(self, indata, frames, time_info, status) -> None:
+    def _callback(self, indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
         with self._lock:
             take = indata[:, 0]
             if self._room is not None:
@@ -257,7 +266,9 @@ class Player(Chosen):
     A device that has gone does not stop the radio: the sound goes to the system's default one until it is back, and
     with no device at all each transmission takes the time it would have, in silence. What was said is in the window."""
 
-    def __init__(self, device: int | None = None, alongside: bool = False, name: str | None = None, tell=None):
+    def __init__(
+        self, device: int | None = None, alongside: bool = False, name: str | None = None, tell: Callable | None = None
+    ) -> None:
         super().__init__(device, name, tell)
         # A second radio plays alongside the first: its sound has its own stream and stops nobody else's.
         self.alongside = alongside
@@ -295,7 +306,7 @@ class Player(Chosen):
             return
         self._now("all", failed)
 
-    def play_stream(self, pieces, sample_rate: int) -> int:
+    def play_stream(self, pieces: list, sample_rate: int) -> int:
         """Play sound that is still being made: each piece as it arrives. Returns a ticket for `wait`."""
         with self._lock:
             self._generation += 1
@@ -307,7 +318,7 @@ class Player(Chosen):
         threading.Thread(target=self._feed, args=(ticket, pieces, sample_rate), name="speech", daemon=True).start()
         return ticket
 
-    def _feed(self, ticket: int, pieces, sample_rate: int) -> None:
+    def _feed(self, ticket: int, pieces: list, sample_rate: int) -> None:
         blocks = self._blocks(pieces, max(int(sample_rate * STREAM_STEP_S), 1))
         places = [(self.device, "")] if self.meter is not None else self._places()
         failed: object = "there is no device"
@@ -363,7 +374,7 @@ class Player(Chosen):
                     self._ends_at, self._writing_since = time.monotonic(), None
 
     @staticmethod
-    def _blocks(pieces, step: int):
+    def _blocks(pieces: list, step: int) -> Iterator:
         """The sound in short steps, so a cut-off is heard at once."""
         pieces = iter(pieces)
         while True:
@@ -377,7 +388,7 @@ class Player(Chosen):
             for start in range(0, len(piece), step):
                 yield piece[start : start + step]
 
-    def _write(self, out, block, ticket: int) -> None:
+    def _write(self, out: Any, block: np.ndarray, ticket: int) -> None:
         if self._generation == ticket:
             self._writing_since = time.monotonic()
         underflowed = out.write(block)
@@ -412,7 +423,7 @@ class Player(Chosen):
             if not self.alongside:
                 sd.stop()
 
-    def wait(self, ticket: int, should_stop=lambda: False) -> bool:
+    def wait(self, ticket: int, should_stop: Callable = lambda: False) -> bool:
         """Block until this transmission ends. False if it was cut off or `should_stop` fired."""
         while self.playing:
             if self._generation != ticket:

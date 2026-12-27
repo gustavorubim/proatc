@@ -13,9 +13,21 @@ from __future__ import annotations
 
 import math
 import re
+from typing import TYPE_CHECKING
 
 from . import phraseology as say
 from .navdata import bearing
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
+
+    from .atis import Issue
+    from .centers import AnyStation, CenterStation
+    from .engine import Engine, Flight, Reply
+    from .intents import Intent
+    from .navdata import Airport
+    from .simstate import SimState
 
 # What can be wrong, or the reason for a diversion: how a controller says it, and the words that mean it.
 NATURES = {
@@ -138,7 +150,7 @@ def duration(minutes: int) -> str:
     return " ".join(parts)
 
 
-def fuel_left_min(raw: dict) -> int | None:
+def fuel_left_min(raw: SimState) -> int | None:
     """How long the fuel on board lasts at what the engines burn now, from the sim; None where it does not say."""
     total, flow = raw.get("fuel_kg"), raw.get("fuel_flow_kg_s")
     burn = sum(value for value in flow if isinstance(value, (int, float)) and value > 0) if isinstance(flow, list) else flow
@@ -147,7 +159,7 @@ def fuel_left_min(raw: dict) -> int | None:
     return int(min(total / burn / 60, 24 * 60))
 
 
-def particulars(engine, raw: dict) -> str:
+def particulars(engine: Engine, raw: SimState) -> str:
     """'two hours one zero minutes fuel remaining', for a suggested call; empty where the sim does not give the fuel."""
     minutes = fuel_left_min(raw)
     if minutes is None:
@@ -159,7 +171,7 @@ def particulars(engine, raw: dict) -> str:
 # ---- where to go ------------------------------------------------------------------------------------------------
 
 
-def suitable(engine, raw: dict):
+def suitable(engine: Engine, raw: SimState) -> tuple | None:
     """(miles, airport) of the nearest airport this aircraft can land at: a hard runway long enough for its kind,
     weather it can get in with. One with a controller and an approach is worth a few miles more. None over an ocean."""
     from . import answers, ifr
@@ -190,7 +202,7 @@ def suitable(engine, raw: dict):
     return None
 
 
-def _where(raw: dict, airport, miles: float, faa: bool) -> str:
+def _where(raw: SimState, airport: Airport, miles: float, faa: bool) -> str:
     """'Westfield, at your two o'clock, two five miles, longest runway seven thousand feet'."""
     clock = round(((bearing(raw["lat"], raw["lon"], airport.lat, airport.lon) - raw.get("heading_true", 0.0)) % 360) / 30) or 12
     longest = max(runway.length_m for runway in airport.runways)
@@ -205,7 +217,7 @@ def _where(raw: dict, airport, miles: float, faa: bool) -> str:
 # ---- declared ---------------------------------------------------------------------------------------------------
 
 
-def note(flight, intent, now: float) -> None:
+def note(flight: Flight, intent: Intent, now: float) -> None:
     """Keep what the pilot has said of the trouble, whatever call it came with."""
     if intent.nature:
         flight.nature = intent.nature
@@ -215,7 +227,9 @@ def note(flight, intent, now: float) -> None:
         flight.fuel_min, flight.fuel_at = intent.minutes, now
 
 
-def declare(engine, intent, station, raw, variation, callsign: str, hello: str):
+def declare(
+    engine: Engine, intent: Intent, station: AnyStation, raw: SimState, variation: float, callsign: str, hello: str
+) -> Reply:
     """Mayday and pan-pan: acknowledged at once, on any frequency. In the air, with what helps the pilot decide."""
     from . import ifr
 
@@ -237,7 +251,7 @@ def declare(engine, intent, station, raw, variation, callsign: str, hello: str):
     return ifr._reply(engine, f"{callsign}, {hello}{lead}{_offer(engine, station, raw) if airborne else ''}say intentions")
 
 
-def _offer(engine, station, raw) -> str:
+def _offer(engine: Engine, station: AnyStation, raw: SimState) -> str:
     """'nearest suitable airport Westfield, at your two o'clock, …, '; nothing for one that is landing already."""
     from . import ifr
 
@@ -254,7 +268,7 @@ def _offer(engine, station, raw) -> str:
     return f"nearest suitable airport {_where(raw, airport, miles, ifr._faa(station))}, "
 
 
-def _cabin(engine, station, raw, callsign: str, lead: str):
+def _cabin(engine: Engine, station: CenterStation, raw: SimState, callsign: str, lead: str) -> Reply:
     """An emergency descent is under way, not asked for: the controller gives the lowest level that is safe, the
     pressure if it is an altitude, and where to go. None of it is read back by a crew on oxygen."""
     from . import ifr
@@ -275,7 +289,7 @@ def _cabin(engine, station, raw, callsign: str, lead: str):
     )
 
 
-def cancel(engine, callsign: str, hello: str):
+def cancel(engine: Engine, callsign: str, hello: str) -> Reply:
     from .engine import Reply
 
     flight = engine.flight
@@ -290,7 +304,9 @@ def cancel(engine, callsign: str, hello: str):
     return Reply(f"{callsign}, roger, emergency cancelled, {code}", {"squawk": flight.squawk})
 
 
-def minimum_fuel(engine, station, issue, raw, variation, callsign: str, hello: str):
+def minimum_fuel(
+    engine: Engine, station: AnyStation, issue: Issue | None, raw: SimState, variation: float, callsign: str, hello: str
+) -> Reply:
     """'Minimum fuel': no emergency and no priority, but nothing that would add a delay."""
     from . import ifr
 
@@ -307,13 +323,13 @@ def minimum_fuel(engine, station, issue, raw, variation, callsign: str, hello: s
     return ifr._reply(engine, f"{callsign}, {hello}roger minimum fuel, no delay expected")
 
 
-def _named(**fields):
+def _named(**fields: Any) -> Intent:
     from .intents import Intent
 
     return Intent(**fields)
 
 
-def details(engine, intent, raw, callsign: str, hello: str):
+def details(engine: Engine, intent: Intent, raw: SimState, callsign: str, hello: str) -> Reply:
     """The reason for a diversion, the fuel left, the people on board: noted, and acted on where it calls for it."""
     from . import ifr
 
@@ -331,7 +347,7 @@ def details(engine, intent, raw, callsign: str, hello: str):
     return ifr._reply(engine, f"{callsign}, {hello}roger{tail}")
 
 
-def ask(flight) -> str:
+def ask(flight: Flight) -> str:
     """What is still wanted of a flight on its way somewhere else, to be said once it has read its clearance back."""
     if flight.emergency:
         wanted = [] if flight.fuel_min is not None else ["fuel remaining"]
@@ -342,7 +358,7 @@ def ask(flight) -> str:
     return f"say {' and '.join(wanted)}" if wanted else ""
 
 
-def hurried(flight) -> bool:
+def hurried(flight: Flight) -> bool:
     """Whether the flight is to be given no delay: it declared an emergency, or minimum fuel."""
     return bool(flight.emergency or flight.minimum_fuel)
 
@@ -350,7 +366,7 @@ def hurried(flight) -> bool:
 # ---- what its transponder says ----------------------------------------------------------------------------------
 
 
-def watch(engine, station, raw, callsign: str):
+def watch(engine: Engine, station: AnyStation, raw: SimState, callsign: str) -> None:
     """A code for trouble set without a word: 7700 is asked about; 7600 is an aircraft that cannot be heard."""
     from . import ifr
 
@@ -382,7 +398,7 @@ def watch(engine, station, raw, callsign: str):
     )
 
 
-def blind(engine, station, issue, raw, variation, callsign: str):
+def blind(engine: Engine, station: AnyStation, issue: Issue | None, raw: SimState, variation: float, callsign: str) -> tuple:
     """(whether the flight cannot be heard, what is sent to it now). It cannot check in and cannot read back: each
     controller it tunes takes it as having called, and each instruction as taken, at its ident or after a while."""
     from . import ifr
@@ -407,7 +423,7 @@ def blind(engine, station, issue, raw, variation, callsign: str):
     return False, None
 
 
-def heard_again(engine, intent, reply, callsign: str):
+def heard_again(engine: Engine, intent: Intent, reply: Reply, callsign: str) -> Reply:
     """A call from a flight taken for one without a radio: it is heard, and gets its code back."""
     from .engine import Reply
 
@@ -427,7 +443,7 @@ def heard_again(engine, intent, reply, callsign: str):
 # ---- the calls offered ------------------------------------------------------------------------------------------
 
 
-def suggestions(engine, raw, add) -> None:
+def suggestions(engine: Engine, raw: SimState, add: Callable[..., None]) -> None:
     """The calls of a flight in trouble, and at the end of the list the ones that declare it."""
     flight = engine.flight
     fuel = particulars(engine, raw)

@@ -19,6 +19,7 @@ import time
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -73,6 +74,17 @@ from .stt import fetch as fetch_speech_model
 from .tts import TextToSpeech, download_models, models_present
 from .xpbridge import SimUnavailable, XPBridge, describe, magnetic_variation, same_channel, transmit_radio, tuned_khz
 
+if TYPE_CHECKING:
+    from typing import Any
+
+    from .atis import Issue
+    from .centers import AnyStation
+    from .config import Audio
+    from .engine import Reply
+    from .flightplan import FlightPlan
+    from .navdata import Station
+    from .simstate import SimState
+
 log = logging.getLogger(__name__)
 NO_MODEL = "Without a language model only standard calls and exact readbacks are understood. The calls to click work."
 ADD_KEY = "Add an OpenRouter key or a model on this computer under Settings, Language model."
@@ -125,7 +137,7 @@ def audio_options() -> dict:
     }
 
 
-def named_devices(audio) -> dict:
+def named_devices(audio: Audio) -> dict:
     """The names of the devices a settings file from before 0.51 has by number, as the system numbers them now."""
     names = {}
     for kind in ("input", "output"):
@@ -154,7 +166,7 @@ class Keyed:
 class Session:
     """Owns the models, the sim connection and the rules engine for one run of the app."""
 
-    def __init__(self, config: Config, emit: Emit = console, clock: Clock = REAL):
+    def __init__(self, config: Config, emit: Emit = console, clock: Clock = REAL) -> None:
         self.config, self._sink = config, emit
         self.clock = clock  # every wait and sleep of the radio goes through it (tests/sim.py runs it simulated)
         self.log = FlightLog()
@@ -308,7 +320,7 @@ class Session:
 
     # ---- start-up -----------------------------------------------------------
 
-    def _open_airports(self, startup: Startup):
+    def _open_airports(self, startup: Startup) -> str:
         """X-Plane's airports. A sim the installer's record does not lead to is asked for, and the start goes on."""
         asked = False
         while True:
@@ -515,7 +527,7 @@ class Session:
                 self.emit({"type": "error", "text": f"Microphone: {error}"})
                 return False
 
-    def _too_long(self, timer) -> None:
+    def _too_long(self, timer: Any) -> None:
         """A key left down (a window or a device gone, a key the system never let go): the transmission ends."""
         if self._tx_timer is not timer or not self.ptt.pressed.is_set():
             return
@@ -556,7 +568,7 @@ class Session:
         else:
             self.joystick.cancel_capture()
 
-    def _hotkey(self, action: str, what) -> None:
+    def _hotkey(self, action: str, what: dict) -> None:
         """Do what a hotkey is mapped to, as its button in the window would."""
         if action == "tune":
             self.tune(what)
@@ -593,7 +605,7 @@ class Session:
         if parser is not None and controller.local:
             threading.Thread(target=self._try_model, args=(parser,), name="model-test", daemon=True).start()
 
-    def _try_model(self, parser: SmallParser) -> None:
+    def _try_model(self, parser: SmallParser | None) -> None:
         """Get a model on this computer ready for its first call; one the user chose is also tried with a few calls."""
         try:
             parser.warm()
@@ -771,7 +783,7 @@ class Session:
         self.bridge.callsign = callsign
         save_settings({"callsign": callsign})
 
-    def set_plan(self, plan) -> None:
+    def set_plan(self, plan: FlightPlan) -> None:
         """A plan given in the app. Its callsign, when it has one, takes the place of one typed before: the last one
         given counts."""
         self.engine.set_plan(plan)
@@ -846,7 +858,7 @@ class Session:
             self.emit({"type": "error", "text": f"That is the hotkey for “{by}”: remove it there first, or choose another."})
             finish(None)
 
-        def on_key(key) -> None:
+        def on_key(key: Any) -> None:
             name = key.char if isinstance(key, keyboard.KeyCode) else key.name
             used = self.hotkeys.uses_key(key)
             if used:
@@ -1163,7 +1175,7 @@ class Session:
 
     # ---- the copilot --------------------------------------------------------
 
-    def _station_and_issue(self):
+    def _station_and_issue(self) -> tuple:
         raw = self.bridge.snapshot()
         _, station = current_station(self.db, raw)
         issue = None
@@ -1209,7 +1221,7 @@ class Session:
             return self._suggested("Check in", station, issue, raw)
         return None
 
-    def _suggested(self, label: str, station, issue, raw) -> dict | None:
+    def _suggested(self, label: str, station: AnyStation, issue: Issue | None, raw: SimState) -> dict | None:
         return next((call for call in self.engine.suggestions(station, issue, raw) if call["label"] == label), None)
 
     def _follow_handoff(self) -> None:
@@ -1331,7 +1343,7 @@ def run(config: Config) -> None:
     session.run_forever()
 
 
-def _exchange(config, bridge, db, book, stt, tts, controller, player, ptt, call: Keyed, engine=None, parser=None,
+def _exchange(config: Config, bridge: Any, db: AirportDB | None, book: AtisBook | None, stt: Any, tts: Any, controller: Any, player: Any, ptt: PushToTalk, call: Keyed, engine: Engine | None=None, parser: Any=None,
               emit: Emit = console) -> None:  # fmt: skip
     """One voice transmission, once the key is let go: transcribed, then answered."""
     on_khz, started = call.khz, call.ended_at or time.perf_counter()
@@ -1383,7 +1395,7 @@ def _fields(intent: Intent) -> dict:
     return {key: value for key, value in asdict(intent).items() if value is not None and value is not False}
 
 
-def known_names(engine) -> list[str]:
+def known_names(engine: Engine) -> list[str]:
     """Identifiers this flight is likely to mention: its airports, its route's waypoints, its procedures."""
     flight, plan = engine.flight, engine.flight.plan
     names: list[str] = []
@@ -1400,7 +1412,7 @@ def known_names(engine) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def hearing_hints(engine, callsign: str, station) -> str:
+def hearing_hints(engine: Engine, callsign: str, station: AnyStation) -> str:
     """Words the speech recogniser should expect: the callsign, who is being called, and the flight's own names.
 
     Waypoints are five-letter inventions that no recogniser knows; seeing them written makes it far
@@ -1428,7 +1440,7 @@ def _same_khz(one: int | None, other: int | None) -> bool:
     return one is not None and other is not None and abs(one - other) <= 5
 
 
-def _someone_listening(bridge, db, emit: Emit) -> bool:
+def _someone_listening(bridge: Any, db: AirportDB, emit: Emit) -> bool:
     """False, with a note, when the tuned frequency has no controller in range."""
     if not bridge.connected:
         return True  # no sim: free-talk mode
@@ -1447,8 +1459,8 @@ def _someone_listening(bridge, db, emit: Emit) -> bool:
     return True
 
 
-def _respond(transcript, source, intent, started, config, bridge, db, book, tts, controller, player, ptt,
-             engine=None, parser=None, emit: Emit = console, on_khz: int | None = None) -> bool:  # fmt: skip
+def _respond(transcript: str, source: str, intent: Intent | None, started: float, config: Config, bridge: Any, db: AirportDB, book: AtisBook, tts: Any, controller: Any, player: Any, ptt: Any,
+             engine: Engine | None=None, parser: Any=None, emit: Emit = console, on_khz: int | None = None) -> bool:  # fmt: skip
     """Answer one pilot transmission, whatever way it arrived. `on_khz`: the frequency it was begun on.
     True if a station heard it (whether or not it answered)."""
     if on_khz is not None and bridge.connected and not _same_khz(tuned_khz(bridge.snapshot()), on_khz):
@@ -1524,7 +1536,16 @@ def _respond(transcript, source, intent, started, config, bridge, db, book, tts,
     return True
 
 
-def _second_reading(transcript, station_key, station, issue, raw, controller, engine, emit: Emit):
+def _second_reading(
+    transcript: str,
+    station_key: str,
+    station: Station,
+    issue: Issue | None,
+    raw: SimState,
+    controller: Any,
+    engine: Engine,
+    emit: Emit,
+) -> Reply | None:
     """A call the first reading could not place, read again with the whole conversation and the flight's state
     (resolver.py). The engine still decides the answer: the reading only says what the pilot asked for."""
     history = controller.histories.get(station_key, [])
@@ -1548,7 +1569,16 @@ def _second_reading(transcript, station_key, station, issue, raw, controller, en
     return engine.handle(reading.intent, station, issue, raw, magnetic_variation(raw))
 
 
-def _read(transcript, station_key, station, issue, raw, controller, engine, parser) -> tuple[Intent | None, str]:
+def _read(
+    transcript: str,
+    station_key: str,
+    station: AnyStation,
+    issue: Issue | None,
+    raw: SimState,
+    controller: Any,
+    engine: Engine,
+    parser: SmallParser | None,
+) -> tuple[Intent | None, str]:
     """What the pilot meant, and who told: "words" when the words of the call are enough, else "model". None when they are
     not and there is no model."""
     flight, known = engine.flight, known_names(engine)
@@ -1588,7 +1618,19 @@ def _read(transcript, station_key, station, issue, raw, controller, engine, pars
     return intent, "model"
 
 
-def _answer(transcript, intent, context, station_key, station, issue, raw, controller, engine, parser, emit: Emit) -> str:
+def _answer(
+    transcript: str,
+    intent: Intent | None,
+    context: dict,
+    station_key: str,
+    station: AnyStation | None,
+    issue: Issue | None,
+    raw: SimState,
+    controller: Any,
+    engine: Engine | None,
+    parser: SmallParser | None,
+    emit: Emit,
+) -> str:
     """The controller's words: from the rules engine when it covers the request, else a free-form reply."""
     # A clicked call carries its own intent: it needs no language model at all.
     read_by, builtin = "", getattr(controller, "builtin", False)

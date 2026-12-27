@@ -32,6 +32,7 @@ model said, which is not the controller's rules.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from . import datalink
 from .atis import AtisBook, forget_observed, observed_runways, real_runways
@@ -41,6 +42,14 @@ from .radio import current_station, observe
 from .realrunways import Observed
 from .resolver import HARMLESS
 from .xpbridge import magnetic_variation
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from .engine import Engine, Reply
+    from .navdata import Airport, AirportDB
+    from .simstate import SimState
 
 # What the log keeps of the sim's state with each call: enough to find the station and decide the answer.
 RAW_KEYS = (
@@ -61,7 +70,7 @@ NOTHING = "(nothing)"
 BUILT_READBACK = ("copilot", "clicked")  # sources whose readback the app writes from the pending instruction
 
 
-def snapshot(raw: dict) -> dict:
+def snapshot(raw: SimState) -> dict:
     """The part of a sim snapshot that goes into the log."""
     kept = {key: raw[key] for key in RAW_KEYS if key in raw}
     if isinstance(kept.get("real_traffic"), list):
@@ -108,7 +117,7 @@ class Result:
         return "\n".join(lines)
 
 
-def load(path) -> dict:
+def load(path: Path) -> dict:
     """A log from disk: "Save log"'s .json file, or a journal (.jsonl), in the shape `replay` takes."""
     import json
     from pathlib import Path
@@ -128,7 +137,7 @@ def load(path) -> dict:
     return {"seed": session.get("seed"), "events": events}
 
 
-def _set_plan(engine, plan: dict | None) -> None:
+def _set_plan(engine: Engine, plan: dict | None) -> None:
     from .flightplan import FlightPlan
 
     if not plan:
@@ -143,10 +152,10 @@ class JournalAtis:
     """The real ATIS as the flight's engine had it, from the journal's notes: a replay asks no service. The engine
     of a replay is given it, and reads the runway in use from it as the flight's engine read the real one."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.known: dict = {}
 
-    def runways(self, airport):
+    def runways(self, airport: Airport) -> RealRunways | None:
         return self.known.get(airport.ident.upper())
 
 
@@ -207,12 +216,12 @@ def in_time_order(events: list[dict]) -> list[tuple[int, dict]]:
 class _Clock:
     """The engine's clock, run on the log's times. It stops while the sim is paused, as the app's does."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.seconds = 0.0
         self._last: float | None = None
         self._paused = False
 
-    def advance(self, event: dict, raw: dict | None) -> None:
+    def advance(self, event: dict, raw: SimState | None) -> None:
         t = event.get("t")
         if isinstance(t, int | float):
             if self._last is not None and not self._paused:
@@ -228,7 +237,7 @@ class _Clock:
 class _Replay:
     """One run of a log through one engine."""
 
-    def __init__(self, payload: dict, db, make_engine):
+    def __init__(self, payload: dict, db: AirportDB, make_engine: Callable) -> None:
         self.db = db
         self.events = payload.get("events", [])
         self.order = in_time_order(self.events)
@@ -270,7 +279,7 @@ class _Replay:
 
     # ---- helpers ------------------------------------------------------------
 
-    def station_and_issue(self, raw: dict):
+    def station_and_issue(self, raw: SimState) -> tuple:
         _, station = current_station(self.db, raw)
         if station is None or station.kind == "atis":
             return None, None
@@ -291,7 +300,7 @@ class _Replay:
 
     # ---- the three kinds of moment ------------------------------------------
 
-    def call(self, index: int, event: dict, raw: dict | None) -> None:
+    def call(self, index: int, event: dict, raw: SimState | None) -> None:
         if not raw or "fields" not in event:
             self.result.skipped += 1
             return
@@ -313,7 +322,7 @@ class _Replay:
             reply = self.engine.handle(intent, station, issue, raw, magnetic_variation(raw))
         self.called(index, event, reply)
 
-    def called(self, index: int, event: dict, reply) -> None:
+    def called(self, index: int, event: dict, reply: Reply | None) -> None:
         self.result.calls += 1
         now = reply.text if reply is not None else "(no rule: free-form reply)"
         logged = _answer_after(self.events, index)
@@ -332,7 +341,7 @@ class _Replay:
             return Intent.from_dict(self.engine._readback_intent(pending.expect))
         return Intent.from_dict(fields)
 
-    def say_now(self, raw: dict) -> str | None:
+    def say_now(self, raw: SimState) -> str | None:
         """What the controller says unprompted at this moment; None when nobody could speak here."""
         if raw.get("paused"):
             return None  # the app's radio thread waits while the sim is paused
@@ -343,7 +352,7 @@ class _Replay:
         said = self.engine.tick(station, issue, raw)
         return said.text if said is not None and said.text else ""
 
-    def logged_unprompted(self, index: int, event: dict, raw: dict | None) -> None:
+    def logged_unprompted(self, index: int, event: dict, raw: SimState | None) -> None:
         if not raw:
             self.result.skipped += 1
             return
@@ -363,7 +372,7 @@ class _Replay:
             if not now:
                 self.missed[logged] = answer
 
-    def tick(self, index: int, event: dict, raw: dict) -> None:
+    def tick(self, index: int, event: dict, raw: SimState) -> None:
         now = self.say_now(raw)
         if not now:
             return
@@ -394,7 +403,7 @@ class _Replay:
         return None
 
 
-def replay(payload: dict, db, make_engine) -> Result:
+def replay(payload: dict, db: AirportDB, make_engine: Callable) -> Result:
     """Run a saved log again. `make_engine(seed)` builds a fresh engine on `db`."""
     forget_stations()
     return _Replay(payload, db, make_engine).run()

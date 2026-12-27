@@ -22,6 +22,11 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from typing import Any
 
 # ---- the X-Plane script -------------------------------------------------------------------------------------------
 
@@ -130,7 +135,7 @@ class _Certificate(ctypes.Structure):
     ]  # fmt: skip
 
 
-def _crypt32():
+def _crypt32() -> Any:
     lib = ctypes.WinDLL("crypt32", use_last_error=True)
     found = ctypes.POINTER(_Certificate)
     lib.CertOpenStore.restype = ctypes.c_void_p
@@ -152,20 +157,20 @@ def _crypt32():
 class _Store:
     """One of Windows' certificate stores, open for as long as `with` lasts."""
 
-    def __init__(self, name: str, location: int, write: bool):
+    def __init__(self, name: str, location: int, write: bool) -> None:
         self.lib = _crypt32()
         flags = location | (0 if write else _READ_ONLY | _OPEN_EXISTING)
         self.handle = self.lib.CertOpenStore(_SYSTEM_STORE, 0, None, flags, name)
         if not self.handle:
             raise OSError(ctypes.get_last_error(), f"The certificate store {name} could not be opened.")
 
-    def __enter__(self):
+    def __enter__(self) -> _Store:
         return self
 
-    def __exit__(self, *_) -> None:
+    def __exit__(self, *_: Any) -> None:
         self.lib.CertCloseStore(self.handle, 0)
 
-    def each(self):
+    def each(self) -> Iterator:
         """(DER, the subject's name, the issuer's name, the certificate) for each certificate in the store."""
         found, buffer = None, ctypes.create_unicode_buffer(512)
         while found := self.lib.CertEnumCertificatesInStore(self.handle, found):
@@ -293,7 +298,7 @@ def main(words: list[str]) -> int:
 class SecureWatch:
     """Notices an aircraft that asks over a secure connection, which Pro ATC cannot answer, so that it can be said."""
 
-    def __init__(self, noticed, address: str = ADDRESS, port: int = SECURE_PORT):
+    def __init__(self, noticed: Callable, address: str = ADDRESS, port: int = SECURE_PORT) -> None:
         self.noticed = noticed
         self.socket = socket.create_server((address, port))
         self.socket.settimeout(0.5)  # closing it does not wake a waiting thread on every system

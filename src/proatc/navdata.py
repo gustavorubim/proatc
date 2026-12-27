@@ -15,9 +15,13 @@ import threading
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import countries
 from .config import PROJECT_DIR
+
+if TYPE_CHECKING:
+    from typing import Any
 
 DB_PATH = PROJECT_DIR / "data" / "airports-v4.sqlite"  # bump the name when the schema changes
 SCENERY_LIST = Path("Custom Scenery/scenery_packs.ini")
@@ -93,7 +97,7 @@ def is_preferred(ident: str) -> bool:
     return ident in _PREFERRED
 
 
-def prefer_airports(idents) -> None:
+def prefer_airports(idents: list) -> None:
     """The airports of the flight's plan: on a frequency several airports share, theirs is the station meant."""
     global _PREFERRED
     _PREFERRED = tuple(ident.upper() for ident in idents if ident)
@@ -274,7 +278,7 @@ def bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 # ---- parsing ----------------------------------------------------------------
 
 
-def parse_apt(lines: Iterable[str], position=None) -> Iterator[Airport]:
+def parse_apt(lines: Iterable[str], position: Callable | None = None) -> Iterator[Airport]:
     """Yield land airports that have at least one runway.
 
     `position`, when given, returns the byte offset of the line being processed.
@@ -433,7 +437,7 @@ def build_index(apt_path: Path | list[Path], db_path: Path = DB_PATH, progress: 
     count = 0
     offset = 0  # byte offset of the line parse_apt is looking at
 
-    def decoded(handle):
+    def decoded(handle: Any) -> Iterator:
         nonlocal offset
         position = 0
         for raw in handle:
@@ -484,7 +488,7 @@ def build_index(apt_path: Path | list[Path], db_path: Path = DB_PATH, progress: 
 
 
 class AirportDB:
-    def __init__(self, db_path: Path = DB_PATH):
+    def __init__(self, db_path: Path = DB_PATH) -> None:
         # A connection for each thread that reads (the radio, the window's state, the ATIS, the traffic): one
         # connection read by two threads at once gives a lookup the other's row or an empty one, an airport
         # without an ident among them.
@@ -620,7 +624,7 @@ class AirportDB:
         ranked = sorted((distance_nm(lat, lon, a_lat, a_lon), ident) for ident, a_lat, a_lon in rows)
         return [(dist, self.airport(ident)) for dist, ident in ranked[:limit] if dist <= radius_nm]
 
-    def with_runway(self, lat: float, lon: float, radius_nm: float, length_m: float, limit: int = 12):
+    def with_runway(self, lat: float, lon: float, radius_nm: float, length_m: float, limit: int = 12) -> list:
         """(miles, airport) of the nearest airports with a paved runway at least this long, nearest first. One marked
         closed in the scenery ("[X] Old Field"), and a heliport or a seaplane base ("[H]", "[S]"), is not one of them."""
         from .atis import SOFT_SURFACES

@@ -9,12 +9,20 @@ from __future__ import annotations
 
 import random
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 from . import notower
 from .atis import SOFT_SURFACES
 from .flights import GateToGate, _runway_course
 from .ifr import ON_APPROACH, RADAR_KINDS
 from .navdata import AirportDB, distance_nm
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from .atis import Issue
+    from .engine import Reply
+    from .simstate import SimState
 
 CONTROLLED = ("delivery", "ground", "tower", "approach", "departure")
 LONG_ENOUGH_M = 1500
@@ -61,7 +69,7 @@ def _pairs(db: AirportDB, count: int | None, seed: int, short: bool) -> list[tup
 
 
 class Alone(GateToGate):
-    def __init__(self, *args, **how):
+    def __init__(self, *args: Any, **how: Any) -> None:
         super().__init__(*args, **how)
         self.released = False  # for departure
         # One flight in two asks the centre for vectors once it is cleared for the approach. No flight did until
@@ -70,7 +78,7 @@ class Alone(GateToGate):
         self.on_its_own = False  # sent to the advisory frequency
         self.centre_khz: int | None = None  # the last radar frequency, to cancel on
 
-    def _first_station(self):
+    def _first_station(self) -> Any:
         found = notower.who_clears(self.engine, self.origin, self._raw())
         return SimpleNamespace(khz=round(float(found[2]) * 1000)) if found else None
 
@@ -82,11 +90,11 @@ class Alone(GateToGate):
             "wx_wind_dir": [weather.wind_dir_true], "wx_visibility_sm": weather.visibility_sm,
         }  # fmt: skip
 
-    def _silent(self, raw: dict) -> None:
+    def _silent(self, raw: SimState) -> None:
         if not self.on_its_own:
             super()._silent(raw)  # else out of range of a frequency with nobody on it: nothing is missed
 
-    def _radio(self, raw: dict) -> None:
+    def _radio(self, raw: SimState) -> None:
         if self.on_its_own and self.khz is None:
             return  # an airport with no frequency of its own: nothing to say, and nobody to say it to
         super()._radio(raw)
@@ -95,7 +103,7 @@ class Alone(GateToGate):
         if self.stage == "en route" and not raw.get("on_ground") and self.engine.flight.arrival is not None:
             self.set_stage("arrival")
 
-    def _follow(self, station, reply) -> None:
+    def _follow(self, station: Any, reply: Reply) -> None:
         radar = self.khz
         super()._follow(station, reply)
         if "change to advisory frequency" in reply.text:
@@ -106,7 +114,7 @@ class Alone(GateToGate):
             self.released = True
             self.set_stage("takeoff")
 
-    def _next_call(self, station, issue, raw) -> dict | None:
+    def _next_call(self, station: Any, issue: Issue | None, raw: SimState) -> dict | None:
         flight = self.engine.flight
         if self.stage == "push":
             # Cleared. It taxies by itself and holds short of the runway of its clearance.
@@ -141,7 +149,7 @@ class Alone(GateToGate):
             self.problem("no way forward", f"no '{wanted}' call offered by {station.callsign}", stop=True)
         return calls.get(wanted)
 
-    def _heard(self, station, issue, raw, reply) -> None:
+    def _heard(self, station: Any, issue: Issue | None, raw: SimState, reply: Reply) -> None:
         super()._heard(station, issue, raw, reply)
         if self.stage == "vacated" and ("cancellation received" in reply.text or "flight cancelled" in reply.text):
             self.set_stage("parked")
@@ -169,7 +177,7 @@ class Alone(GateToGate):
         super()._fly_on_ground()
 
 
-def fly_alone(db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, **how) -> tuple[list, list[str], dict]:
+def fly_alone(db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, **how: Any) -> tuple[list, list[str], dict]:
     """One flight between two airports with no controller: (problems, radio work, record)."""
     flight = Alone(db, shared, origin_ident, destination_ident, **how)
     problems, said = flight.run()

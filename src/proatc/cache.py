@@ -11,23 +11,30 @@ from __future__ import annotations
 import io
 import pickle
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .config import private
 
+if TYPE_CHECKING:
+    from typing import Any
+
+    from .airways import Airways
+    from .navfix import NavFix
+
 
 class _OnlyThese(pickle.Unpickler):
-    def __init__(self, data: bytes, allowed: tuple[type, ...]):
+    def __init__(self, data: bytes, allowed: tuple[type, ...]) -> None:
         super().__init__(io.BytesIO(data))
         self.allowed = {(kind.__module__, kind.__qualname__): kind for kind in allowed}
 
-    def find_class(self, module: str, name: str):
+    def find_class(self, module: str, name: str) -> Any:
         kind = self.allowed.get((module, name))
         if kind is None:
             raise pickle.UnpicklingError(f"{module}.{name} is not part of this cache")
         return kind
 
 
-def load(path: Path, stamp: str, *allowed: type):
+def load(path: Path, stamp: str, *allowed: type) -> NavFix | None:
     """What was saved under `stamp`, or None: no cache, another stamp (the source file changed), or a file that
     holds anything but `allowed` classes and plain data."""
     try:
@@ -37,7 +44,7 @@ def load(path: Path, stamp: str, *allowed: type):
     return value if saved_stamp == stamp else None
 
 
-def save(path: Path, stamp: str, value) -> None:
+def save(path: Path, stamp: str, value: Airways | NavFix) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(pickle.dumps((stamp, value)))
     private(path)

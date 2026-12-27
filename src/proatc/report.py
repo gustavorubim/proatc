@@ -20,12 +20,18 @@ import sys
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import phraseology as say
 from .callsigns import Partial
 from .config import editable_values, load_settings, openrouter_key, private, private_folder, safe_url, url_secrets
 from .flightlog import has_flight
 from .soundcheck import last
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from .config import Config
 
 ISSUE_URL = "https://github.com/gustavorubim/proatc/issues/new"
 RECENT_S = 60  # a journal younger than this is from a restart: the one before it is the flight
@@ -72,7 +78,7 @@ SHOWN = 'To leave out the callsign and exact positions, make the report again wi
 # ---- secrets ---------------------------------------------------------------------
 
 
-def secrets(config=None) -> list[str]:
+def secrets(config: Config | None = None) -> list[str]:
     """The values that must never leave the computer: the key, the SimBrief ID, the pairing code, a password or
     token in the local model's address, and the user's home folder (which holds their name), as errors write it.
     The local model's address as it is in use (`config`, which includes config.toml) and as the app saved it."""
@@ -101,7 +107,7 @@ def scrub(text: str, hidden: list[str]) -> str:
     return text
 
 
-def safe_settings(config) -> dict:
+def safe_settings(config: Config) -> dict:
     """The settings the settings window shows, which hold no secret; the local model's address cleaned."""
     values = editable_values(config)
     values["llm"]["local_url"] = safe_url(values["llm"]["local_url"])
@@ -138,7 +144,7 @@ def callsigns(entries: list) -> list[str]:
     around have callsigns too, which are not the pilot's: they are left as they are."""
     found: set[str] = set()
 
-    def walk(value) -> None:
+    def walk(value: Any) -> None:
         if isinstance(value, dict):
             for key, inner in value.items():
                 if key in OTHERS:
@@ -162,7 +168,7 @@ def any_of(names: list[str]) -> re.Pattern | None:
     return re.compile(rf"(?<![A-Za-z0-9])(?:{joined})(?![A-Za-z0-9])", re.IGNORECASE) if joined else None
 
 
-def mask(value, names: re.Pattern | None, partial: Partial | None = None):
+def mask(value: Any, names: re.Pattern | None, partial: Partial | None = None) -> Any:
     """A journal entry with the callsign masked and positions rounded to one decimal. `partial` finds the callsign
     where only part of it was said: in the pilot's own words, not in a controller's, who says it whole."""
     if isinstance(value, dict):
@@ -186,7 +192,7 @@ def _coarse(text: str) -> str:
     return re.sub(r"-?\d+\.\d+", lambda number: f"{float(number.group()):.1f}", text)
 
 
-def rounded(value):
+def rounded(value: float | list) -> float | list:
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
@@ -228,7 +234,7 @@ def version() -> str:
         return "source"
 
 
-def write(home: Path, config, hide: bool, computer: list[dict], now: datetime | None = None) -> Path:
+def write(home: Path, config: Config, hide: bool, computer: list[dict], now: datetime | None = None) -> Path:
     """Write the report to `logs/reports/` in the data folder `home`. Returns the zip's path."""
     now = now or datetime.now()
     logs = home / "logs"

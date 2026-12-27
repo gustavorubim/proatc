@@ -16,6 +16,10 @@ import signal
 import threading
 import time
 from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +77,7 @@ def leave(close: Callable[[], None]) -> None:
 def on_stop(close: Callable[[], None]) -> None:
     """End on SIGTERM, and when the app that started the engine is gone. Called from the main thread."""
 
-    def told(*_) -> None:  # in a thread: the signal can come in the middle of anything, a held lock included
+    def told(*_: Any) -> None:  # in a thread: the signal can come in the middle of anything, a held lock included
         threading.Thread(target=leave, args=(close,), name="leaving", daemon=True).start()
 
     signal.signal(signal.SIGTERM, told)

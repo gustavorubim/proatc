@@ -27,8 +27,12 @@ import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .config import MODELS_DIR
+
+if TYPE_CHECKING:
+    from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -121,7 +125,7 @@ def server_download() -> Download | None:
 
 
 def fetch(what: Download, folder: Path, arrived: Callable[[int], None] = lambda n: None,
-          stop: Callable[[], bool] = lambda: False, client=None) -> Path:  # fmt: skip
+          stop: Callable[[], bool] = lambda: False, client: Any=None) -> Path:  # fmt: skip
     """Download a file into `folder`, and give it its name only when it is whole and as it was published. What an earlier
     try left is carried on with. `arrived` is told how many bytes are there; `stop` ends it, keeping what came."""
     import httpx
@@ -192,7 +196,7 @@ def program(folder: Path) -> Path | None:
 # ---- ending with the engine -----------------------------------------------------------------------------------------
 
 
-def _tie_windows(process: subprocess.Popen):
+def _tie_windows(process: subprocess.Popen) -> int:
     """Put the server in a job that Windows ends as soon as the engine is gone, a crash included. The handle returned
     is that job: it must be kept."""
     import ctypes
@@ -226,7 +230,7 @@ def _tie_windows(process: subprocess.Popen):
 WATCHER = 'while kill -0 "$1" 2>/dev/null; do kill -0 "$2" 2>/dev/null || exit 0; sleep 1; done; kill -9 "$2" 2>/dev/null'
 
 
-def tie(process: subprocess.Popen):
+def tie(process: subprocess.Popen) -> int:
     """See that the server ends when this process does, however it does. What is returned must be kept."""
     try:
         if sys.platform == "win32":
@@ -265,7 +269,7 @@ class Builtin:
         folder: Path = FOLDER,
         changed: Callable[[], None] = lambda: None,
         tell: Callable[[str, str], None] = lambda *_: None,
-    ):
+    ) -> None:
         self.folder = folder
         self.changed = changed  # the address or the state changed
         self.tell = tell  # ("info" | "error", what happened)

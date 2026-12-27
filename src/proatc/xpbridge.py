@@ -13,12 +13,18 @@ import json
 import threading
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import httpx
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
 from .phraseology import filed_callsign, spoken_callsign
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from .simstate import SimState
 
 # key -> dataref name. All verified against X-Plane 12.4.4.
 DATAREFS = {
@@ -159,7 +165,7 @@ PROBLEMS = {
 class SimUnavailable(RuntimeError):
     """The sim cannot be read or written. `kind` says why, for the window: a key of PROBLEMS, "version" or "other"."""
 
-    def __init__(self, message: str = "", kind: str = "other"):
+    def __init__(self, message: str = "", kind: str = "other") -> None:
         super().__init__(message)
         self.kind = kind
 
@@ -195,7 +201,7 @@ class _Ref:
     value_type: str
 
 
-def decode_value(value_type: str, raw):
+def decode_value(value_type: str, raw: SimState) -> float | list | str | None:
     """Turn a Web API value into a plain Python value."""
     if value_type == "data":
         if not isinstance(raw, str):
@@ -244,7 +250,7 @@ def describe(state: dict) -> dict:
 
 
 class XPBridge:
-    def __init__(self, host: str = "localhost", port: int = 8086):
+    def __init__(self, host: str = "localhost", port: int = 8086) -> None:
         self.rest = f"http://{host}:{port}/api/v3"
         self.ws_url = f"ws://{host}:{port}/api/v3"
         self.capabilities_url = f"http://{host}:{port}/api/capabilities"
@@ -329,7 +335,7 @@ class XPBridge:
                 raise SimUnavailable(f"X-Plane's Web API refused the dataref lookup (HTTP {refused[0]}).", kind="other")
             raise SimUnavailable(PROBLEMS["no_flight"], kind="no_flight")
 
-    def write(self, key: str, value) -> None:
+    def write(self, key: str, value: Any) -> None:
         """Set one dataref. Used only to tune a COM radio when the pilot asks for it in the app."""
         ref_id = next((ref.id for ref in self._refs.values() if ref.key == key), None)
         if ref_id is None:

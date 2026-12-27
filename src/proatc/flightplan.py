@@ -42,7 +42,7 @@ class FlightPlan:
         return {key: value for key, value in data.items() if value not in (None, "", [])}
 
 
-def _text(value) -> str | None:
+def _text(value: dict | str | None) -> str | None:
     """SimBrief gives missing values as {} or empty strings."""
     return value.strip() if isinstance(value, str) and value.strip() else None
 

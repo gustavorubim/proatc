@@ -7,11 +7,20 @@ import json
 import sys
 import time
 from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
 from .config import BUILTIN_MODELS
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+    from typing import Any
 
-def cmd_check(config) -> int:
+    from .config import Config
+    from .navdata import AirportDB
+
+
+def cmd_check(config: Config) -> int:
     from .xpbridge import SimUnavailable, XPBridge, describe
 
     bridge = XPBridge(config.sim.host, config.sim.port)
@@ -51,21 +60,21 @@ def cmd_check(config) -> int:
         return 1
 
 
-def cmd_devices(config) -> int:
+def cmd_devices(config: Config) -> int:
     from .audio_io import list_devices
 
     print(list_devices())
     return 0
 
 
-def cmd_setup_models(config) -> int:
+def cmd_setup_models(config: Config) -> int:
     from .tts import download_models
 
     download_models()
     return 0
 
 
-def cmd_say(config, text: str) -> int:
+def cmd_say(config: Config, text: str) -> int:
     from .audio_io import play
     from .radio_fx import radio_effect
     from .tts import TextToSpeech
@@ -77,7 +86,7 @@ def cmd_say(config, text: str) -> int:
     return 0
 
 
-def _live_state(config) -> dict:
+def _live_state(config: Config) -> dict:
     """Raw sim values, or {} when the sim is not running."""
     from .xpbridge import SimUnavailable, XPBridge
 
@@ -87,7 +96,7 @@ def _live_state(config) -> dict:
         return {}
 
 
-def cmd_airport(config, ident: str) -> int:
+def cmd_airport(config: Config, ident: str) -> int:
     from .navdata import AirportDB
 
     airport = AirportDB.open(config.sim.xplane_path).airport(ident)
@@ -103,7 +112,7 @@ def cmd_airport(config, ident: str) -> int:
     return 0
 
 
-def cmd_atis(config, ident: str, speak: bool) -> int:
+def cmd_atis(config: Config, ident: str, speak: bool) -> int:
     from .atis import AtisBook
     from .navdata import AirportDB
     from .weather import SAMPLE, from_snapshot
@@ -139,12 +148,12 @@ def cmd_atis(config, ident: str, speak: bool) -> int:
     return 0
 
 
-def cmd_keytest(config) -> int:
+def cmd_keytest(config: Config) -> int:
     from pynput import keyboard
 
     print(f"Press any key to see its name (configured push-to-talk key: {config.ptt.key}). Esc to quit.")
 
-    def on_press(key):
+    def on_press(key: Any) -> Any:
         name = key.char if isinstance(key, keyboard.KeyCode) else key.name
         print(f"  key name: {name}")
         return key != keyboard.Key.esc
@@ -154,13 +163,13 @@ def cmd_keytest(config) -> int:
     return 0
 
 
-def cmd_sound_check(config) -> int:
+def cmd_sound_check(config: Config) -> int:
     from .soundcheck import run_in_terminal
 
     return run_in_terminal(config, _live_state(config))
 
 
-def cmd_report(config, hide: bool) -> int:
+def cmd_report(config: Config, hide: bool) -> int:
     from .config import PROJECT_DIR
     from .report import ISSUE_URL, write
     from .system_check import this_computer
@@ -174,14 +183,16 @@ def cmd_report(config, hide: bool) -> int:
     return 0
 
 
-def cmd_run(config) -> int:
+def cmd_run(config: Config) -> int:
     from .voice_loop import run
 
     run(config)
     return 0
 
 
-def _real_engine(config, db, seed=None, settings: dict | None = None, reported_weather: bool = True):
+def _real_engine(
+    config: Config, db: AirportDB, seed: Any = None, settings: dict | None = None, reported_weather: bool = True
+) -> Any:
     """An engine on this machine's X-Plane data, as the app builds it. `settings` overrides the holding and
     traffic settings of the config. Without `reported_weather` every airport has the sim's weather at the
     aircraft: the METAR file in X-Plane's folder changes from day to day, and a kept flight must not."""
@@ -202,7 +213,7 @@ def _real_engine(config, db, seed=None, settings: dict | None = None, reported_w
     )  # fmt: skip
 
 
-def cmd_replay(config, path: str) -> int:
+def cmd_replay(config: Config, path: str) -> int:
     from .navdata import AirportDB
     from .replay import load, replay
 
@@ -213,24 +224,24 @@ def cmd_replay(config, path: str) -> int:
     return 1 if result.differences else 0
 
 
-def _journal_runner(config):
+def _journal_runner(config: Config) -> Any:
     """Replays a kept journal on this machine's X-Plane data, with the settings it was kept with."""
     from .navdata import AirportDB
     from .replay import replay
 
     db = AirportDB.open(config.sim.xplane_path)
 
-    def run(payload: dict, settings: dict):
+    def run(payload: dict, settings: dict) -> Any:
         return replay(payload, db, lambda seed: _real_engine(config, db, seed, settings, reported_weather=False))
 
     return run
 
 
-def _settings(config) -> dict:
+def _settings(config: Config) -> dict:
     return {"holding": config.atc.holding, "traffic": config.atc.traffic}
 
 
-def cmd_journals(config, args) -> int:
+def cmd_journals(config: Config, args: Any) -> int:
     """Keep real flights and check them before a release: see journals.py and docs/testing.md."""
     from pathlib import Path
 
@@ -264,7 +275,7 @@ def cmd_journals(config, args) -> int:
     return 1 if changed else 0
 
 
-def _accept(config, journals, folder, args) -> int:
+def _accept(config: Config, journals: Any, folder: Path, args: Any) -> int:
     if args.all == bool(args.name):
         print("Name one kept flight, or --all")
         return 1
@@ -295,7 +306,7 @@ def _journal_folders() -> list:
     return [PROJECT_DIR / "logs" / "journal", app / "Pro ATC" / "engine" / "logs" / "journal"]
 
 
-def cmd_airac(config) -> int:
+def cmd_airac(config: Config) -> int:
     from . import airac
     from .navdata import find_apt_dat
 
@@ -314,7 +325,7 @@ def cmd_airac(config) -> int:
     return 0
 
 
-def cmd_health(config, path: str | None) -> int:
+def cmd_health(config: Config, path: str | None) -> int:
     from pathlib import Path
 
     from .health import as_text, check
@@ -334,7 +345,7 @@ def cmd_health(config, path: str | None) -> int:
     return 1 if findings else 0
 
 
-def cmd_review(config, path: str | None, share: bool) -> int:
+def cmd_review(config: Config, path: str | None, share: bool) -> int:
     """Review a flight's journal (default: the newest); with --share, write its anonymous copy too."""
     from pathlib import Path
 
@@ -363,7 +374,7 @@ def cmd_review(config, path: str | None, share: bool) -> int:
     return 1 if findings else 0
 
 
-def _airport_locator(config):
+def _airport_locator(config: Config) -> Any:
     """An airport's position from this machine's X-Plane data; None without X-Plane, and then the
     distance to the destination is judged from where the aircraft landed."""
     from .navdata import AirportDB
@@ -374,7 +385,7 @@ def _airport_locator(config):
         print("(X-Plane's airport data was not found: distances are judged from the landing, if any.)\n")
         return None
 
-    def locate(ident: str):
+    def locate(ident: str) -> Any:
         airport = db.airport(ident)
         return (airport.lat, airport.lon) if airport else None
 
@@ -387,7 +398,12 @@ def _say_now(line: str) -> None:
 
 
 def cmd_bench_real(
-    config, path: str, show: str | None = None, dump: str | None = None, descent: float | None = None, workers: int | None = None
+    config: Config,
+    path: str,
+    show: str | None = None,
+    dump: str | None = None,
+    descent: float | None = None,
+    workers: int | None = None,
 ) -> int:
     """The engine's flights of given city pairs beside real ones (`realcheck.py`). `show`: one pair's radio work.
     `descent`: the model pilot's rate down below 10,000 ft, in place of a jet's. `workers`: flights flown at once."""
@@ -420,7 +436,7 @@ def cmd_bench_real(
     return 0
 
 
-def cmd_verify_data(config, count: int) -> int:
+def cmd_verify_data(config: Config, count: int) -> int:
     from .navdata import AirportDB
     from .verify import pick_airports, sweep
 
@@ -430,7 +446,7 @@ def cmd_verify_data(config, count: int) -> int:
     return 1 if report.failures else 0
 
 
-def cmd_verify_battery(config, out: str, against: str | None, workers: int | None, only: str | None) -> int:
+def cmd_verify_battery(config: Config, out: str, against: str | None, workers: int | None, only: str | None) -> int:
     """Every flight check in one go, into a folder, and beside an earlier one (`battery.py`)."""
     from . import battery
     from .flights import default_workers
@@ -447,7 +463,7 @@ def _flight_count(text: str) -> int | None:
 
 
 def cmd_verify_flights(
-    config,
+    config: Config,
     count: int | None,
     show: str | None,
     full: bool = False,
@@ -483,7 +499,7 @@ def cmd_verify_flights(
 
 
 def _verify_full(
-    db, count: int, show: str | None, mistakes: int | None = None, unusual: int | None = None, alone: int | None = None, seed: int = 1, asks: bool = False, stream: int = 0,
+    db: AirportDB, count: int, show: str | None, mistakes: int | None = None, unusual: int | None = None, alone: int | None = None, seed: int = 1, asks: bool = False, stream: int = 0,
     stars: bool = False, aircraft: str = "A20N", dump: str | None = None, against: str | None = None, workers: int = 1,
 ) -> int:  # fmt: skip
     """Gate to gate: clearance, taxi, takeoff, the climb, the cruise, the approach, landing and taxi to a stand.
@@ -547,7 +563,7 @@ def _verify_full(
     return 1 if any(problems for _, problems, _ in results) else 0
 
 
-def cmd_traffic(config, args) -> int:
+def cmd_traffic(config: Config, args: Any) -> int:
     """Real-world traffic without the app: save a few minutes of it, or see what the controllers make of a saved feed."""
     from . import fitting, realtraffic, traffic
     from .config import env_value
@@ -640,7 +656,7 @@ def cmd_traffic(config, args) -> int:
 
 
 @contextmanager
-def language_model(config, builtin: str = ""):
+def language_model(config: Config, builtin: str = "") -> Iterator:
     """The language model of the settings, or a built-in one by its name, for a benchmark; None when there is none."""
     from .builtin import Builtin
     from .config import openrouter_key

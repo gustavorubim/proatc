@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -28,6 +29,13 @@ from .audio_io import MIC_RATE, Meter, device_name, play_underruns
 from .config import private, private_folder
 from .radio import SECOND_RADIO_GAIN, transmit
 from .radio_fx import radio_effect
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from typing import Any
+
+    from .config import Config, Tts
+    from .tts import TextToSpeech
 
 SENTENCE = "Radio check. This is the Pro ATC sound check. How do you read?"
 ATIS_TEXT = (
@@ -62,7 +70,7 @@ def refusal(connected: bool, state: dict, busy: bool, running: bool = False) -> 
 class Timed:
     """Stands between a voice engine and the radio, noting how long each piece of speech took to make."""
 
-    def __init__(self, tts, clock=time.perf_counter):
+    def __init__(self, tts: TextToSpeech, clock: Callable = time.perf_counter) -> None:
         self.tts, self.clock = tts, clock
         self.arrivals: list[tuple[float, float]] = []  # (when it was ready, seconds of sound in it)
         self.making = 0.0  # seconds spent waiting for the engine
@@ -71,10 +79,10 @@ class Timed:
     def streams(self) -> bool:
         return bool(getattr(self.tts, "streams", False))
 
-    def stream(self, text: str, voice: str | None = None, speed: float | None = None):
+    def stream(self, text: str, voice: str | None = None, speed: float | None = None) -> Iterator:
         pieces, rate = self.tts.stream(text, voice, speed)
 
-        def noted():
+        def noted() -> Iterator:
             try:
                 while True:
                     asked = self.clock()
@@ -90,7 +98,7 @@ class Timed:
 
         return noted(), rate
 
-    def speak(self, text: str, voice: str | None = None, speed: float | None = None):
+    def speak(self, text: str, voice: str | None = None, speed: float | None = None) -> tuple:
         asked = self.clock()
         samples, rate = self.tts.speak(text, voice, speed)
         self._arrived(asked, len(samples) / rate)
@@ -125,11 +133,11 @@ class Timed:
 class Kit:
     """What the sound check plays and records with: the app's own sound parts, or the terminal's."""
 
-    tts: object  # the TextToSpeech in use
-    player: object  # the first radio's Player
-    second: object  # the SecondRadio: its player plays alongside the first
-    recorder: object
-    config: object
+    tts: TextToSpeech | Any  # the voice in use
+    player: Any  # the first radio's Player
+    second: Any  # the SecondRadio: its player plays alongside the first
+    recorder: Any
+    config: Config
     engines: Callable[[], list[tuple[str, object]]]  # (name, a TextToSpeech, or why it could not be loaded)
     clock: Callable[[], float] = time.perf_counter
     sleep: Callable[[float], None] = time.sleep
@@ -139,7 +147,7 @@ def meter_text(meter: Meter) -> dict:
     return {"opened": meter.opened, "frames": meter.frames, "underruns": meter.underruns, "failed": meter.failed}
 
 
-def controller(kit: Kit, tts) -> dict:
+def controller(kit: Kit, tts: TextToSpeech) -> dict:
     """Say the sentence on the first radio, the way a controller's reply is said, and measure it."""
     meter, timed = Meter(), Timed(tts, kit.clock)
     kit.player.meter = meter
@@ -303,7 +311,7 @@ def run(kit: Kit, ask: Ask, tell: Tell) -> dict:
     total = 3 + len(engines)
     steps: list[dict] = []
 
-    def record(step_id, title, question, measured, shown, answer, name=""):
+    def record(step_id: str, title: str, question: str, measured: dict, shown: str, answer: bool | None, name: str = "") -> bool:
         steps.append({"id": step_id, "title": title, "question": question, "answer": answer, "measured": measured,
                       "shown": shown, "problems": problems(step_id, measured, answer, name)})  # fmt: skip
         return answer is not None or not question
@@ -383,7 +391,7 @@ def last(folder: Path) -> dict | None:
         return None
 
 
-def load_engines(current, settings, load=None) -> list[tuple[str, object]]:
+def load_engines(current: TextToSpeech, settings: Tts, load: Callable | None = None) -> list[tuple[str, object]]:
     """Every voice engine: the one in use, and the others if they load (Phonon may not be installed)."""
     from .tts import ENGINES, TextToSpeech
 
@@ -405,7 +413,7 @@ def load_engines(current, settings, load=None) -> list[tuple[str, object]]:
 # ---- from the terminal: `proatc sound-check` ------------------------------------
 
 
-def run_in_terminal(config, state: dict, ask_person=input) -> int:
+def run_in_terminal(config: Config, state: dict, ask_person: Callable = input) -> int:
     """The same check, with questions asked in the terminal. Writes a journal of its own."""
     from .audio_io import Player, Recorder
     from .config import PROJECT_DIR
@@ -423,10 +431,10 @@ def run_in_terminal(config, state: dict, ask_person=input) -> int:
     second = SecondRadio(None, None, tts, Player(config.audio.output_device, alongside=True), None, config)
     kit = Kit(tts, player, second, Recorder(config.audio.input_device), config, lambda: load_engines(tts, config.tts))
 
-    def tell(step, total, title, text):
+    def tell(step: int, total: int, title: str, text: str) -> None:
         print(f"\n[{step}/{total}] {title}: {text}" if total else text, flush=True)
 
-    def ask(step, total, title, shown, question):
+    def ask(step: int, total: int, title: str, shown: str, question: str) -> bool:
         print(f"  {shown}")
         while True:
             try:

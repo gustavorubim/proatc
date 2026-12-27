@@ -35,10 +35,15 @@ import json
 import statistics
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import flown
 from .flights import GateToGate, in_parallel
 from .navdata import AirportDB
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
 
 FURTHEST = 3  # the pairs furthest from the real figure, named for each measure
 
@@ -68,7 +73,12 @@ def fly_case(db: AirportDB, shared: dict, case: dict, seed: int, low_fpm: float 
 
 
 def fly_cases(
-    db: AirportDB, cases: list[dict], progress=None, low_fpm: float | None = None, workers: int = 1, share=None
+    db: AirportDB,
+    cases: list[dict],
+    progress: Any = None,
+    low_fpm: float | None = None,
+    workers: int = 1,
+    share: Callable | None = None,
 ) -> list[dict]:
     """Every case, once for each of its seeds: the records, in order. `workers`, `share`: flights flown at once, and
     what reads the data they share (`flights.in_parallel`)."""

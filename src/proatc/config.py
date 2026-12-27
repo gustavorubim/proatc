@@ -13,9 +13,13 @@ import time
 import tomllib
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
 from . import hotkeys
+
+if TYPE_CHECKING:
+    from typing import Any
 
 # Where the key, settings, speech models and airport index live. From a source checkout that is the
 # project folder; the installed app points PROATC_HOME at its own data folder.
@@ -202,7 +206,7 @@ EDITABLE: dict[str, dict[str, object]] = {
 }
 
 
-def _apply(target, values: dict) -> None:
+def _apply(target: Any, values: dict) -> None:
     known = {f.name for f in fields(target)}
     for key, value in values.items():
         if key not in known:
@@ -247,7 +251,7 @@ def validate(changes: dict) -> dict:
     return cleaned
 
 
-def still_valid(remembered) -> dict:
+def still_valid(remembered: dict) -> dict:
     """The remembered changes this version knows and allows. One it does not, from another version or written by
     hand, is left out by itself: it used to take every other one with it."""
     kept: dict = {}

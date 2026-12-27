@@ -43,7 +43,7 @@ class Airspace:
     points: list[tuple[float, float]]
     box: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # min lat, max lat, min lon, max lon
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.points and self.box == (0.0, 0.0, 0.0, 0.0):
             lats, lons = [p[0] for p in self.points], [p[1] for p in self.points]
             self.box = (min(lats), max(lats), min(lons), max(lons))
@@ -94,7 +94,7 @@ def _limit(text: str) -> tuple[float, bool]:
     return value, "AGL" in text or "AGND" in text
 
 
-def parse_openair(lines) -> list[Airspace]:
+def parse_openair(lines: list) -> list[Airspace]:
     found: list[Airspace] = []
     kind = name = None
     floor, ceiling, points = (0.0, False), (UNLIMITED_FT, False), []
@@ -141,7 +141,7 @@ class AirspaceIndex:
     spaces: list[Airspace] = field(default_factory=list)
     grid: dict[tuple[int, int], list[int]] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.spaces and not self.grid:
             for number, space in enumerate(self.spaces):
                 south, north, west, east = space.box
@@ -168,7 +168,9 @@ class AirspaceIndex:
         ]
         return min(zones, key=lambda space: space.area, default=None)
 
-    def ahead(self, lat: float, lon: float, track: float, altitude_ft: float, within_nm: float, kinds, skip=()) -> tuple:
+    def ahead(
+        self, lat: float, lon: float, track: float, altitude_ft: float, within_nm: float, kinds: tuple, skip: set | tuple = ()
+    ) -> tuple:
         """(airspace, miles) for the first airspace of these kinds on the present track that the aircraft
         is not already in, or (None, None)."""
         scale = max(math.cos(math.radians(lat)), 0.05)

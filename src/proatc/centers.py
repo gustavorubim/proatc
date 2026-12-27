@@ -16,10 +16,14 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import cache as cached
 from .config import PROJECT_DIR
-from .navdata import FREQ_TOLERANCE_KHZ, wrap_lon
+from .navdata import FREQ_TOLERANCE_KHZ, Airport, Station, wrap_lon
+
+if TYPE_CHECKING:
+    from typing import Any
 
 ATC_FILES = (
     "Custom Data/1200 atc data/Earth nav data/atc.dat",
@@ -116,7 +120,7 @@ class CenterStation:
     center: Center
     khz: int
     kind: str = "center"
-    airport = None
+    airport: Airport | None = None  # it has none, but where it works an approach itself (notower.working)
     label: str = ""
     distance_nm: float = 0.0
 
@@ -129,7 +133,11 @@ class CenterStation:
         return f"CTR:{self.center.facility}:{self.center.name}"
 
 
-def parse_atc(lines) -> list[Center]:
+# Whoever is on a frequency: one of an airport's controllers, or a centre.
+type AnyStation = Station | CenterStation
+
+
+def parse_atc(lines: Any) -> list[Center]:
     centers: list[Center] = []
     current: Center | None = None
     role = ""
@@ -183,7 +191,7 @@ def parse_atc(lines) -> list[Center]:
 
 
 class CenterIndex:
-    def __init__(self, centers: list[Center]):
+    def __init__(self, centers: list[Center]) -> None:
         self.centers = centers
         self._working: dict[int, list[Center]] = {}  # frequency -> the centres that work it: asked every second
 

@@ -87,7 +87,7 @@ def parse_metar(report: str, field_elev_ft: float = 0.0, older_wind: str = "") -
 class MetarStore:
     """The newest METAR file in X-Plane's folder, reloaded when a newer one appears."""
 
-    def __init__(self, xplane_root: Path | None):
+    def __init__(self, xplane_root: Path | None) -> None:
         self.folder = xplane_root / FOLDER if xplane_root else None
         self._file: Path | None = None
         self._read: tuple | None = None  # its name, size and time when it was read: X-Plane may still be writing it

@@ -16,8 +16,13 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from .navdata import distance_nm
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
 
 SILENT_AFTER_S = 60  # a frequency nobody answers on, for longer than this while airborne
 HANDOFF_WINDOW_S = 120  # time to tune a hand-off's frequency
@@ -58,7 +63,7 @@ TUNED_INFO = re.compile(r"^COM\d tuned to (\d{3}\.\d{1,3})")
 RADIO = ("pilot", "atc", "understood", "silent")
 
 
-def check(records, locate=None) -> list[dict]:
+def check(records: list, locate: Callable | None = None) -> list[dict]:
     """Findings for a flight. `records` are journal or FlightLog entries in time order; `locate(ident)`,
     when given, returns an airport's (lat, lon) so the distance to the destination can be judged."""
     records = [r for r in records if isinstance(r, dict) and isinstance(r.get("t"), int | float)]
@@ -79,7 +84,7 @@ def check(records, locate=None) -> list[dict]:
 # ---- reading the records ----------------------------------------------------------------
 
 
-def _finding(kind: str, t: float, text: str, **detail) -> dict:
+def _finding(kind: str, t: float, text: str, **detail: Any) -> dict:
     return {"kind": kind, "t": t, "time": _clock(t), "text": text, "detail": detail}
 
 
@@ -105,7 +110,7 @@ def _paused(record: dict) -> bool:
     return bool(_raw(record).get("paused"))
 
 
-def _khz(mhz) -> int | None:
+def _khz(mhz: str) -> int | None:
     try:
         return int(round(float(mhz) * 1000))
     except (TypeError, ValueError):
@@ -379,7 +384,7 @@ def _correction(record: dict) -> bool:
     return ", negative, " in text or ("I say again, " in text and "go around" not in text)
 
 
-def arrival_contact(records: list[dict], locate=None) -> list[dict]:
+def arrival_contact(records: list[dict], locate: Callable | None = None) -> list[dict]:
     """A flight that landed without ever talking to approach or tower, or that reached approach
     inside fifteen miles of its destination: the hand-off chain broke before the airport."""
     landing = _landing(records)
@@ -437,7 +442,7 @@ def _landing(records: list[dict]) -> dict | None:
     return None
 
 
-def _destination(records: list[dict], locate) -> tuple[float, float] | None:
+def _destination(records: list[dict], locate: Callable | None) -> tuple[float, float] | None:
     if locate is None:
         return None
     plans = [r.get("plan") for r in records if r.get("type") == "plan" and r.get("plan")]

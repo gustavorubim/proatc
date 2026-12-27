@@ -17,10 +17,14 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import cache as cached
 from .config import PROJECT_DIR
 from .navdata import distance_nm
+
+if TYPE_CHECKING:
+    from .navfix import NavFix
 
 FOLDERS = ("Custom Data", "Resources/default data")
 CACHE = PROJECT_DIR / "data" / "airways-v1.pickle"
@@ -59,7 +63,7 @@ class Airways:
         return list(reversed(path))
 
 
-def parse_airways(lines) -> Airways:
+def parse_airways(lines: list) -> Airways:
     found = Airways()
     for line in lines:
         try:
@@ -105,7 +109,9 @@ def spoken_coordinate(name: str) -> str | None:
     return f"{lat} {words[match.group(3)]} {lon} {words[match.group(6)]}"
 
 
-def expand(route: list[str], airways: Airways | None, navfix, start: tuple[float, float]) -> list[tuple[str, float, float]]:
+def expand(
+    route: list[str], airways: Airways | None, navfix: NavFix | None, start: tuple[float, float]
+) -> list[tuple[str, float, float]]:
     """A filed route as every waypoint it passes, with positions, in order.
 
     Tokens that are not waypoints or airways (DCT, SID and STAR names, speed and level groups) are

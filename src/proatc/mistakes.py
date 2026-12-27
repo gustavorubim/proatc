@@ -14,6 +14,7 @@ from __future__ import annotations
 import random
 import re
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from . import vfr
 from .atis import AtisBook
@@ -22,6 +23,13 @@ from .intents import Intent
 from .navdata import GROUND_SIDE
 from .replychecks import CONTACT, spoken_khz
 from .weather import Cloud
+
+if TYPE_CHECKING:
+    from .atis import Issue
+    from .centers import AnyStation
+    from .engine import Reply
+    from .navdata import AirportDB, Station
+    from .simstate import SimState
 
 # What can go wrong: (the mistake, how many chances to make it pass by first). A hand-off or a readback comes many
 # times in a flight; which one it goes wrong on is part of the choice.
@@ -58,7 +66,9 @@ WEATHER_S = 40.0  # low clouds come and go this often: the ATIS letter must not
 class MistakenPilot(GateToGate):
     """A pilot who makes the mistakes in `plan`: {mistake: how many chances to let pass first}."""
 
-    def __init__(self, db, shared: dict, origin_ident: str, destination_ident: str, plan: dict[str, int], rng: random.Random):
+    def __init__(
+        self, db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, plan: dict[str, int], rng: random.Random
+    ) -> None:
         self.plan, self.rng = dict(plan), rng  # still to be made
         self.made: list[str] = []
         self.book = AtisBook()
@@ -89,7 +99,7 @@ class MistakenPilot(GateToGate):
     def problem(self, kind: str, detail: str, stop: bool = False) -> None:
         super().problem(kind, f"{detail}\n      (mistakes made: {', '.join(self.made) or 'none yet'})", stop)
 
-    def _issue(self, station):
+    def _issue(self, station: AnyStation) -> Issue | None:
         """The airport's ATIS as the app keeps it, under clouds that come and go."""
         if station.airport is None:
             return None
@@ -98,12 +108,12 @@ class MistakenPilot(GateToGate):
         now = replace(weather, clouds=[*passing, *weather.clouds])
         return self.book.current(station.airport, now, 43200.0 + self.t)
 
-    def _who_answers(self, khz: int):
+    def _who_answers(self, khz: int) -> Station | None:
         return self.watch.answering(self._raw(), khz)
 
     # ---- at the start ---------------------------------------------------------------------------------------------
 
-    def _starts_on(self, first) -> int:
+    def _starts_on(self, first: Station) -> int:
         mistake = "starts on another airport's frequency"
         if mistake in self.plan:
             plane, options = self.plane, []
@@ -121,11 +131,11 @@ class MistakenPilot(GateToGate):
 
     # ---- calls ----------------------------------------------------------------------------------------------------
 
-    def _say(self, station, raw: dict, call: tuple[str, dict]) -> dict:
+    def _say(self, station: Station, raw: SimState, call: tuple[str, dict]) -> dict:
         """A call the pilot makes of their own accord, not from the app's menu."""
         return {"label": call[0], "text": f"{self.engine.opening(station, raw)}{call[0]}", "intent": dict(call[1])}
 
-    def _next_call(self, station, issue, raw) -> dict | None:
+    def _next_call(self, station: AnyStation, issue: Issue | None, raw: SimState) -> dict | None:
         if self.unheard is not None:
             return None  # waiting for nothing: the pilot does not know anything was said
         if self.later is not None:
@@ -163,7 +173,7 @@ class MistakenPilot(GateToGate):
         self.wrong, self.khz = (stage, self.khz), other.khz
         return True
 
-    def _transmit(self, station, issue, raw, call: dict) -> None:
+    def _transmit(self, station: AnyStation, issue: Issue | None, raw: SimState, call: dict) -> None:
         if self.wrong is not None:
             (stage, right), self.wrong = self.wrong, None
             before = self.stage
@@ -189,7 +199,7 @@ class MistakenPilot(GateToGate):
             self._make("calls twice", call["label"])
             super()._transmit(station, issue, raw, call)
 
-    def _ask_again(self, station, issue, raw, call: dict) -> None:
+    def _ask_again(self, station: Station, issue: Issue, raw: SimState, call: dict) -> None:
         """The hand-off this controller gave is said again, and made."""
         self.forgotten = False
         super()._transmit(station, issue, raw, call)
@@ -199,7 +209,7 @@ class MistakenPilot(GateToGate):
         if self.later is not None:
             self._tune_at_last()
 
-    def _ground_instruction(self, reply) -> None:
+    def _ground_instruction(self, reply: Reply) -> None:
         if "cleared for takeoff" in reply.text and not self.has_clearance:
             self.problem("cleared for takeoff without an I F R clearance", reply.text, stop=True)
             return
@@ -209,7 +219,7 @@ class MistakenPilot(GateToGate):
 
     # ---- readbacks ------------------------------------------------------------------------------------------------
 
-    def _read_back(self, station, issue, raw, reply) -> None:
+    def _read_back(self, station: AnyStation, issue: Issue | None, raw: SimState, reply: Reply) -> None:
         for mistake, spoil in (
             ("reads back a wrong item", self._wrong_item),
             ("leaves an item out of a readback", self._missing_item),
@@ -259,7 +269,7 @@ class MistakenPilot(GateToGate):
 
     # ---- hand-offs ------------------------------------------------------------------------------------------------
 
-    def _heard(self, station, issue, raw, reply) -> None:
+    def _heard(self, station: AnyStation, issue: Issue | None, raw: SimState, reply: Reply | None) -> None:
         flight = self.engine.flight
         if (
             self.unheard is None
@@ -279,7 +289,7 @@ class MistakenPilot(GateToGate):
             return
         super()._heard(station, issue, raw, reply)
 
-    def _radio(self, raw: dict) -> None:
+    def _radio(self, raw: SimState) -> None:
         if self.unheard is not None and self.t - self.unheard_at > NOT_REPEATED_S:
             self.problem("an instruction nobody read back is not said again", self.unheard.text, stop=True)
             return
@@ -292,7 +302,7 @@ class MistakenPilot(GateToGate):
         (_, self.khz, self.handed_to), self.later = self.later, None
         self.silent_nm = 0.0
 
-    def _follow(self, station, reply) -> None:
+    def _follow(self, station: AnyStation, reply: Reply) -> None:
         self.has_clearance = self.has_clearance or "squawk" in reply.expect
         tuned = self.khz
         if "frequency" in reply.expect:
@@ -325,7 +335,7 @@ class MistakenPilot(GateToGate):
         answering = self._who_answers(khz)
         self._make("dials a wrong frequency", f"{khz / 1000:.3f}, {answering.callsign if answering else 'nobody'} for {name}")
 
-    def _while_late(self, station, raw) -> dict | None:
+    def _while_late(self, station: AnyStation, raw: SimState) -> dict | None:
         """A hand-off is still to be made: the pilot has not changed frequency, or is on a wrong one."""
         when, right, name = self.later
         if self.forgotten:
@@ -338,7 +348,7 @@ class MistakenPilot(GateToGate):
             return self._say(station, raw, CHECK_IN if not self.plane.on_ground else CALLS.get(self.stage, CHECK_IN))
         return None
 
-    def _silent(self, raw: dict) -> None:
+    def _silent(self, raw: SimState) -> None:
         if self.later is not None:
             if self.forgotten or self.khz != self.later[1] and self.made[-1] == "makes a hand-off late":
                 self.forgotten = False
@@ -346,7 +356,7 @@ class MistakenPilot(GateToGate):
             return
         super()._silent(raw)
 
-    def _answered(self, station) -> None:
+    def _answered(self, station: AnyStation) -> None:
         if self.later is not None or self.wrong is not None:
             self.silent_nm, self.in_contact, self.station = 0.0, True, station
             return
@@ -363,7 +373,9 @@ def choose(seed: int, origin: str, destination: str) -> tuple[random.Random, dic
     return rng, {mistake: rng.randrange(MISTAKES[mistake]) for mistake in rng.sample(sorted(MISTAKES), rng.choice((1, 2)))}
 
 
-def fly_mistaken(db, shared: dict, origin: str, destination: str, seed: int = 1, plan: dict[str, int] | None = None):
+def fly_mistaken(
+    db: AirportDB, shared: dict, origin: str, destination: str, seed: int = 1, plan: dict[str, int] | None = None
+) -> tuple:
     """One flight gate to gate by a pilot who makes mistakes: (problems as (kind, detail), radio work)."""
     rng, chosen = choose(seed, origin, destination)
     pilot = MistakenPilot(db, shared, origin, destination, chosen if plan is None else plan, rng)

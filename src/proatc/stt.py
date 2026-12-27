@@ -5,10 +5,14 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from fnmatch import fnmatch
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from .config import MODELS_DIR, Stt
+
+if TYPE_CHECKING:
+    from typing import Any
 
 # Biases the recogniser toward radio phraseology instead of everyday English.
 BASE_PROMPT = (
@@ -97,7 +101,7 @@ def fetch(settings: Stt, progress: Callable[[float], None], size: Callable[[floa
     class Counted(tqdm):
         """Stands in for snapshot_download's progress bars: shows nothing, and passes on the bytes counted."""
 
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             kwargs["disable"] = True
             desc = str(kwargs.get("desc", "")) if kwargs.get("unit") == "B" else ""
             self.kind = "written" if desc.startswith("Reconstructing") else "arrived" if desc.startswith("Downloading") else None
@@ -105,7 +109,7 @@ def fetch(settings: Stt, progress: Callable[[float], None], size: Callable[[floa
             if self.kind == "written":
                 written_bar.append(self)
 
-        def update(self, n=1):
+        def update(self, n: int = 1) -> None:
             if self.kind and n:
                 counted[self.kind] += n
                 # Until every file has started, the hub's own sum is the whole.
@@ -126,7 +130,7 @@ def fetch(settings: Stt, progress: Callable[[float], None], size: Callable[[floa
 
 
 class SpeechToText:
-    def __init__(self, settings: Stt):
+    def __init__(self, settings: Stt) -> None:
         self.settings = settings
         if settings.device in ("auto", "cuda"):
             try:

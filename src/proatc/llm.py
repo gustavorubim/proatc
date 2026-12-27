@@ -12,11 +12,16 @@ import re
 import threading
 import time
 from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
 import httpx
 
 from .builtin import FREE_SLOT
 from .config import Llm, safe_url
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from typing import Any
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
 KEY_URL = "https://openrouter.ai/api/v1/key"  # what OpenRouter says about a key: costs nothing to ask
@@ -70,7 +75,7 @@ _call = threading.local()
 
 
 @contextmanager
-def one_call(local: bool = False):
+def one_call(local: bool = False) -> Iterator:
     """Every question asked in here is for one call by the pilot: they share one limit. A call may be read, read again
     with the conversation, and answered freely, and the pilot waits for all three."""
     before = getattr(_call, "until", None)
@@ -81,7 +86,7 @@ def one_call(local: bool = False):
         _call.until = before
 
 
-def _within(seconds: float, work):
+def _within(seconds: float, work: Callable) -> Any:
     """What `work` returns, if it is done in time. httpx's own limits are between one byte and the next, and do not
     cover looking up the address: a connection lost, or an answer that drips, was waited for without end."""
     done, result = threading.Event(), {}
@@ -101,7 +106,7 @@ def _within(seconds: float, work):
     return result["value"]
 
 
-def _answered(response, name: str) -> dict:
+def _answered(response: Any, name: str) -> dict:
     """The answer as data. A service can report its own trouble in an answer that says all is well (status 200)."""
     try:
         payload = response.json()
@@ -153,7 +158,9 @@ def check_key(key: str) -> tuple[bool | None, str]:
 
 
 class Controller:
-    def __init__(self, settings: Llm, api_key: str | None, usage: dict | None = None, builtin: tuple[str, str] | None = None):
+    def __init__(
+        self, settings: Llm, api_key: str | None, usage: dict | None = None, builtin: tuple[str, str] | None = None
+    ) -> None:
         """`builtin`: the address and the key of the built-in model's server (builtin.py), when that is the one to ask."""
         self.settings = settings
         self.builtin = builtin is not None
@@ -189,7 +196,9 @@ class Controller:
         told = (choice.get("logprobs") or {}).get("content") or []
         return text, math.exp(sum(float(token.get("logprob") or 0.0) for token in told)) if told else 1.0
 
-    def _ask(self, system, user, history, max_tokens, temperature, answer) -> tuple[str, dict]:
+    def _ask(
+        self, system: str, user: str, history: Any, max_tokens: int | None, temperature: float, answer: dict | None
+    ) -> tuple[str, dict]:
         body = {
             # OpenRouter tries these in order when a provider is rate-limited or down.
             "models": [self.settings.model, *self.settings.fallback_models],

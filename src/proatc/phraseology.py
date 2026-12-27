@@ -13,12 +13,12 @@ PHONETIC = {**dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", LETTERS)), **{str(i): word 
 RUNWAY_SUFFIX = {"L": "left", "R": "right", "C": "center"}
 
 
-def digits(value) -> str:
+def digits(value: int | str) -> str:
     """270 -> 'two seven zero'. Non-digits are dropped."""
     return " ".join(DIGITS[int(c)] for c in str(value) if c.isdigit())
 
 
-def miles(value) -> str:
+def miles(value: float) -> str:
     """5 -> 'five miles'; 1 -> 'one mile'."""
     whole = int(round(value))
     return f"{digits(whole)} mile{'' if whole == 1 else 's'}"

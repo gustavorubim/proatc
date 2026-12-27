@@ -13,6 +13,7 @@ Functions over the Engine, like ifr.py and vfr.py; every one runs under the engi
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 from . import ifr, speeds
 from . import phraseology as say
@@ -31,6 +32,15 @@ from .intents import Intent
 from .navdata import distance_nm
 from .procedures import choose_approach, given_approach
 from .weather import from_snapshot
+
+if TYPE_CHECKING:
+    from .atis import Issue
+    from .centers import AnyStation, CenterStation
+    from .engine import Engine, Reply
+    from .ifr import Arrival
+    from .navdata import Airport, Station
+    from .simstate import SimState
+    from .weather import Weather
 
 # What each request is called in "unable ..." and "contact ... for ...".
 WORDS = {
@@ -64,19 +74,19 @@ HANDOFF_AGAIN_S = 60  # after "unable" to a hand-off, how long before it is give
 CANCEL_BELOW_MS = 15  # a takeoff is not cancelled by a plain "unable" faster than this (the tower's own threshold)
 
 
-def _reply(engine, text: str, expect: dict | None = None):
+def _reply(engine: Engine, text: str, expect: dict | None = None) -> Reply:
     return ifr._reply(engine, text, expect)
 
 
-def faa_for(station) -> bool:
+def faa_for(station: AnyStation) -> bool:
     return ifr._faa(station)
 
 
-def _airborne(raw: dict) -> bool:
+def _airborne(raw: SimState) -> bool:
     return not bool(raw.get("on_ground", True))
 
 
-def destination(engine):
+def destination(engine: Engine) -> Airport | None:
     """The airport the flight is going to: its arrival, else its filed destination."""
     flight = engine.flight
     if flight.arrival:
@@ -85,7 +95,7 @@ def destination(engine):
     return engine.db.airport(plan.destination) if plan and plan.destination else None
 
 
-def weather_at(engine, airport, raw: dict):
+def weather_at(engine: Engine, airport: Airport, raw: SimState) -> Weather | None:
     """An airport's weather as its ATIS would give it: its own report on real weather, else the sim's."""
     if engine.metars and raw.get("wx_source") == 1:
         reported = engine.metars.weather(airport.ident, airport.elev_ft)
@@ -96,13 +106,13 @@ def weather_at(engine, airport, raw: dict):
     return from_snapshot(raw, airport.elev_ft)
 
 
-def runways_at(engine, airport, issue, raw: dict) -> list[str]:
+def runways_at(engine: Engine, airport: Airport, issue: Issue | None, raw: SimState) -> list[str]:
     """The runways in use at an airport, from this controller's ATIS when it is the airport's own."""
     weather = issue.weather if issue else weather_at(engine, airport, raw)
     return engine.active_runways(airport, weather=weather)
 
 
-def _level_ident(engine, station) -> str | None:
+def _level_ident(engine: Engine, station: AnyStation) -> str | None:
     """The airport whose transition altitude decides 'flight level' or 'altitude'."""
     flight = engine.flight
     if station.airport:
@@ -113,7 +123,7 @@ def _level_ident(engine, station) -> str | None:
     return flight.origin_ident
 
 
-def _who(engine, kind: str, airport, raw: dict | None = None) -> str | None:
+def _who(engine: Engine, kind: str, airport: Airport | None, raw: SimState | None = None) -> str | None:
     """'Eastfield Approach one two four decimal three': who to call, and on what."""
     target = engine._handoff(airport, kind, raw) if airport else None
     return f"{target[0]} {target[1]}" if target else None
@@ -122,7 +132,16 @@ def _who(engine, kind: str, airport, raw: dict | None = None) -> str | None:
 # ---- information ------------------------------------------------------------------
 
 
-def information(engine, intent, station, issue, raw, variation, callsign, hello):
+def information(
+    engine: Engine,
+    intent: Intent,
+    station: AnyStation,
+    issue: Issue | None,
+    raw: SimState,
+    variation: float,
+    callsign: str,
+    hello: str,
+) -> Reply:
     """'Confirm cleared level', 'runway in use?', 'say again the heading': one item, from what the engine knows."""
     item = intent.item
     answer = {
@@ -140,7 +159,7 @@ def information(engine, intent, station, issue, raw, variation, callsign, hello)
     return _reply(engine, f"{callsign}, {hello}{words}")
 
 
-def _altitude(engine, intent, station, issue, raw, variation) -> str:
+def _altitude(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     flight, faa = engine.flight, faa_for(station)
     word = "altitude" if faa else "level"
     if flight.cleared_ft is None or (not _airborne(raw) and flight.has_been_airborne):
@@ -167,7 +186,7 @@ def _altitude(engine, intent, station, issue, raw, variation) -> str:
     return f"negative, {verb} {level}"
 
 
-def _heading(engine, intent, station, issue, raw, variation) -> str:
+def _heading(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     flight = engine.flight
     arrival = flight.arrival
     if not _airborne(raw):
@@ -185,7 +204,7 @@ def _heading(engine, intent, station, issue, raw, variation) -> str:
     return "no heading assigned, own navigation"
 
 
-def _speed(engine, intent, station, issue, raw, variation) -> str:
+def _speed(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     flight = engine.flight
     arrival = flight.arrival
     if arrival and arrival.speed_kt and _airborne(raw) and not flight.diverting:
@@ -204,12 +223,12 @@ def _speed(engine, intent, station, issue, raw, variation) -> str:
     return "no speed restrictions"
 
 
-def _squawk(engine, intent, station, issue, raw, variation) -> str:
+def _squawk(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     code = engine.flight.squawk
     return f"squawk {say.digits(code)}" if code else "no squawk assigned"
 
 
-def _own_runway(engine, airport) -> str | None:
+def _own_runway(engine: Engine, airport: Airport) -> str | None:
     """The runway this flight was given at this airport, if any."""
     flight = engine.flight
     if flight.arrival and flight.arrival.airport == airport.ident:
@@ -218,7 +237,7 @@ def _own_runway(engine, airport) -> str | None:
     return flight.runway if flight.runway in ends else None
 
 
-def _runway(engine, intent, station, issue, raw, variation) -> str:
+def _runway(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     airport = station.airport or destination(engine)
     if airport is None:
         return "no runway assigned, say destination"
@@ -240,7 +259,7 @@ def _runway(engine, intent, station, issue, raw, variation) -> str:
     return f"{there}landing runway {say.runway(arriving[0])}, departure runway {say.runway(leaving[0])}"
 
 
-def _frequency(engine, intent, station, issue, raw, variation) -> str:
+def _frequency(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     """The hand-off this controller gave and the pilot has not made yet; otherwise this is the frequency."""
     flight = engine.flight
     told = flight.next_contact
@@ -249,7 +268,7 @@ def _frequency(engine, intent, station, issue, raw, variation) -> str:
     return "remain this frequency"
 
 
-def _pressure(engine, intent, station, issue, raw, variation) -> str:
+def _pressure(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     faa = faa_for(station)
     if station.airport and issue:
         return engine._pressure(issue, faa)[0]
@@ -262,7 +281,7 @@ def _pressure(engine, intent, station, issue, raw, variation) -> str:
     return say.qnh(weather.qnh_hpa)
 
 
-def _clearance(engine, intent, station, issue, raw, variation) -> str:
+def _clearance(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     flight = engine.flight
     if flight.rules == "IFR" and flight.destination:
         airport = " airport" if faa_for(station) else ""
@@ -272,7 +291,7 @@ def _clearance(engine, intent, station, issue, raw, variation) -> str:
     return "no clearance issued"
 
 
-def _route(engine, intent, station, issue, raw, variation) -> str:
+def _route(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     flight, faa = engine.flight, faa_for(station)
     if _airborne(raw):
         if flight.direct_to:
@@ -295,7 +314,7 @@ def _route(engine, intent, station, issue, raw, variation) -> str:
     return f"taxi to {engine._goal_words(faa)}{via}{limit}"
 
 
-def landing_runway(engine, airport, active: list[str], weather) -> str:
+def landing_runway(engine: Engine, airport: Airport, active: list[str], weather: Weather) -> str:
     """The runway the flight will be told to expect, as approach chooses it: the one asked for and granted; else the
     plan's when it is one of those landing; else the first landing. Found at Miami: the real ATIS landed 27 and 30,
     the plan said 30, and the centre said to expect 27, the first in the list, while approach would clear 30."""
@@ -309,7 +328,7 @@ def landing_runway(engine, airport, active: list[str], weather) -> str:
     return engine.expected_by_atis(airport, landing) or landing[0]
 
 
-def expected_approach(engine, airport, issue, raw: dict) -> str | None:
+def expected_approach(engine: Engine, airport: Airport, issue: Issue | None, raw: SimState) -> str | None:
     """'I L S approach runway two seven', the approach this flight will be given at the airport."""
     flight = engine.flight
     if flight.arrival and flight.arrival.airport == airport.ident:
@@ -327,7 +346,7 @@ def expected_approach(engine, airport, issue, raw: dict) -> str | None:
     return f"{named} approach runway {say.runway(runway)}"
 
 
-def _approach(engine, intent, station, issue, raw, variation) -> str:
+def _approach(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     flight = engine.flight
     arrival = flight.arrival
     if not _airborne(raw) and flight.has_been_airborne:
@@ -349,7 +368,7 @@ def _approach(engine, intent, station, issue, raw, variation) -> str:
     return f"{who} will advise the approach" if who else "no approach information"
 
 
-def _transition(engine, intent, station, issue, raw, variation) -> str:
+def _transition(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     """'How will I join the approach?': by vectors, or direct to an initial approach fix, from the arrival as planned."""
     if not _airborne(raw) and engine.flight.has_been_airborne:
         return "no approach assigned"  # landed: the approach is over
@@ -369,7 +388,7 @@ def _transition(engine, intent, station, issue, raw, variation) -> str:
     return f"{star}{who} will advise the approach" if who else "no approach information"
 
 
-def _joining(engine, arrival, airport, raw) -> str:
+def _joining(engine: Engine, arrival: Arrival, airport: Airport, raw: SimState) -> str:
     """How this arrival joins its approach, at the stage it is at."""
     words = arrival.words()
     if arrival.via:
@@ -393,7 +412,7 @@ def _joining(engine, arrival, airport, raw) -> str:
     return f"expect vectors for the {words}"
 
 
-def _star_words(engine, airport) -> str:
+def _star_words(engine: Engine, airport: Airport) -> str:
     """'the Inpip one Echo arrival, then ' while that arrival is still to be flown."""
     from .procedures import spoken_name
 
@@ -404,7 +423,7 @@ def _star_words(engine, airport) -> str:
     return f"the {spoken_name(procedure, engine.navaids, airport.lat, airport.lon)} arrival, then "
 
 
-def _atis(engine, intent, station, issue, raw, variation) -> str:
+def _atis(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     if station.airport and issue:
         return f"information {say.letter(issue.letter)} is current"
     airport = destination(engine)
@@ -419,7 +438,7 @@ def _miles(miles: float) -> str:
     return f"{say.digits(rounded)} {'mile' if rounded == 1 else 'miles'}"
 
 
-def _distance(engine, intent, station, issue, raw, variation) -> str:
+def _distance(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     flight = engine.flight
     if "lat" not in raw or not _airborne(raw):
         return ""
@@ -434,7 +453,7 @@ def _distance(engine, intent, station, issue, raw, variation) -> str:
     return f"{_miles(distance_nm(raw['lat'], raw['lon'], target.lat, target.lon))} from {target.spoken_name}"
 
 
-def _wind(engine, intent, station, issue, raw, variation) -> str:
+def _wind(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
     if station.airport and issue:
         return engine._wind(issue, variation, faa_for(station))
     airport = destination(engine)
@@ -449,7 +468,9 @@ def _wind(engine, intent, station, issue, raw, variation) -> str:
 # ---- requests every controller answers ----------------------------------------------
 
 
-def acceptable_runway(airport, runway: str, weather, raw: dict | None = None, airline: bool = False) -> str | None:
+def acceptable_runway(
+    airport: Airport, runway: str, weather: Weather | None, raw: SimState | None = None, airline: bool = False
+) -> str | None:
     """Why this runway cannot be given ('tailwind eight knots'), or None when it can. Without the weather it
     cannot be given: nobody knows the wind. `airline`: the flight has an airline's callsign, which makes an
     aircraft of a type nobody knows a jet."""
@@ -479,7 +500,9 @@ def acceptable_runway(airport, runway: str, weather, raw: dict | None = None, ai
     return None
 
 
-def _unable_restriction(engine, intent, station, raw, callsign, hello, faa: bool):
+def _unable_restriction(
+    engine: Engine, intent: Intent | None, station: AnyStation, raw: SimState, callsign: str, hello: str, faa: bool
+) -> Reply | None:
     """'Unable' to be level by a waypoint of the arrival, named by its waypoint or by its level: the restriction is
     cancelled and the level stands. Whatever the controller said last, a hand-off included, is left as it is."""
     flight = engine.flight
@@ -501,7 +524,9 @@ def _unable_restriction(engine, intent, station, raw, callsign, hello, faa: bool
     return None
 
 
-def unable(engine, station, raw, callsign, hello, faa: bool, intent=None):
+def unable(
+    engine: Engine, station: AnyStation, raw: SimState, callsign: str, hello: str, faa: bool, intent: Intent | None = None
+) -> Reply:
     """The pilot cannot comply. The controller cancels the instruction or gives what can be flown instead."""
     from .engine import Phase
 
@@ -580,7 +605,7 @@ def unable(engine, station, raw, callsign, hello, faa: bool, intent=None):
     return _reply(engine, f"{callsign}, {hello}roger, advise when able")
 
 
-def _unable_handoff(engine, station, callsign, hello):
+def _unable_handoff(engine: Engine, station: AnyStation, callsign: str, hello: str) -> Reply:
     """The pilot cannot take the hand-off: stay here, and the controller gives it again a little later."""
     flight = engine.flight
     flight.next_frequency = None
@@ -597,7 +622,7 @@ def _unable_handoff(engine, station, callsign, hello):
     return _reply(engine, f"{callsign}, {hello}roger, remain this frequency")
 
 
-def delay(engine, station, raw, callsign, hello, faa: bool):
+def delay(engine: Engine, station: AnyStation, raw: SimState, callsign: str, hello: str, faa: bool) -> Reply:
     """'Not ready yet' / 'request a few minutes': the controller waits for the call."""
     from .engine import Phase
 
@@ -610,7 +635,7 @@ def delay(engine, station, raw, callsign, hello, faa: bool):
     return _reply(engine, f"{callsign}, {hello}roger, {'advise' if faa else 'report'} ready")
 
 
-def leave_frequency(engine, station, raw, callsign, hello, faa: bool):
+def leave_frequency(engine: Engine, station: AnyStation, raw: SimState, callsign: str, hello: str, faa: bool) -> Reply:
     """'Request frequency change': a visual flight is released; an instrument flight may step away and come back.
     Not while this controller is working the flight: cleared for takeoff or to land, being vectored, an instruction
     still to be read back."""
@@ -647,7 +672,7 @@ def leave_frequency(engine, station, raw, callsign, hello, faa: bool):
 # ---- when no rule covers the call -------------------------------------------------
 
 
-def _radar_for(engine, raw):
+def _radar_for(engine: Engine, raw: SimState) -> tuple[str, str, str] | None:
     """The radar controller that works the aircraft where it is: departure, approach or the centre."""
     flight = engine.flight
     origin = engine.db.airport(flight.origin_ident) if flight.origin_ident else None
@@ -667,7 +692,9 @@ def _radar_for(engine, raw):
     return None
 
 
-def _owner(engine, intent, station, raw, gives_clearance: bool):
+def _owner(
+    engine: Engine, intent: Intent, station: AnyStation, raw: SimState, gives_clearance: bool
+) -> tuple[str, str, str] | None:
     """(callsign, spoken frequency, 'nnn.nnn') of the controller this request belongs to, when it is another one."""
     wanted = BELONGS.get(intent.intent)
     airport = station.airport
@@ -696,7 +723,7 @@ DECLARING = {"mayday": "you are declaring a mayday", "pan_pan": "you are declari
              "report_leaving": "you request to leave the frequency"}  # fmt: skip
 
 
-def confirm_words(engine, intent, station, raw) -> str:
+def confirm_words(engine: Engine, intent: Intent, station: Station, raw: SimState) -> str:
     """What the controller asks the pilot to confirm, in its own words: "you request descent to flight level two
     zero zero". Only values the call carries are said. Empty when the call cannot be put as a request."""
     name = intent.intent
@@ -732,7 +759,7 @@ def confirm_words(engine, intent, station, raw) -> str:
     return f"you request {words}" if words else ""
 
 
-def way_out(engine, intent, station, raw, callsign, hello):
+def way_out(engine: Engine, intent: Intent, station: AnyStation, raw: SimState, callsign: str, hello: str) -> Reply | None:
     """No rule covers this call. The controller says who can help, or 'unable' and what it can do: never nothing."""
     from .vfr import service
 
@@ -754,7 +781,16 @@ def way_out(engine, intent, station, raw, callsign, hello):
 # ---- runways and approaches asked for ------------------------------------------------
 
 
-def afis_runway(engine, intent, station, issue, raw, variation, callsign, hello):
+def afis_runway(
+    engine: Engine,
+    intent: Intent,
+    station: Station,
+    issue: Issue | None,
+    raw: SimState,
+    variation: float,
+    callsign: str,
+    hello: str,
+) -> Reply:
     """Asked of an information service: it gives no runway, only what it knows. The choice is the pilot's."""
     active = engine.active_runways(station.airport, issue)
     parts = [f"runway {say.runway(active[0])} in use"] if active else []
@@ -763,7 +799,9 @@ def afis_runway(engine, intent, station, issue, raw, variation, callsign, hello)
     return _reply(engine, f"{callsign}, {hello}{', '.join(parts) or 'roger'}, runway at your discretion")
 
 
-def runway_request(engine, intent, station, issue, raw, callsign, hello, faa: bool):
+def runway_request(
+    engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, callsign: str, hello: str, faa: bool
+) -> Reply | None:
     """'Request runway two seven': given when the runway exists and the wind allows it, else declined with the reason."""
     from .engine import Phase
 
@@ -828,7 +866,17 @@ def runway_request(engine, intent, station, issue, raw, callsign, hello, faa: bo
     )
 
 
-def approach_to_runway(engine, intent, station, issue, raw, callsign, hello, faa: bool, expected: str | None):
+def approach_to_runway(
+    engine: Engine,
+    intent: Intent,
+    station: AnyStation,
+    issue: Issue | None,
+    raw: SimState,
+    callsign: str,
+    hello: str,
+    faa: bool,
+    expected: str | None,
+) -> Reply | None:
     """'Request the I L S runway one niner left' while another runway is expected: a request for that runway, with
     that approach to it, answered about the runway asked for. It was answered about the expected one instead ("unable,
     no I L S approach runway one right"), and the runway asked for was never given. None when no other runway is named.
@@ -848,7 +896,9 @@ def approach_to_runway(engine, intent, station, issue, raw, callsign, hello, faa
     return answer
 
 
-def approach_preference(engine, intent, station, raw, callsign, hello, faa: bool = True):
+def approach_preference(
+    engine: Engine, intent: Intent, station: CenterStation, raw: SimState, callsign: str, hello: str, faa: bool = True
+) -> Reply | None:
     """'Request the R NAV approach', to a centre: kept for approach, when the destination publishes one."""
     family = intent.approach
     airport = destination(engine)

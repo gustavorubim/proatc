@@ -86,7 +86,7 @@ class NavFix:
         return feet if feet is not None and feet < UNKNOWN_FT else None
 
     def sector_safe_ft(
-        self, airport: str, centre: tuple[float, float], points, variation: float = 0.0, margin: bool = True
+        self, airport: str, centre: tuple[float, float], points: list, variation: float = 0.0, margin: bool = True
     ) -> int | None:
         """The minimum sector altitude that holds at every one of these positions: the highest of the sectors they
         are in. `centre` is the airport, `variation` magnetic minus true where the aircraft is. With a margin, a
@@ -138,7 +138,7 @@ class NavFix:
 # ---- parsing ----------------------------------------------------------------
 
 
-def parse_fixes(fix_lines, nav_lines) -> dict[str, list[tuple[float, float]]]:
+def parse_fixes(fix_lines: list, nav_lines: list) -> dict[str, list[tuple[float, float]]]:
     fixes: dict[str, list[tuple[float, float]]] = {}
     for line in fix_lines:
         try:
@@ -166,7 +166,7 @@ def parse_fixes(fix_lines, nav_lines) -> dict[str, list[tuple[float, float]]]:
     return fixes
 
 
-def parse_holds(lines) -> dict[str, list[Hold]]:
+def parse_holds(lines: list) -> dict[str, list[Hold]]:
     holds: dict[str, list[Hold]] = {}
     for line in lines:
         try:
@@ -185,7 +185,7 @@ def parse_holds(lines) -> dict[str, list[Hold]]:
     return holds
 
 
-def _sectors_at(sectors, toward: float, spread: float) -> list[int]:
+def _sectors_at(sectors: tuple, toward: float, spread: float) -> list[int]:
     """The altitudes of the sectors a bearing toward the point lies in, give or take `spread` degrees."""
     if len(sectors) == 1 or spread >= 180:
         return [feet for _, feet, _ in sectors]
@@ -200,7 +200,7 @@ def _sectors_at(sectors, toward: float, spread: float) -> list[int]:
     return found or [feet for _, feet, _ in sectors]
 
 
-def parse_msa_sectors(lines) -> dict[str, list[tuple[str, str, tuple[tuple[int, int, int], ...]]]]:
+def parse_msa_sectors(lines: list) -> dict[str, list[tuple[str, str, tuple[tuple[int, int, int], ...]]]]:
     """Every minimum sector altitude published for an airport, with its sectors."""
     published: dict[str, list] = {}
     for line in lines:
@@ -221,7 +221,7 @@ def parse_msa_sectors(lines) -> dict[str, list[tuple[str, str, tuple[tuple[int, 
     return published
 
 
-def parse_msa(lines) -> dict[str, int]:
+def parse_msa(lines: list) -> dict[str, int]:
     msa: dict[str, int] = {}
     for line in lines:
         try:
@@ -243,7 +243,7 @@ def parse_msa(lines) -> dict[str, int]:
     return msa
 
 
-def parse_mora(lines) -> dict[tuple[int, int], int]:
+def parse_mora(lines: list) -> dict[tuple[int, int], int]:
     mora: dict[tuple[int, int], int] = {}
     for line in lines:
         try:

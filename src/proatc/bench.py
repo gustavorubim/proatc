@@ -17,10 +17,16 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from . import heard
 from .intents import IntentParser, _clean
 from .smallmodel import SmallParser
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from .intents import Intent
 
 # ---- speech -------------------------------------------------------------------
 
@@ -97,7 +103,7 @@ class SpeechRow:
         return self.errors / self.words if self.words else 0.0
 
 
-def bench_speech(tts, stt, quick: bool = False, report=print) -> list[SpeechRow]:
+def bench_speech(tts: Any, stt: Any, quick: bool = False, report: Any = print) -> list[SpeechRow]:
     import numpy as np
     from scipy.signal import resample_poly
 
@@ -387,7 +393,9 @@ HELD_OUT = (
 SETS = {"ordinary": UNDERSTOOD, "own-words": FRESH, "held-out": HELD_OUT}
 
 
-def bench_intents(controller, report=print, rows=UNDERSTOOD, name: str = "ordinary") -> tuple[int, int, list[str]]:
+def bench_intents(
+    controller: Any, report: Any = print, rows: Any = UNDERSTOOD, name: str = "ordinary"
+) -> tuple[int, int, list[str]]:
     """(calls with the right intent and values, calls, what went wrong)."""
     small = controller.local  # read as in the app: the words first, then the model (voice_loop._read)
     parser = SmallParser(controller) if small else IntentParser(controller)
@@ -529,15 +537,15 @@ OFF_SCRIPT = (
 )  # fmt: skip
 
 
-def _fits(intent, wanted: set, values: dict) -> bool:
-    def same(key, value):
+def _fits(intent: Intent, wanted: set, values: dict) -> bool:
+    def same(key: Any, value: Any) -> Any:
         got = getattr(intent, key)
         return got in value if isinstance(value, set) else got == value
 
     return intent.intent in wanted and all(same(key, value) for key, value in values.items())
 
 
-def bench_off_script(controller, report=print) -> dict:
+def bench_off_script(controller: Any, report: Any = print) -> dict:
     """Off-script calls through both readings, as the app reads them. Counted: right on the first reading; right on
     the second, acted on or asked back; left unclear (the free answer takes them); asked back wrongly (the pilot can
     say "negative"); and WRONG AND ACTED ON, the one that matters most: a call the rules would carry out that the

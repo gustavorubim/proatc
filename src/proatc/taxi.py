@@ -5,8 +5,12 @@ from __future__ import annotations
 import heapq
 import math
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from .navdata import bearing, distance_nm, latlon
+
+if TYPE_CHECKING:
+    from typing import Any
 
 CROSSING_PENALTY_M = 3000  # prefer routes that do not cross another runway
 STAND_REACH_M = 200  # a stand this close to a taxiway node can be taxied to
@@ -148,7 +152,7 @@ def use_airport_runway_names(net: TaxiNetwork, idents: list[str]) -> TaxiNetwork
     return net
 
 
-def _shortest(net: TaxiNetwork, graph: dict[int, list[Edge]], start: int, target_runway: str | None):
+def _shortest(net: TaxiNetwork, graph: dict[int, list[Edge]], start: int, target_runway: str | None) -> tuple:
     """Dijkstra over taxiways only. Returns (cost, previous-step) maps."""
     cost = {start: 0.0}
     previous: dict[int, tuple[int, Edge]] = {}
@@ -170,7 +174,7 @@ def _shortest(net: TaxiNetwork, graph: dict[int, list[Edge]], start: int, target
     return cost, previous
 
 
-def _build(net: TaxiNetwork, previous, start: int, goal: int, target_runway: str | None) -> Route:
+def _build(net: TaxiNetwork, previous: dict, start: int, goal: int, target_runway: str | None) -> Route:
     steps: list[tuple[str, float]] = []  # (taxiway, direction of travel) per edge, goal first
     path = [goal]
     distance = 0.0
@@ -271,7 +275,7 @@ def _start_node(net: TaxiNetwork, lat: float, lon: float) -> int | None:
     return nearest
 
 
-def _centreline(net: TaxiNetwork, name: str | None):
+def _centreline(net: TaxiNetwork, name: str | None) -> tuple:
     """The two runway nodes farthest apart: the runway's centreline as the taxi network draws it."""
     points = [net.nodes[n] for n in net.runway_nodes.get(name, ())] if name else []
     if len(points) < 2:
@@ -279,7 +283,7 @@ def _centreline(net: TaxiNetwork, name: str | None):
     return max(((a, b) for a in points for b in points), key=lambda pair: distance_nm(*pair[0], *pair[1]))
 
 
-def _side_m(line, point: tuple[float, float]) -> float:
+def _side_m(line: tuple, point: tuple[float, float]) -> float:
     """Signed distance of `point` from the centreline, in metres: positive on one side, negative on the other."""
     (lat1, lon1), (lat2, lon2) = line
     scale = math.cos(math.radians(lat1))
@@ -337,7 +341,7 @@ def aircraft_category(icao_type: str | None, airline: bool = False) -> str:
     return "jets" if airline else "props"
 
 
-def assign_stand(net: TaxiNetwork, category: str, airline: str | None, near: tuple[float, float], rng) -> Parking | None:
+def assign_stand(net: TaxiNetwork, category: str, airline: str | None, near: tuple[float, float], rng: Any) -> Parking | None:
     """A stand for an arriving aircraft: one that takes its size, its airline's if the scenery says so,
     otherwise one of the nearer suitable ones (not always the same, as at a real airport)."""
     stands = [p for p in net.parking if p.kind in ("gate", "tie_down") and p.name]

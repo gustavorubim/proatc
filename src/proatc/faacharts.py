@@ -24,12 +24,20 @@ import threading
 import xml.etree.ElementTree as ElementTree
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
 
 from . import airac
 from .config import PROJECT_DIR
 from .countries import in_us
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
+
+    from .engine import Engine
+    from .navdata import Airport
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +89,7 @@ def parse(chunks: Iterable[bytes]) -> dict[str, dict]:
     return airports
 
 
-def _charts(airport) -> list[dict]:
+def _charts(airport: Airport) -> list[dict]:
     charts: dict[tuple[str, str], dict] = {}
     for record in airport.iter("record"):
         kind = KINDS.get(_text(record, "chart_code"))
@@ -98,7 +106,7 @@ def _charts(airport) -> list[dict]:
     return sorted(charts.values(), key=lambda chart: ORDER.index(chart["kind"]))
 
 
-def _text(record, tag: str) -> str:
+def _text(record: Any, tag: str) -> str:
     return (record.findtext(tag) or "").strip()
 
 
@@ -163,7 +171,7 @@ def procedure(charts: list[dict], kind: str, name: str) -> tuple[list[int], str]
     return [], f"The FAA has no chart of {name} in this cycle"
 
 
-def flight_airports(engine) -> list[dict]:
+def flight_airports(engine: Engine) -> list[dict]:
     """The airports of the flight, each with what is known of how it is left or reached."""
     flight, plan = engine.flight, engine.flight.plan
     if plan is None:
@@ -193,7 +201,7 @@ def flight_airports(engine) -> list[dict]:
     return [airport for airport in found if airport["ident"]]
 
 
-def key(engine) -> str:
+def key(engine: Engine) -> str:
     """Names what the flight needs charts for: another one when that changes, empty when no airport is in the United
     States. The window asks for the charts again when it changes."""
     airports = flight_airports(engine)
@@ -241,7 +249,7 @@ def _get(cycle: str, path: str, limit: int) -> Iterator[bytes]:
 class Library:
     """The charts of the cycle in force, downloaded as they are asked for. One download at a time."""
 
-    def __init__(self, folder: Path = FOLDER, get=_get, today=airac.today):
+    def __init__(self, folder: Path = FOLDER, get: Callable = _get, today: Callable = airac.today) -> None:
         self.folder, self.get, self.today = folder, get, today
         self.lock = threading.Lock()
         self.cycle = ""
@@ -307,7 +315,7 @@ class Library:
         names = (ident, ident[1:] if len(ident) == 4 and ident[0] == "K" else f"K{ident}")
         return next((self.airports[name] for name in names if name in self.airports), {"name": "", "charts": []})
 
-    def flight(self, engine, sim_cycle: str = "") -> dict:
+    def flight(self, engine: Engine, sim_cycle: str = "") -> dict:
         """What the window shows: the airports of the flight, the charts it needs of each, and all of them."""
         name, airports = key(engine), flight_airports(engine)
         cycle = self.index()

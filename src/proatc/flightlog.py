@@ -22,8 +22,12 @@ import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import config
+
+if TYPE_CHECKING:
+    from typing import Any
 
 KEPT = 5000
 JOURNALS_KEPT = 40  # flights whose journal is kept
@@ -77,7 +81,7 @@ def outdated(folder: Path) -> list[Path]:
 
 
 class FlightLog:
-    def __init__(self):
+    def __init__(self) -> None:
         self.records: deque = deque(maxlen=KEPT)
         self.started = datetime.now()
         self.journal: Path | None = None  # the file on disk, once `keep_journal` has been called
@@ -120,7 +124,7 @@ class FlightLog:
         with self._lock:
             return list(self.records)
 
-    def _hidden(self, value):
+    def _hidden(self, value: dict | str) -> dict | str:
         """`value` with every known secret in it replaced: in text, in keys, at any depth."""
         now = time.monotonic()
         if self._secrets_at is None or now - self._secrets_at >= SECRETS_RECHECK_S:
@@ -129,7 +133,7 @@ class FlightLog:
             self._secrets_at = now
         return _without(value, self._secrets) if self._secrets else value
 
-    def note(self, kind: str, context: dict | None = None, **fields) -> None:
+    def note(self, kind: str, context: dict | None = None, **fields: Any) -> None:
         """A record that is not a radio event: the session's start, the plan, the trace. Journal only."""
         entry = {"t": round(time.time(), 2), "type": kind, **fields}
         if context:
@@ -192,7 +196,7 @@ class FlightLog:
         return stem.with_suffix(".txt")
 
 
-def _without(value, secrets: re.Pattern):
+def _without(value: Any, secrets: re.Pattern) -> Any:
     if isinstance(value, str):
         return secrets.sub(HIDDEN, value)
     if isinstance(value, dict):

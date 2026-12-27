@@ -12,6 +12,10 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Any
 
 MAX_POINTS = 600  # waypoints: the longest flights have about two hundred
 MAX_ALTERNATES = 4
@@ -23,22 +27,22 @@ FIRST_TIME, LAST_TIME = 1_000_000_000, 10_000_000_000  # Unix times that can be 
 STAGES = ("CLB", "CRZ", "DSC")
 
 
-def _dict(value) -> dict:
+def _dict(value: dict | list | str | None) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def _list(value) -> list:
+def _list(value: Any) -> list:
     """SimBrief gives one thing as itself, several as a list, none as {}."""
     return value if isinstance(value, list) else [value] if value else []
 
 
-def _text(value, longest: int = MAX_TEXT) -> str:
+def _text(value: dict | str | None, longest: int = MAX_TEXT) -> str:
     if isinstance(value, bool) or not isinstance(value, str | int | float):
         return ""
     return " ".join(str(value).split())[:longest]
 
 
-def _number(value, low: float, high: float) -> float | None:
+def _number(value: str | None, low: float, high: float) -> float | None:
     """A number SimBrief writes as text, "0380" or "-12.5" or "M071" (minus) or "P06"; None when it is not one, or is
     outside what the thing can be."""
     text = _text(value)
@@ -51,20 +55,20 @@ def _number(value, low: float, high: float) -> float | None:
     return number if math.isfinite(number) and low <= number <= high else None
 
 
-def _whole(value, low: float, high: float) -> int | None:
+def _whole(value: str | None, low: float, high: float) -> int | None:
     number = _number(value, low, high)
     return None if number is None else round(number)
 
 
-def _amount(value) -> int | None:
+def _amount(value: str | None) -> int | None:
     return _whole(value, 0, 2_000_000)  # fuel or weight, in the plan's unit
 
 
-def _duration(value) -> int | None:
+def _duration(value: str | None) -> int | None:
     return _whole(value, 0, LONGEST_S)
 
 
-def _time(value) -> int | None:
+def _time(value: Any) -> int | None:
     return _whole(value, FIRST_TIME, LAST_TIME)
 
 
@@ -127,7 +131,7 @@ def _steps(text: str) -> list[dict]:
     return steps if len(parts) % 2 == 0 else []
 
 
-def read(data) -> dict | None:
+def read(data: dict | list | None) -> dict | None:
     """The briefing as the window shows it, or None when it has nothing beyond the route the plan card already has.
     `id` changes when anything in it does."""
     data = _dict(data)

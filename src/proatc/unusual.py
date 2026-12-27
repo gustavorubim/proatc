@@ -22,6 +22,7 @@ from __future__ import annotations
 import random
 import re
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from . import phraseology as say
 from . import vfr
@@ -32,6 +33,14 @@ from .intents import Intent
 from .navdata import bearing, distance_nm
 from .radio import current_station
 from .verify import BAD_TEXT
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from .atis import Issue
+    from .engine import Reply
+    from .navdata import Airport, AirportDB
+    from .simstate import SimState
 
 # What may happen: (the event, how many chances to let pass first). One or two in each flight.
 EVENTS = {
@@ -80,7 +89,9 @@ LEADS_ON = ("heading", "altitude", "frequency", "runway")
 class UnusualPilot(GateToGate):
     """A pilot to whom the events in `plan` happen: {event: how many chances to let pass first}."""
 
-    def __init__(self, db, shared: dict, origin_ident: str, destination_ident: str, plan: dict[str, int], rng: random.Random):
+    def __init__(
+        self, db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, plan: dict[str, int], rng: random.Random
+    ) -> None:
         self.plan, self.rng = dict(plan), rng
         self.made: list[str] = []
         self.around = False  # going around: until the next approach clearance
@@ -138,12 +149,12 @@ class UnusualPilot(GateToGate):
     def problem(self, kind: str, detail: str, stop: bool = False) -> None:
         super().problem(kind, f"{detail}\n      (happened: {', '.join(self.made) or 'nothing yet'})", stop)
 
-    def _say(self, station, raw: dict, words: str, **intent) -> dict:
+    def _say(self, station: Any, raw: SimState, words: str, **intent: Any) -> dict:
         return {"label": words, "text": f"{self.engine.opening(station, raw)}{words}", "intent": intent}
 
     # ---- the world ------------------------------------------------------------------------------------------------
 
-    def _issue(self, station):
+    def _issue(self, station: Any) -> Any:
         issue = super()._issue(station)
         if issue is None or not self.wind_turned or station.airport.ident != self.origin.ident:
             return issue
@@ -171,7 +182,7 @@ class UnusualPilot(GateToGate):
 
     # ---- the radio ------------------------------------------------------------------------------------------------
 
-    def _radio(self, raw: dict) -> None:
+    def _radio(self, raw: SimState) -> None:
         """As `GateToGate._radio`, with what the controller decides heard only at the next look: until then the pilot
         may call first."""
         _, station = current_station(self.db, raw) if self.khz else (None, None)
@@ -204,7 +215,7 @@ class UnusualPilot(GateToGate):
             return
         super()._radio(raw)
 
-    def _still_said(self, reply) -> bool:
+    def _still_said(self, reply: Reply) -> bool:
         """Whether the radio still says a call that was decided: `radio.AtisBroadcaster._still_to_say`."""
         pending = self.engine.flight.pending
         return (
@@ -221,7 +232,7 @@ class UnusualPilot(GateToGate):
     def _waits(self) -> None:
         self.waiting_since = self.t
 
-    def _heard(self, station, issue, raw, reply) -> None:
+    def _heard(self, station: Any, issue: Issue | None, raw: SimState, reply: Reply) -> None:
         if self.engine.flight.unsaid is reply and self.unheard is None and not reply.correction:
             self.unheard = (station.key, reply)  # decided this moment: heard at the next look, if nothing comes first
             return
@@ -229,7 +240,7 @@ class UnusualPilot(GateToGate):
         if not self.stopped:
             super()._heard(station, issue, raw, reply)
 
-    def _follow(self, station, reply) -> None:
+    def _follow(self, station: Any, reply: Reply) -> None:
         super()._follow(station, reply)
         if reply.expect.keys() & set(LEADS_ON) or self.plane.on_ground:
             self.waiting_since = None
@@ -242,7 +253,7 @@ class UnusualPilot(GateToGate):
 
     # ---- what must hold -------------------------------------------------------------------------------------------
 
-    def _check(self, station, issue, raw, reply) -> None:
+    def _check(self, station: Any, issue: Issue | None, raw: SimState, reply: Reply) -> None:
         text, plane = reply.text, self.plane
         if self.held_since is not None and "holding cancelled" in text:
             self.held_since = None
@@ -264,7 +275,7 @@ class UnusualPilot(GateToGate):
             if runways and flight.runway not in runways:
                 self.problem("a departure that does not leave from the runway", f"{flight.sid}, runway {flight.runway}: {text}")
 
-    def _check_tailwind(self, station, issue, text: str) -> None:
+    def _check_tailwind(self, station: Any, issue: Issue | None, text: str) -> None:
         ends = {end: course for runway in self.origin.runways for end, course in runway.ends()}
         named = next(
             (end for end in sorted(ends, key=lambda e: -len(say.runway(e))) if f"runway {say.runway(end)}" in text), None
@@ -278,7 +289,7 @@ class UnusualPilot(GateToGate):
 
     # ---- on the ground --------------------------------------------------------------------------------------------
 
-    def _next_call(self, station, issue, raw) -> dict | None:
+    def _next_call(self, station: Any, issue: Issue | None, raw: SimState) -> dict | None:
         flight, plane = self.engine.flight, self.plane
         if plane.on_ground and not flight.has_been_airborne:
             if flight.runway and not self.wind_turned:
@@ -307,14 +318,14 @@ class UnusualPilot(GateToGate):
         call = self._event_in_the_air(station, raw)
         return call or super()._next_call(station, issue, raw)
 
-    def _again(self, station, issue, raw) -> dict | None:
+    def _again(self, station: Any, issue: Issue | None, raw: SimState) -> dict | None:
         """Back with a controller the flight has talked to before: checked in with as the first time."""
         if station.kind == "tower":
             calls = self._calls(station, issue, raw)
             return calls.get("Check in") or calls.get("Final") or calls.get("Inbound for landing")
         return self._say(station, raw, "with you", intent="check_in")
 
-    def _another_runway(self, issue) -> str | None:
+    def _another_runway(self, issue: Issue | None) -> str | None:
         given = self.engine.flight.runway
         ends = [
             end for runway in self.origin.runways for end in (runway.end1, runway.end2) if given not in (runway.end1, runway.end2)
@@ -326,7 +337,7 @@ class UnusualPilot(GateToGate):
         ]
         return self.rng.choice(sorted(fits)) if fits else None
 
-    def _ground_instruction(self, reply) -> None:
+    def _ground_instruction(self, reply: Reply) -> None:
         """A change of runway after the taxi has begun: the new route, from where the aircraft is."""
         airport = self._ground_airport()
         if (
@@ -370,7 +381,7 @@ class UnusualPilot(GateToGate):
     def _ready_to_report_final(self) -> bool:
         return not self.around and super()._ready_to_report_final()
 
-    def _event_in_the_air(self, station, raw) -> dict | None:
+    def _event_in_the_air(self, station: Any, raw: SimState) -> dict | None:
         flight, plane = self.engine.flight, self.plane
         if station.key not in flight.contacted or self.stage not in ("en route", "departure"):
             return None
@@ -420,7 +431,7 @@ class UnusualPilot(GateToGate):
                 return self._say(station, raw, f"request diversion to {said}", intent="request_diversion", destination=said)
         return None
 
-    def _takes_the_offer(self, station, raw) -> dict | None:
+    def _takes_the_offer(self, station: Any, raw: SimState) -> dict | None:
         """The airport the controller offered, asked for. With none in reach the flight goes on to its own."""
         self.offer_asked = False
         offered = self.engine.flight.offered
@@ -458,7 +469,7 @@ class UnusualPilot(GateToGate):
         back = (bearing(plane.lat, plane.lon, *fix) + 180) % 360
         self.lateral = ("route", [fix, *[point for _ in range(40) for point in (_moved(*fix, back, 12), fix)]])
 
-    def _somewhere_else(self, by_name: bool):
+    def _somewhere_else(self, by_name: bool) -> Any:
         plane, found = self.plane, []
         nearest = max(DIVERT_NM[0], plane.feet / DESCENT_FT_PER_NM + 10)  # one the aircraft can still descend to
         rows = self.db.db.execute(
@@ -483,7 +494,7 @@ class UnusualPilot(GateToGate):
             found.append(airport)
         return self.rng.choice(found) if found else None
 
-    def _diverts_to(self, airport) -> None:
+    def _diverts_to(self, airport: Airport) -> None:
         """Another airport to fly to, and nothing left of the way to the first."""
         # The alternate filed is another airport again: the one asked for is the one to be cleared to.
         plan = self.engine.flight.plan
@@ -515,7 +526,7 @@ class UnusualPilot(GateToGate):
             points = [*(point[1:] for point in self.engine.route()), *(point[1:] for point in flight.star_fixes)]
             self.lateral = ("route", [*dict.fromkeys(points), (self.destination.lat, self.destination.lon)])
 
-    def _transmit(self, station, issue, raw, call: dict) -> None:
+    def _transmit(self, station: Any, issue: Issue | None, raw: SimState, call: dict) -> None:
         if BAD_TEXT.search(call["text"]):
             self.problem("a suggested call reads wrong", call["text"])
         self.note("pilot", call["text"])
@@ -570,11 +581,11 @@ class UnusualPilot(GateToGate):
         if station is not None:
             self._transmit(station, self._issue(station), raw, self._say(station, raw, "going around", intent="going_around"))
 
-    def _go_around_now(self, reply) -> None:
+    def _go_around_now(self, reply: Reply) -> None:
         """Told to go around: the pilot climbs away, and does what came with it."""
         self._climb_away(reply)
 
-    def _climb_away(self, reply=None) -> None:
+    def _climb_away(self, reply: Any = None) -> None:
         course = _runway_course(self.destination, self.landing_runway or self.approach_runway) or self.plane.heading
         self._forget_the_approach()
         self.around, self.blocked, self.vectors, self.arrival_nm = True, False, 0, 0.0
@@ -594,7 +605,9 @@ def choose(seed: int, origin: str, destination: str) -> tuple[random.Random, dic
     return rng, {name: rng.randrange(EVENTS[name]) for name in names}
 
 
-def fly_unusual(db, shared: dict, origin: str, destination: str, seed: int = 1, plan: dict[str, int] | None = None):
+def fly_unusual(
+    db: AirportDB, shared: dict, origin: str, destination: str, seed: int = 1, plan: dict[str, int] | None = None
+) -> Any:
     """One flight gate to gate with unusual events: (problems as (kind, detail), radio work)."""
     rng, chosen = choose(seed, origin, destination)
     return UnusualPilot(db, shared, origin, destination, chosen if plan is None else plan, rng).run()

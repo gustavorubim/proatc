@@ -17,6 +17,11 @@ import math
 import threading
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
 
 log = logging.getLogger(__name__)
 LIVE_VOLTS = 5.0  # a bus below this feeds nothing: starting an engine takes a battery down to 8 or 9
@@ -27,14 +32,14 @@ OFF_FOR_S = 2.0  # a bus that changes from one source to another is dead for a m
 KNOWN = 200  # aircraft remembered
 
 
-def _number(value) -> float | None:
+def _number(value: Any) -> float | None:
     """A value of the sim's as a number, or None for anything else, "not a number" included."""
     if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
         return float(value)
     return None
 
 
-def _volts(value) -> float | None:
+def _volts(value: Any) -> float | None:
     found = [one for one in map(_number, value if isinstance(value, list) else [value]) if one is not None]
     return max(found) if found else None
 
@@ -52,7 +57,7 @@ def aircraft_of(state: dict) -> str:
 
 
 class RadioPower:
-    def __init__(self, path: Path | None = None, clock=time.monotonic):
+    def __init__(self, path: Path | None = None, clock: Callable = time.monotonic) -> None:
         self.enabled = True
         self._path, self._clock, self._lock = path, clock, threading.Lock()
         self._off_since: dict[str, float] = {}  # "volts", "com1", "com2" -> since when it has been at nothing

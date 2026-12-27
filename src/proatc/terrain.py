@@ -17,11 +17,15 @@ import threading
 import zlib
 from collections import OrderedDict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from . import sevenzip
 from .config import PROJECT_DIR
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 CACHE = PROJECT_DIR / "data" / "terrain"
 KEPT = 601  # posts along each side of a tile as kept: every other one of the scenery's 1201
@@ -61,7 +65,7 @@ def dsf_heights(data: bytes) -> np.ndarray:
     names: list[bytes] = []
     rasters: list[tuple[tuple, int, int]] = []  # (shape, where its data is, how long)
 
-    def atoms(start: int, stop: int):
+    def atoms(start: int, stop: int) -> Iterator:
         at = start
         while at + 8 <= stop:
             ident, size = struct.unpack_from("<4sI", data, at)
@@ -189,7 +193,7 @@ def png(picture: np.ndarray) -> bytes:
 class Terrain:
     """The heights of the tiles of this X-Plane, read when first asked for and kept."""
 
-    def __init__(self, xplane_root: Path | None, cache: Path = CACHE):
+    def __init__(self, xplane_root: Path | None, cache: Path = CACHE) -> None:
         self.root, self.cache = xplane_root, cache
         self._grids: OrderedDict[tuple[int, int], np.ndarray | None] = OrderedDict()
         self._lock = threading.Lock()

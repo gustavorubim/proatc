@@ -21,9 +21,14 @@ import struct
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .airspace import FOLDERS, POINT, AirspaceIndex
 from .terrain import SIZES, Terrain, tile_folder, tile_name
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
 
 WATER = Path("Resources") / "map data" / "water"
 OUTLINED = ("B", "C", "D", "CTR")  # the airspace drawn
@@ -86,12 +91,12 @@ class Border:
     points: list[tuple[float, float]]
     box: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # south, north, west, east
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         lats, lons = [p[0] for p in self.points], [p[1] for p in self.points]
         self.box = (min(lats), max(lats), min(lons), max(lons))
 
 
-def parse_borders(lines) -> list[Border]:
+def parse_borders(lines: list) -> list[Border]:
     found: list[Border] = []
     kind, name, points = None, "", []
 
@@ -152,7 +157,7 @@ class MapData:
     _has: dict[str, bool] | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.terrain is None:
             self.terrain = Terrain(self.root)
 
@@ -301,12 +306,12 @@ class MapWorker:
     """Answers the map's requests on a thread of its own, so that unpacking scenery never holds up the radio.
     A new request from a window replaces what that window was still waiting for: the map has moved on."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._waiting: dict[tuple, tuple[list, MapData, object]] = {}  # (who, what) -> (jobs, the data, how to answer)
         self._wake = threading.Condition()
         self._thread: threading.Thread | None = None
 
-    def ask(self, who, what: str, jobs: list[tuple], data: MapData, send) -> None:
+    def ask(self, who: Any, what: str, jobs: list[tuple], data: MapData, send: Callable) -> None:
         with self._wake:
             self._waiting.pop((who, what), None)
             if jobs:
@@ -316,7 +321,7 @@ class MapWorker:
                 self._thread.start()
             self._wake.notify()
 
-    def forget(self, who) -> None:
+    def forget(self, who: Any) -> None:
         """A window that has closed is owed nothing."""
         with self._wake:
             for key in [key for key in self._waiting if key[0] is who]:
@@ -326,7 +331,7 @@ class MapWorker:
         with self._wake:
             return not self._waiting
 
-    def _next(self):
+    def _next(self) -> tuple:
         with self._wake:
             while not self._waiting:
                 self._wake.wait()

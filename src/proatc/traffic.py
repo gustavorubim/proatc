@@ -19,10 +19,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from . import phraseology as say
 from .navdata import Airport, Runway, bearing, distance_nm
 from .vectors import locate
+
+if TYPE_CHECKING:
+    from .simstate import SimState
 
 ADVISORY_NM = 6
 ADVISORY_FT = 1500
@@ -66,7 +70,7 @@ class Target:
     heading_known: bool = True
 
 
-def sim_targets(raw: dict) -> list[Target]:
+def sim_targets(raw: SimState) -> list[Target]:
     """The other aircraft the sim is tracking. Slot 0 is the user's own, and so is one a plugin draws where the
     user is."""
     lats, lons, eles = raw.get("tcas_lat"), raw.get("tcas_lon"), raw.get("tcas_ele_m")
@@ -105,7 +109,7 @@ def sim_targets(raw: dict) -> list[Target]:
     return found
 
 
-def real_targets(raw: dict) -> list[Target]:
+def real_targets(raw: SimState) -> list[Target]:
     """The real aircraft a controller may act on: those the feed gave that nothing rules out (`realtraffic.screen`)."""
     entries = raw.get("real_traffic")
     found = []
@@ -140,7 +144,7 @@ def real_targets(raw: dict) -> list[Target]:
     return found
 
 
-def targets(raw: dict, real: bool | None = None) -> list[Target]:
+def targets(raw: SimState, real: bool | None = None) -> list[Target]:
     """Every other aircraft: the sim's, then the real ones. `real` False is the sim's only, True the real only."""
     return ([] if real else sim_targets(raw)) + ([] if real is False else real_targets(raw))
 
@@ -150,7 +154,7 @@ def _clock(own_heading: float, bearing_to: float) -> int:
     return hour or 12
 
 
-def converging(raw: dict, target: Target, miles: float) -> bool:
+def converging(raw: SimState, target: Target, miles: float) -> bool:
     """Whether an aircraft is a conflict worth a call: close already, or on its way to pass close. In a busy
     terminal area most of what is within six miles is on its way somewhere else."""
     if miles <= CLOSE_NM:
@@ -171,7 +175,7 @@ def converging(raw: dict, target: Target, miles: float) -> bool:
     return math.hypot(x + vx * when, y + vy * when) <= CONVERGING_NM
 
 
-def advisory(raw: dict, seen: dict[int, float], now: float, called: list | None = None) -> str | None:
+def advisory(raw: SimState, seen: dict[int, float], now: float, called: list | None = None) -> str | None:
     """'traffic, two o'clock, five miles, opposite direction, one thousand feet above', for the nearest conflict.
     `called`, when given, is handed the aircraft that was called."""
     if "lat" not in raw or bool(raw.get("on_ground", True)):
@@ -231,7 +235,12 @@ def _nearer_parallel(airport: Airport, runway: Runway, course: float, target: Ta
 
 
 def final_targets(
-    raw: dict, airport: Airport, ident: str, exclude_beyond_nm: float = FINAL_NM, real: bool | None = None, from_nm: float = 0.0
+    raw: SimState,
+    airport: Airport,
+    ident: str,
+    exclude_beyond_nm: float = FINAL_NM,
+    real: bool | None = None,
+    from_nm: float = 0.0,
 ) -> list[tuple[float, Target]]:
     """The other aircraft on final for this runway, each with its distance from the threshold, nearest first. With
     `from_nm`, those that are at least that far out."""
@@ -257,7 +266,12 @@ def final_targets(
 
 
 def final_target(
-    raw: dict, airport: Airport, ident: str, exclude_beyond_nm: float = FINAL_NM, real: bool | None = None, from_nm: float = 0.0
+    raw: SimState,
+    airport: Airport,
+    ident: str,
+    exclude_beyond_nm: float = FINAL_NM,
+    real: bool | None = None,
+    from_nm: float = 0.0,
 ) -> tuple[float, Target] | None:
     """The nearest other aircraft on final for this runway, with its distance from the threshold, if any. With
     `from_nm`, the nearest that is at least that far out."""
@@ -266,14 +280,16 @@ def final_target(
 
 
 def on_final(
-    raw: dict, airport: Airport, ident: str, exclude_beyond_nm: float = FINAL_NM, real: bool | None = None
+    raw: SimState, airport: Airport, ident: str, exclude_beyond_nm: float = FINAL_NM, real: bool | None = None
 ) -> float | None:
     """Distance from the threshold of the nearest other aircraft on final for this runway, if any."""
     found = final_target(raw, airport, ident, exclude_beyond_nm, real)
     return found[0] if found else None
 
 
-def runway_target(raw: dict, airport: Airport, ident: str, real: bool | None = None, either_way: bool = False) -> Target | None:
+def runway_target(
+    raw: SimState, airport: Airport, ident: str, real: bool | None = None, either_way: bool = False
+) -> Target | None:
     """Another aircraft on this runway, on the ground, if any. A real one counts only while it uses the runway
     the way `ident` is used (or, with `either_way`, in either direction): one crossing it, or using it the other
     way at an airport that is really landing the other way, is not this airport's traffic. One in the air low
@@ -303,7 +319,7 @@ def runway_target(raw: dict, airport: Airport, ident: str, real: bool | None = N
     return None
 
 
-def on_runway(raw: dict, airport: Airport, ident: str, real: bool | None = None) -> bool:
+def on_runway(raw: SimState, airport: Airport, ident: str, real: bool | None = None) -> bool:
     """Whether another aircraft is on this runway, on the ground."""
     return runway_target(raw, airport, ident, real) is not None
 

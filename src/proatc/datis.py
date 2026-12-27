@@ -16,10 +16,14 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import httpx
 
 from .navdata import Airport
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 URL = "https://atis.info/api/{ident}"
 TIMEOUT_S = 8.0
@@ -296,7 +300,7 @@ class RealAtis:
     """The real runways of the airports asked about, kept and refreshed in the background. Asking never waits
     for the network: what is known is returned, and a look-up is started when it is missing or old."""
 
-    def __init__(self, fetch=fetch, background: bool = True, clock=time.monotonic):
+    def __init__(self, fetch: Callable = fetch, background: bool = True, clock: Callable = time.monotonic) -> None:
         self._fetch, self._background, self._clock = fetch, background, clock
         self._lock = threading.Lock()
         self._known: dict[str, RealRunways | None] = {}

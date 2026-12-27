@@ -25,11 +25,18 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
 
 from . import realrunways
 from .navdata import distance_nm
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
+
+    from .simstate import SimState
 
 SERVICE = "adsb.lol"
 ATTRIBUTION = "adsb.lol contributors, ODbL 1.0"
@@ -117,15 +124,15 @@ class Aircraft:
     selected_heading: float | None = None
 
 
-def _number(value) -> float | None:
+def _number(value: float | str | None) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) else None
 
 
-def _text(value, limit: int = 12) -> str:
+def _text(value: str | None, limit: int = 12) -> str:
     return "".join(c for c in str(value).strip().upper() if c.isalnum() or c == "-")[:limit] if isinstance(value, str) else ""
 
 
-def parse(payload, now: float = 0.0) -> list[Aircraft]:
+def parse(payload: Any, now: float = 0.0) -> list[Aircraft]:
     """The aircraft in one answer of the service that can be used: a position, an altitude or 'ground', a
     direction, fresh. Anything else is left out, as is whatever is not an aircraft (service vehicles)."""
     records = payload.get("ac") if isinstance(payload, dict) else None
@@ -240,7 +247,7 @@ def ask(lat: float, lon: float, radius_nm: float, key: str | None = None) -> tup
     raise failure or httpx.ConnectError("no address")
 
 
-def fetch(lat: float, lon: float, radius_nm: float, key: str | None = None, clock=time.monotonic) -> Answer:
+def fetch(lat: float, lon: float, radius_nm: float, key: str | None = None, clock: Callable = time.monotonic) -> Answer:
     """Ask the service once, and read its answer."""
     try:
         status, headers, body = ask(lat, lon, radius_nm, key)
@@ -257,7 +264,7 @@ def fetch(lat: float, lon: float, radius_nm: float, key: str | None = None, cloc
         )
 
 
-def _whole(value) -> int | None:
+def _whole(value: str | None) -> int | None:
     try:
         return int(float(str(value).split(",")[0]))
     except (TypeError, ValueError):
@@ -271,7 +278,7 @@ def move(lat: float, lon: float, track: float, miles: float) -> tuple[float, flo
     return lat + north, lon + east
 
 
-def plain(name) -> str:
+def plain(name: str | None) -> str:
     """A callsign or registration as compared: 'G-ABCD', 'gabcd' and 'G ABCD ' are one."""
     return "".join(c for c in str(name or "").upper() if c.isalnum())
 
@@ -284,7 +291,7 @@ class Recording:
 
     VERSION = 1
 
-    def __init__(self, path: Path | str, clock=time.monotonic):
+    def __init__(self, path: Path | str, clock: Callable = time.monotonic) -> None:
         self.path, self._clock = Path(path), clock
         self.header: dict = {}
         self.frames: list[tuple[float, list]] = []
@@ -320,7 +327,7 @@ class Recording:
                 current = aircraft
         return int(lap), current
 
-    def fetch(self, lat: float, lon: float, radius_nm: float, key: str | None = None, clock=None) -> Answer:
+    def fetch(self, lat: float, lon: float, radius_nm: float, key: str | None = None, clock: Callable | None = None) -> Answer:
         now = self._clock()
         if self._started is None:
             self._started = now
@@ -345,7 +352,7 @@ def write_recording(
 
 
 def record(path: Path | str, lat: float, lon: float, radius_nm: float, minutes: float, every_s: float = POLL_LOW_S,
-           key: str | None = None, say=print, sleep=time.sleep) -> int:  # fmt: skip
+           key: str | None = None, say: Any=print, sleep: Any=time.sleep) -> int:  # fmt: skip
     """Save the real traffic around a place for a few minutes. Returns how many answers were saved."""
     started = time.monotonic()
     frames: list[tuple[float, list]] = []
@@ -372,7 +379,7 @@ class Budget:
     """How many requests this computer has made in the service's current day, kept in a file so that closing and
     opening the app does not start the count again. What the service itself says is left takes its place."""
 
-    def __init__(self, path: Path | None, limit: int = DAILY_REQUESTS, clock=time.time):
+    def __init__(self, path: Path | None, limit: int = DAILY_REQUESTS, clock: Callable = time.time) -> None:
         self.path, self.limit, self._clock = path, limit, clock
         self.day_start, self.used = clock(), 0
         try:
@@ -409,8 +416,8 @@ class RealTraffic:
     the aircraft is, and returns the same snapshot with the real aircraft added under `real_traffic`. It never
     waits for the network."""
 
-    def __init__(self, fetch=fetch, radius_nm: float = RADIUS_NM, clock=time.monotonic, key: str | None = None,
-                 recording: Recording | None = None, budget: Budget | None = None, own_callsigns=None):  # fmt: skip
+    def __init__(self, fetch: Callable | None=fetch, radius_nm: float = RADIUS_NM, clock: Callable=time.monotonic, key: str | None = None,
+                 recording: Recording | None = None, budget: Budget | None = None, own_callsigns: Callable | None=None) -> None:  # fmt: skip
         self.recording = recording
         self._fetch = recording.fetch if recording else fetch
         self.radius_nm = min(max(float(radius_nm), 5.0), MAX_RADIUS_NM)
@@ -529,7 +536,7 @@ class RealTraffic:
         here the answer in hand is the picture. Dropping it at once left the controllers no aircraft at all."""
         return max(COAST_S, 1.5 * max(self.interval_s(), self._answered_every))
 
-    def observe(self, raw: dict) -> dict:
+    def observe(self, raw: SimState) -> dict:
         """The sim's snapshot with the real aircraft added. Called from any thread, often."""
         if "lat" not in raw or "lon" not in raw:
             return raw
@@ -565,7 +572,7 @@ class RealTraffic:
         out["real_traffic"] = entries
         return out
 
-    def current(self, raw: dict | None = None) -> list[dict]:
+    def current(self, raw: SimState | None = None) -> list[dict]:
         """Every aircraft still believed, where it is now: moved along its track since it was last seen."""
         now, coast = self._clock(), self.coast_s()
         qnh = (raw or {}).get("wx_qnh_pas")
@@ -637,7 +644,7 @@ def journal_note(status: dict, entries: list | None) -> dict:
     }
 
 
-def regime_of(raw: dict) -> str:
+def regime_of(raw: SimState) -> str:
     """How often the picture is wanted for an aircraft in this state: 'parked', 'ground', 'low' or 'high'."""
     if bool(raw.get("paused")):
         return "parked"
@@ -659,7 +666,7 @@ def _altitude(one: Aircraft, age: float, qnh_hpa: float | None) -> float:
     return feet + max(-MAX_CLIMB_FT, min(MAX_CLIMB_FT, change))
 
 
-def sim_targets(raw: dict) -> list[tuple[float, float, float, float]]:
+def sim_targets(raw: SimState) -> list[tuple[float, float, float, float]]:
     """(lat, lon, feet, heading) of the aircraft the sim itself tracks: its AI aircraft, or a plugin's."""
     lats, lons, eles = raw.get("tcas_lat"), raw.get("tcas_lon"), raw.get("tcas_ele_m")
     if not isinstance(lats, list) or not isinstance(lons, list) or not isinstance(eles, list):
@@ -701,7 +708,7 @@ def _in_sim(entry: dict, sim: list[tuple[float, float, float, float]]) -> bool:
     return False
 
 
-def screen(entries: list[dict], raw: dict, own_callsigns=()) -> list[dict]:
+def screen(entries: list[dict], raw: SimState, own_callsigns: tuple = ()) -> list[dict]:
     """Mark the aircraft a controller must not act on, with the reason: the user's own flight as it is flown for
     real, a ground target on the user's stand or one whose position jumps, and one the sim already shows. They
     stay in the list, for the map; `traffic.targets` leaves them out."""

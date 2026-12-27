@@ -12,9 +12,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .navdata import Airport, distance_nm
 from .procedures import Procedure
+
+if TYPE_CHECKING:
+    from .engine import Engine
+    from .simstate import SimState
 
 PASSING_NM = 5  # this close to a waypoint counts as crossing it
 LATE_FT = 700  # how far above the restriction at the waypoint before the controller says so
@@ -62,11 +67,11 @@ class Constraint:
             return self.floor_ft
         return self.altitude_ft if self.descr in ("", "@") else None
 
-    def miles(self, raw: dict) -> float:
+    def miles(self, raw: SimState) -> float:
         return distance_nm(raw["lat"], raw["lon"], self.lat, self.lon)
 
 
-def _legs(procedure: Procedure, kind: str, runway: str | None, route: list[str] | None):
+def _legs(procedure: Procedure, kind: str, runway: str | None, route: list[str] | None) -> tuple:
     """The legs as flown for this runway and route; every leg of the procedure when that cannot be worked out."""
     flown = procedure.chain(kind, runway, route or [])
     if any(leg.fix for leg in flown):
@@ -74,12 +79,14 @@ def _legs(procedure: Procedure, kind: str, runway: str | None, route: list[str] 
     return [leg for legs in procedure.transitions.values() for leg in legs], False
 
 
-def path(engine, procedure: Procedure, kind: str, airport: Airport, runway: str | None, route: list[str] | None):
+def path(engine: Engine, procedure: Procedure, kind: str, airport: Airport, runway: str | None, route: list[str] | None) -> list:
     """The procedure's track over the ground: the positions of its fixes in the order flown."""
     return [(lat, lon) for _, lat, lon in named_path(engine, procedure, kind, airport, runway, route)]
 
 
-def named_path(engine, procedure: Procedure, kind: str, airport: Airport, runway: str | None, route: list[str] | None):
+def named_path(
+    engine: Engine, procedure: Procedure, kind: str, airport: Airport, runway: str | None, route: list[str] | None
+) -> list:
     """The same track as (fix, lat, lon): the waypoints a flight that has left it can be sent back to."""
     if not engine.navfix:
         return []
@@ -97,7 +104,9 @@ def named_path(engine, procedure: Procedure, kind: str, airport: Airport, runway
 NO_LEVEL_FT = 60000  # the level of a restriction that is a speed limit only: above any aircraft, it asks for no descent
 
 
-def build(engine, star: Procedure, destination: Airport, runway: str | None = None, route: list[str] | None = None):
+def build(
+    engine: Engine, star: Procedure, destination: Airport, runway: str | None = None, route: list[str] | None = None
+) -> list:
     """The STAR's level and speed restrictions in the order they are flown, for waypoints that can be placed.
 
     Only the legs for the filed route and the landing runway count, so a restriction that belongs
@@ -138,7 +147,9 @@ def window_level_ft(upper: int, lower: int) -> int:
     return int(max(lower, min(upper, math.floor(middle / step) * step)))
 
 
-def bottom_ft(engine, star: Procedure, destination: Airport, runway: str | None, route: list[str] | None, raw: dict):
+def bottom_ft(
+    engine: Engine, star: Procedure, destination: Airport, runway: str | None, route: list[str] | None, raw: SimState
+) -> int | None:
     """The lowest altitude the arrival publishes at a waypoint still ahead: what "descend via" clears down to. An
     "at or above" counts (it is how low the arrival may be flown there), and of a "between" its lower limit. None
     when it publishes none ahead, or the legs flown for this runway and route cannot be told apart from the rest:
@@ -163,7 +174,7 @@ def bottom_ft(engine, star: Procedure, destination: Airport, runway: str | None,
 
 
 def floor_at_ft(
-    engine, star: Procedure, destination: Airport, runway: str | None, route: list[str] | None, at: tuple[float, float]
+    engine: Engine, star: Procedure, destination: Airport, runway: str | None, route: list[str] | None, at: tuple[float, float]
 ) -> int | None:
     """The lowest altitude the arrival publishes at the waypoint at this point: an "at", an "at or above", or the lower
     limit of a "between". None when the waypoint publishes none there, or the legs flown cannot be told apart."""
@@ -181,7 +192,9 @@ def floor_at_ft(
     return None
 
 
-def build_sid(engine, sid: Procedure, airport: Airport, runway: str | None = None, route: list[str] | None = None):
+def build_sid(
+    engine: Engine, sid: Procedure, airport: Airport, runway: str | None = None, route: list[str] | None = None
+) -> list:
     """The SID's crossing restrictions that can be placed, in the order flown: at or above, at or below, at, between."""
     if not engine.navfix:
         return []
@@ -252,7 +265,7 @@ def off_track_nm(points: list[tuple[float, float]], lat: float, lon: float) -> f
     return min(abeam) if abeam else None
 
 
-def update_passed(constraints: list[Constraint], raw: dict, destination: Airport) -> Constraint | None:
+def update_passed(constraints: list[Constraint], raw: SimState, destination: Airport) -> Constraint | None:
     """Mark waypoints the aircraft has crossed or gone beyond. Returns one crossed just now, if any."""
     to_go = distance_nm(raw["lat"], raw["lon"], destination.lat, destination.lon)
     crossed = None
@@ -293,12 +306,12 @@ def speed_ahead(constraints: list[Constraint], feet: float) -> Constraint | None
     return None
 
 
-def due(constraint: Constraint, raw: dict, feet: float) -> bool:
+def due(constraint: Constraint, raw: SimState, feet: float) -> bool:
     """Time to start down: a three degree path (300 ft a mile) plus a level run-in."""
     return constraint.miles(raw) <= (feet - constraint.altitude_ft) / 300 + RUN_IN_NM
 
 
-def next_due(constraints: list[Constraint], raw: dict, feet: float) -> Constraint | None:
+def next_due(constraints: list[Constraint], raw: SimState, feet: float) -> Constraint | None:
     """The restriction to give now, or None. The next that asks for a descent (`next_ahead`), when its descent is due
     (`due`); and a later one instead when waiting for the waypoint before it would ask for more than
     `STEEPEST_FT_PER_NM` after it, and its own descent is due. Given one at a time, each only once the last is crossed,
@@ -340,7 +353,7 @@ def next_due(constraints: list[Constraint], raw: dict, feet: float) -> Constrain
     return None
 
 
-def _allows(constraint: Constraint, raw: dict, feet: float, level: float) -> bool:
+def _allows(constraint: Constraint, raw: SimState, feet: float, level: float) -> bool:
     """Whether a descent to `level`, given for a later waypoint, keeps the aircraft above this restriction's floor at
     its waypoint. A level at or above the floor always does: Baltimore's ANTHM5 asks for FL180 to 15,000 ft by BUBBI
     and 15,000 at or below by SHEPH, one descent, not "one six thousand five hundred, level by Bubbi" first."""

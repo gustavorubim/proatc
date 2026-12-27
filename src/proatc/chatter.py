@@ -9,12 +9,19 @@ runway in use, the wind and pressure, the airport's own taxiways and frequencies
 from __future__ import annotations
 
 import random
+from typing import TYPE_CHECKING
 
 from . import phraseology as say
 from . import vfr
 from .atis import split_runways, uses_faa_style
 from .countries import in_us
 from .realtraffic import move
+
+if TYPE_CHECKING:
+    from .atis import Issue
+    from .centers import AnyStation
+    from .engine import Engine
+    from .navdata import Airport, Station
 
 MODES = ("off", "some", "busy")
 # Average seconds between exchanges with chatter set to "some"; "busy" halves it.
@@ -95,7 +102,9 @@ def light_callsign(ident: str | None, rng: random.Random, avoid: str = "") -> st
     return "Golf Alfa Bravo Charlie Delta"
 
 
-def _self_announced(station, issue, engine, rng: random.Random, own_callsign: str) -> tuple[str, str, str] | None:
+def _self_announced(
+    station: Station, issue: Issue, engine: Engine, rng: random.Random, own_callsign: str
+) -> tuple[str, str, str] | None:
     """Another aircraft's blind call at an airfield with no controller. Nobody answers it."""
     airport, place = station.airport, station.place
     callsign = light_callsign(airport.ident, rng, own_callsign)
@@ -120,7 +129,9 @@ def _self_announced(station, issue, engine, rng: random.Random, own_callsign: st
     return callsign, f"{place} traffic, {callsign}, {body}, {place}", ""
 
 
-def _informed(station, issue, engine, rng: random.Random, own_callsign: str) -> tuple[str, str, str] | None:
+def _informed(
+    station: Station, issue: Issue | None, engine: Engine, rng: random.Random, own_callsign: str
+) -> tuple[str, str, str] | None:
     """An exchange with an information officer: information, and what the pilot intends."""
     airport = station.airport
     callsign = light_callsign(airport.ident, rng, own_callsign)
@@ -145,7 +156,9 @@ def _level_word(feet: int, faa: bool) -> str:
     return say.level(feet, 18000 if faa else 6000, faa)
 
 
-def exchange(station, issue, engine, rng: random.Random, own_callsign: str = "") -> tuple[str, str, str] | None:
+def exchange(
+    station: AnyStation, issue: Issue | None, engine: Engine, rng: random.Random, own_callsign: str = ""
+) -> tuple[str, str, str] | None:
     """(callsign, what the controller says, what the pilot answers) for this station, or None."""
     kind = station.kind
     airport = getattr(station, "airport", None)
@@ -262,7 +275,7 @@ def exchange(station, issue, engine, rng: random.Random, own_callsign: str = "")
     return callsign, f"{callsign}, {instruction}", f"{readback[0].upper()}{readback[1:]}, {callsign}"
 
 
-def _taxiways(engine, airport, rng: random.Random) -> list[str]:
+def _taxiways(engine: Engine, airport: Airport, rng: random.Random) -> list[str]:
     """One or two of the airport's real taxiway names."""
     try:
         network = engine.network(airport)

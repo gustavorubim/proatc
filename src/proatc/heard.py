@@ -445,7 +445,7 @@ STANDARD_MEANINGS = {tuple(sorted(_meaning(tokens(words)))): name for name, call
 NEEDED = ("altitude", "heading", "speed", "squawk", "frequency", "qnh")  # an offer that names one is not made without it
 
 
-def plainly(transcript: str, offers=(), instruction: str = "", expect: dict | None = None, callsign: str = "", station: str = "",
+def plainly(transcript: str, offers: list | tuple=(), instruction: str = "", expect: dict | None = None, callsign: str = "", station: str = "",
             known: list[str] | None = None, question: bool = False) -> dict | None:  # fmt: skip
     """The intent of a call that can only mean one thing, as data; None when a model has to read it.
 

@@ -57,3 +57,22 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 ignore = ["E501", "B905"]  # long lines are left to the formatter; zip() inputs here are sim arrays of matching length
+
+# The types of the engine (docs/testing.md, "Guardrails"): `python scripts/typecheck.py`. Read as on Linux and without
+# the libraries installed, so that every machine finds the same.
+[tool.mypy]
+files = ["src/proatc"]
+exclude = ["src/proatc/xplane/"]  # runs inside X-Plane, with modules only it has
+platform = "linux"
+python_version = "3.12"
+ignore_missing_imports = true
+check_untyped_defs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+no_implicit_optional = true
+strict_equality = true
+warn_unreachable = true
+warn_unused_ignores = true
+warn_no_return = true
+extra_checks = true
+enable_error_code = ["possibly-undefined", "redundant-self", "truthy-bool", "truthy-function", "unused-awaitable", "exhaustive-match"]

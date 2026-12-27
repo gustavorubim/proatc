@@ -9,10 +9,21 @@ Functions over the Engine, like vfr.py. An instrument flight gets none of them: 
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from . import fitting, traffic, vfr
 from . import phraseology as say
 from .navdata import distance_nm
 from .vectors import locate
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .atis import Issue
+    from .engine import Engine, Reply
+    from .intents import Intent
+    from .navdata import Airport, Station
+    from .simstate import SimState
 
 CALLS = ("request_circuits", "request_extend_downwind", "request_orbit", "request_short_approach", "request_full_stop")
 MEETS_FROM_NM, MEETS_TO_NM = 3.0, 7.0  # traffic this far out on final is in the way of a base turn made now
@@ -22,14 +33,14 @@ SETTLED_NM = 1.0  # this close to the threshold an aircraft on final does not or
 IN_CIRCUIT_NM = 5.0  # nearer than this a flight asking for circuits is in them, not joining
 
 
-def _on_final_nm(engine, airport, runway: str, raw: dict) -> float | None:
+def _on_final_nm(engine: Engine, airport: Airport, runway: str, raw: SimState) -> float | None:
     """How far out the nearest traffic on final is, or None."""
     if not engine.traffic_enabled:
         return None
     return engine.fit.final(raw, airport, runway, traffic.FINAL_NM, fitting.INFO)
 
 
-def _past_threshold_nm(engine, airport, runway: str, raw: dict) -> float:
+def _past_threshold_nm(engine: Engine, airport: Airport, runway: str, raw: SimState) -> float:
     """How far the aircraft is on the approach side of the threshold: negative beside the runway."""
     course = next(heading for rw in airport.runways for ident, heading in rw.ends() if ident == runway)
     return locate(raw["lat"], raw["lon"], engine._threshold(airport, runway), course).along_nm
@@ -48,7 +59,18 @@ def _away(side: str) -> str:
     return "right" if side == "left" else "left"
 
 
-def handle(engine, intent, station, issue, raw, callsign: str, hello: str, faa: bool, runway: str, wind_tail: str):
+def handle(
+    engine: Engine,
+    intent: Intent,
+    station: Station,
+    issue: Issue,
+    raw: SimState,
+    callsign: str,
+    hello: str,
+    faa: bool,
+    runway: str,
+    wind_tail: str,
+) -> Reply | None:
     """The tower's answer to a call about the circuit, or None."""
     from .engine import Phase, Reply
 
@@ -107,7 +129,9 @@ def handle(engine, intent, station, issue, raw, callsign: str, hello: str, faa: 
     return Reply(f"{callsign}, {hello}short approach approved, runway {spoken}, {cleared}{wind_tail}", {"runway": runway})
 
 
-def spaced(engine, intent, station, raw, callsign: str, hello: str, faa: bool, runway: str):
+def spaced(
+    engine: Engine, intent: Intent, station: Station, raw: SimState, callsign: str, hello: str, faa: bool, runway: str
+) -> Reply | None:
     """What the tower does about traffic on final when a visual flight reports downwind or base: the downwind leg goes
     on, or an orbit. None where it can simply follow, or there is nobody."""
     from .engine import Reply
@@ -131,7 +155,7 @@ def spaced(engine, intent, station, raw, callsign: str, hello: str, faa: bool, r
     return None
 
 
-def watch(engine, station, raw, callsign: str):
+def watch(engine: Engine, station: Station, raw: SimState, callsign: str) -> Reply | None:
     """The base turn the tower said it would call: once the traffic is past, or the leg is as long as it gets."""
     from .engine import Reply
 
@@ -151,7 +175,9 @@ def watch(engine, station, raw, callsign: str):
     return Reply(f"{callsign}, turn base, {follow}, report final runway {say.runway(runway)}", {"runway": runway})
 
 
-def taxi_back(engine, station, issue, raw, callsign: str, hello: str, faa: bool, pressure_tail: str):
+def taxi_back(
+    engine: Engine, station: Station, issue: Issue | None, raw: SimState, callsign: str, hello: str, faa: bool, pressure_tail: str
+) -> Reply | None:
     """'Request taxi back': landed, and off again. A new departure, with the code and the circuits it had."""
     from .engine import Flight, Reply
 
@@ -167,7 +193,7 @@ def taxi_back(engine, station, issue, raw, callsign: str, hello: str, faa: bool,
     return engine._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
 
 
-def suggestions(engine, station, raw, add) -> None:
+def suggestions(engine: Engine, station: Station, raw: SimState, add: Callable[..., None]) -> None:
     """The calls of a visual flight on a tower's frequency, in the air."""
     flight = engine.flight
     if flight.rules == "IFR" or flight.arrival or "lat" not in raw:

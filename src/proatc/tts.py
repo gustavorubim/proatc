@@ -15,11 +15,16 @@ import hashlib
 import os
 import threading
 from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from .config import MODELS_DIR, Tts
 from .voices import LOCAL_VOICES, language, voice_for
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
 
 KOKORO_DIR = MODELS_DIR / "kokoro"
 MODEL_FILE = KOKORO_DIR / "kokoro-v1.0.onnx"
@@ -71,7 +76,7 @@ class Kokoro:
     streams = False
     novelty = NOVELTY
 
-    def __init__(self, threads: int = 0):
+    def __init__(self, threads: int = 0) -> None:
         """`threads`: how many processor cores making speech may use; 0 for all of them, the runtime's own choice."""
         if not MODEL_FILE.exists() or not VOICES_FILE.exists():
             raise ModelsMissing("Kokoro voice files not found. Run: uv run proatc setup-models")
@@ -110,7 +115,7 @@ class Phonon:
     streams = True
     novelty = PHONON_NOVELTY
 
-    def __init__(self, threads: int = 0):
+    def __init__(self, threads: int = 0) -> None:
         try:
             import ptts
         except ImportError as error:
@@ -162,12 +167,12 @@ def level(samples: np.ndarray) -> np.ndarray:
 
 
 class TextToSpeech:
-    def __init__(self, settings: Tts, backend=None):
+    def __init__(self, settings: Tts, backend: Any = None) -> None:
         self.settings = settings
         self._lock = threading.Lock()  # the controller and the ATIS thread share one engine
         self.backend = backend or self._load(settings.engine)
 
-    def _load(self, name: str):
+    def _load(self, name: str) -> Kokoro:
         return (Phonon if name == "phonon" else Kokoro)(self.settings.threads)
 
     @property
@@ -227,7 +232,7 @@ def models_present() -> bool:
     return MODEL_FILE.exists() and VOICES_FILE.exists()
 
 
-def download_models(report=print, progress=None, size=None) -> None:
+def download_models(report: Callable = print, progress: Callable | None = None, size: Any = None) -> None:
     """Fetch the Kokoro voice files that are missing. `report` receives progress lines; `progress`, when given, how
     much of the missing files is on disk (0 to 1) as they arrive."""
     import httpx

@@ -127,7 +127,7 @@ def planned(plans: list[tuple[float, float]], flown_nm: float) -> dict:
     }
 
 
-def _height_at(track, togo: list[float], mark: float) -> float | None:
+def _height_at(track: list, togo: list[float], mark: float) -> float | None:
     """The height with `mark` miles still to fly, between the two points either side of it."""
     for i in range(len(track) - 1):
         if togo[i] >= mark >= togo[i + 1]:

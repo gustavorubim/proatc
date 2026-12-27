@@ -27,6 +27,7 @@ import math
 import random
 import re
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from . import arrivalplan, fitting, holding, notower, restrictions, speeds, vfr
 from . import atis as atis_text
@@ -67,6 +68,21 @@ from .vectors import (
     turn_out,
     with_the_miles,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .atis import Issue
+    from .centers import AnyStation, Center, CenterStation
+    from .engine import Engine, Flight, Reply
+    from .flightplan import FlightPlan
+    from .holding import HoldState
+    from .navdata import Station
+    from .procedures import Approach, Procedure, Procedures
+    from .restrictions import Constraint
+    from .simstate import SimState
+    from .vectors import Position
+    from .weather import Weather
 
 RADAR_KINDS = ("departure", "approach", "center")
 CHECK_IN = ("check_in", "initial_call", "position_report", "inbound")
@@ -239,7 +255,7 @@ class Arrival:
     speed_free: bool = False  # the pilot asked to fly its own speed, and was given it: no speed is assigned again
     pace: speeds.Pace = speeds.Pace()  # where this arrival is slowed down, and to what
     short: bool = False  # the pilot asked for a short approach, and was given one
-    hold: object | None = None  # holding.HoldState while holding
+    hold: HoldState | None = None  # while holding
     delay_decided: bool = False
     final_nm: float = FINAL_NM  # where final is joined
     join_rank: int = 4  # its place among arrivals, shortest final to longest (JOIN_NM), drawn once
@@ -249,7 +265,7 @@ class Arrival:
     go_arounds: int = 0
     extended: bool = False  # told the downwind leg is being extended for traffic
     circling_given: bool = False
-    procedure: object | None = None  # procedures.Approach: the approach being flown, with its initial fixes
+    procedure: Approach | None = None  # the approach being flown, with its initial fixes
     via_reached: bool = False  # the aircraft has reached the initial fix it was cleared via
     via: str | None = None  # the initial approach fix an approach flown as a procedure starts at
     unavailable: bool = False  # no instrument approach, and weather that rules out a visual one
@@ -281,7 +297,7 @@ class Arrival:
         return f"{text}, circle to land runway {say.runway(self.runway)}" if self.approach_runway else text
 
 
-def _feet(raw: dict) -> float:
+def _feet(raw: SimState) -> float:
     """The aircraft's altitude as the controller's radar shows it (`radar_feet`), once the engine has worked it out;
     else its true altitude."""
     if "radar_ft" in raw:
@@ -289,7 +305,7 @@ def _feet(raw: dict) -> float:
     return raw.get("elevation_m", 0.0) / 0.3048
 
 
-def radar_feet(raw: dict, transition_ft: int) -> float | None:
+def radar_feet(raw: SimState, transition_ft: int) -> float | None:
     """The altitude radar shows from the transponder's pressure altitude: a flight level at and above the transition
     altitude, and below it the altitude on the local QNH, as the pilot's altimeter reads it. Not the true altitude:
     in air warmer than standard an aircraft level at flight level two five zero is a thousand feet higher than that,
@@ -304,37 +320,37 @@ def radar_feet(raw: dict, transition_ft: int) -> float | None:
     return pressure - 145366.45 * (1 - (qnh_hpa / 1013.25) ** 0.190284)
 
 
-def _transition_ft(engine, ident: str | None, faa: bool) -> int:
+def _transition_ft(engine: Engine, ident: str | None, faa: bool) -> int:
     if faa:
         return 18000
     procedures = engine.procedures(ident) if ident else None
     return (procedures.transition_altitude_ft if procedures else None) or 6000
 
 
-def _level(engine, feet: int, ident: str | None, faa: bool) -> str:
+def _level(engine: Engine, feet: int, ident: str | None, faa: bool) -> str:
     return say.level(feet, _transition_ft(engine, ident, faa), faa)
 
 
-def _centre_faa(station) -> bool:
+def _centre_faa(station: CenterStation) -> bool:
     return station.center.facility[:1] in ("K", "P")
 
 
-def _faa(station) -> bool:
+def _faa(station: AnyStation) -> bool:
     return _centre_faa(station) if station.kind == "center" else uses_faa_style(station.airport.ident)
 
 
-def _reply(engine, text: str, expect: dict | None = None, event: str = ""):
+def _reply(engine: Engine, text: str, expect: dict | None = None, event: str = "") -> Reply:
     from .engine import Reply
 
     return Reply(text, expect or {}, event=event)
 
 
-def _variation(raw: dict) -> float:
+def _variation(raw: SimState) -> float:
     """Magnetic minus true, where the aircraft is."""
     return raw.get("heading_mag", 0.0) - raw["heading_true"] if "heading_true" in raw else 0.0
 
 
-def _way_in(engine, raw: dict, threshold: tuple[float, float], course_true: float) -> arrivalplan.Ways:
+def _way_in(engine: Engine, raw: SimState, threshold: tuple[float, float], course_true: float) -> arrivalplan.Ways:
     """Every way the aircraft may still be taken from where it is to the runway (`arrivalplan.Ways`): the rest of
     its arrival if it is on one, and from there the legs of every final a controller here may choose, the shortest
     to the longest. The minimum sector altitude that holds for the aircraft is the one that holds along all of them."""
@@ -348,7 +364,13 @@ def _way_in(engine, raw: dict, threshold: tuple[float, float], course_true: floa
     return arrivalplan.ways(route, threshold, course_true, shortest, longest, DRIFTS_TO_NM, 2 * WAY_IN_EVERY_NM)
 
 
-def _safe_ft(engine, airport: Airport, raw: dict | None = None, threshold=None, course_true: float | None = None) -> int:
+def _safe_ft(
+    engine: Engine,
+    airport: Airport,
+    raw: SimState | None = None,
+    threshold: tuple[float, float] | None = None,
+    course_true: float | None = None,
+) -> int:
     """The minimum sector altitude for an aircraft on its way to this runway: the highest of the sectors it is in
     and may still be taken through, where the airport's sectors are published. Etna puts 13,300 ft on the sector
     north of Catania, and an aircraft coming in from the east over the sea is in one of 2,400 ft.
@@ -366,7 +388,7 @@ def _safe_ft(engine, airport: Airport, raw: dict | None = None, threshold=None, 
     return highest if found is None else min(found, highest)
 
 
-def safe_floor_ft(engine, raw: dict) -> int:
+def safe_floor_ft(engine: Engine, raw: SimState) -> int:
     """The lowest level that may be given where the aircraft is: the minimum off-route altitude of the terrain below."""
     if not engine.navfix or "lat" not in raw:
         return 0
@@ -377,7 +399,7 @@ def _contact_word(faa: bool) -> str:
     return "radar contact" if faa else "identified"
 
 
-def _fix_word(engine, fix: str, lat: float, lon: float) -> str:
+def _fix_word(engine: Engine, fix: str, lat: float, lon: float) -> str:
     """A waypoint as spoken: a five-letter name as a word, a navaid by its name."""
     from .airways import spoken_coordinate
 
@@ -394,18 +416,28 @@ def _fix_word(engine, fix: str, lat: float, lon: float) -> str:
 # ---- clearance --------------------------------------------------------------
 
 
-def standard_initial_ft(airport, faa: bool) -> int:
+def standard_initial_ft(airport: Airport, faa: bool) -> int:
     """The initial altitude given with no departure procedure to say one. It is above the airport: at a field 5,500 ft
     high, 5,000 ft would be under the runway."""
     return max(5000 if faa else 6000, int(math.ceil((airport.elev_ft + 3000) / 1000) * 1000))
 
 
-def climb_words(engine, feet: int, ident: str | None, faa: bool) -> str:
+def climb_words(engine: Engine, feet: int, ident: str | None, faa: bool) -> str:
     """'climb and maintain five thousand' (FAA), 'climb altitude six thousand feet' (ICAO)."""
     return f"climb and maintain {_level(engine, feet, ident, faa)}" if faa else f"climb {_level(engine, feet, ident, faa)}"
 
 
-def clearance(engine, station, issue, raw, callsign, hello, faa, atis_part, on_correct):
+def clearance(
+    engine: Engine,
+    station: Station,
+    issue: Issue | None,
+    raw: SimState,
+    callsign: str,
+    hello: str,
+    faa: bool,
+    atis_part: str,
+    on_correct: str,
+) -> Reply:
     """IFR clearance from the filed plan: destination, SID, initial altitude, squawk."""
     from .engine import Reply, _squawk
 
@@ -435,7 +467,7 @@ def clearance(engine, station, issue, raw, callsign, hello, faa, atis_part, on_c
     return Reply(f"{text}{atis_part}", {"squawk": flight.squawk, "altitude": initial}, on_correct)
 
 
-def _departure_from(engine, airport: Airport, runway: str | None, faa: bool) -> tuple:
+def _departure_from(engine: Engine, airport: Airport, runway: str | None, faa: bool) -> tuple:
     """The departure (SID) of a cleared flight from this runway, and the level it climbs to first."""
     flight, plan = engine.flight, engine.flight.plan
     sid = choose_sid(engine.procedures(airport.ident), runway, plan.route, plan.sid)
@@ -457,7 +489,7 @@ def _departure_from(engine, airport: Airport, runway: str | None, faa: bool) -> 
     return sid, initial
 
 
-def reclear(engine, airport: Airport, runway: str, faa: bool) -> tuple[str, dict]:
+def reclear(engine: Engine, airport: Airport, runway: str, faa: bool) -> tuple[str, dict]:
     """What another departure runway changes in a clearance already given: (", amended clearance, the Testa two
     departure, climb and maintain five thousand", what to read back), or nothing when the departure and its first level
     are the same. A departure that does not leave from the new runway is not left standing."""
@@ -476,7 +508,7 @@ def reclear(engine, airport: Airport, runway: str, faa: bool) -> tuple[str, dict
 # ---- who is this controller to us -------------------------------------------
 
 
-def role(engine, station, intent=None) -> str:
+def role(engine: Engine, station: AnyStation, intent: Intent | None = None) -> str:
     """'departure', 'center' or 'arrival'."""
     if station.kind == "center":
         return "center"
@@ -499,7 +531,16 @@ def role(engine, station, intent=None) -> str:
     return "arrival"
 
 
-def handle(engine, intent, station, issue, raw, variation, callsign, hello):
+def handle(
+    engine: Engine,
+    intent: Intent,
+    station: AnyStation,
+    issue: Issue | None,
+    raw: SimState,
+    variation: float,
+    callsign: str,
+    hello: str,
+) -> Reply | None:
     """A pilot transmission on a departure, centre or approach frequency."""
     if bool(raw.get("on_ground", True)):
         return None
@@ -569,7 +610,7 @@ def handle(engine, intent, station, issue, raw, variation, callsign, hello):
     return _with_squawk_check(engine, reply, raw, hello)
 
 
-def _visual_check_in(engine, station, callsign, hello):
+def _visual_check_in(engine: Engine, station: AnyStation, callsign: str, hello: str) -> Reply:
     """A visual flight that calls a radar controller is given no levels to climb to: it is known to a controller that
     gives it a service, and asked what it wants by one that does not."""
     faa = _faa(station)
@@ -579,7 +620,7 @@ def _visual_check_in(engine, station, callsign, hello):
     return _reply(engine, f"{callsign}, {hello}{word}")
 
 
-def _with_squawk_check(engine, reply, raw, hello):
+def _with_squawk_check(engine: Engine, reply: Reply | None, raw: SimState, hello: str) -> Reply | None:
     """On first contact, a radar controller who sees the wrong code says so."""
     flight = engine.flight
     if not reply or not reply.text or not hello or not flight.squawk or flight.squawk_asked or "squawk" not in raw:
@@ -607,14 +648,24 @@ def _next_level(current_cleared: float, feet: float, goal: int, size: int = STEP
     return int(step) if step - goal >= rest else goal
 
 
-def _descent_step_ft(engine, from_ft: float) -> int:
+def _descent_step_ft(engine: Engine, from_ft: float) -> int:
     """The size of the descent step given from this level: it differs from one clearance to the next, as it does
     with real controllers. Drawn from the flight's seed and the level, not from the engine's sequence, so that a
     replayed flight gets the same step and nothing drawn after it (a stand, a squawk) changes."""
     return random.Random(f"{engine.seed}:{round(from_ft / 1000)}").choice(DESCENT_STEPS_FT)
 
 
-def _level_request(engine, intent, station, raw, callsign, lead: str, faa: bool, floor: int = 0, ceiling: int = 45000):
+def _level_request(
+    engine: Engine,
+    intent: Intent,
+    station: AnyStation,
+    raw: SimState,
+    callsign: str,
+    lead: str,
+    faa: bool,
+    floor: int = 0,
+    ceiling: int = 45000,
+) -> Reply:
     """'Request higher', 'request flight level three eight zero': the level asked for (or two thousand feet either way)
     when it is above the terrain and within what this controller works, else 'unable' and the level to keep."""
     flight, feet = engine.flight, _feet(raw)
@@ -649,7 +700,7 @@ def _level_request(engine, intent, station, raw, callsign, lead: str, faa: bool,
     return _reply(engine, f"{callsign}, {lead}{verb} {_level(engine, target, ident, faa)}{tail}", {"altitude": target})
 
 
-def _pressure_with(engine, station, target: int, faa: bool, raw: dict) -> str:
+def _pressure_with(engine: Engine, station: AnyStation, target: int, faa: bool, raw: SimState) -> str:
     """', Q N H one zero one three' with a descent to an altitude, once: the pressure the pilot now needs."""
     from .answers import destination, weather_at
 
@@ -671,7 +722,7 @@ def _pressure_with(engine, station, target: int, faa: bool, raw: dict) -> str:
 AT_LEVEL_FT = 300  # nearer its level than this, an aircraft is at it: what an altimeter and a transponder differ by
 
 
-def _climb(engine, target: int, ident: str | None, faa: bool, callsign: str, lead: str):
+def _climb(engine: Engine, target: int, ident: str | None, faa: bool, callsign: str, lead: str) -> Reply:
     engine.flight.cleared_ft, engine.flight.via_arrival, engine.flight.descent_discretion = target, False, False
     verb = "climb and maintain" if faa else "climb"
     if engine.last_raw and abs(target - _feet(engine.last_raw)) <= AT_LEVEL_FT:
@@ -679,7 +730,7 @@ def _climb(engine, target: int, ident: str | None, faa: bool, callsign: str, lea
     return _reply(engine, f"{callsign}, {lead}{verb} {_level(engine, target, ident, faa)}", {"altitude": target})
 
 
-def _destination_pressure(engine, ident: str | None, target: int, faa: bool) -> str:
+def _destination_pressure(engine: Engine, ident: str | None, target: int, faa: bool) -> str:
     """', Q N H one zero zero niner' with the first descent to an altitude, from the destination's own weather report."""
     flight, raw = engine.flight, engine.last_raw
     if not ident or flight.qnh_told or not engine.metars or raw.get("wx_source") != 1:
@@ -695,8 +746,8 @@ def _destination_pressure(engine, ident: str | None, target: int, faa: bool) -> 
 
 
 def _descend(
-    engine, target: int, ident: str | None, faa: bool, callsign: str, lead: str, tail: str = "", discretion: bool = False
-):
+    engine: Engine, target: int, ident: str | None, faa: bool, callsign: str, lead: str, tail: str = "", discretion: bool = False
+) -> Reply:
     flight = engine.flight
     flight.cleared_ft, flight.descent_given = target, True
     flight.descent_discretion, flight.via_arrival = discretion, False  # a level of the controller's own ends a "descend via"
@@ -711,7 +762,7 @@ def _descend_verb(faa: bool, discretion: bool) -> str:
     return "descend and maintain" if faa else "descend"
 
 
-def _via(engine, raw, destination) -> tuple:
+def _via(engine: Engine, raw: SimState, destination: Airport | None) -> tuple:
     """The arrival and the altitude a "descend via" would clear down to, or (None, None) when it cannot be given."""
     plan = engine.flight.plan
     if not destination or not plan or "lat" not in raw:
@@ -725,7 +776,7 @@ def _via(engine, raw, destination) -> tuple:
     return star, bottom
 
 
-def _descend_via(engine, raw, callsign, lead: str, faa: bool, destination):
+def _descend_via(engine: Engine, raw: SimState, callsign: str, lead: str, faa: bool, destination: Airport) -> Reply | None:
     """'Descend via the Blfrg three arrival': down the arrival to the lowest altitude it publishes ahead, every
     restriction on the way the pilot's to meet and the start of the descent the pilot's to choose. Elsewhere than
     under the FAA the level is said too ("descend via the Inpip one Echo arrival, flight level seven zero").
@@ -751,7 +802,7 @@ def _descend_via(engine, raw, callsign, lead: str, faa: bool, destination):
     return _reply(engine, f"{callsign}, {lead}descend via the {name} arrival{level}{pressure}", expect)
 
 
-def _climb_goal(engine, station) -> int | None:
+def _climb_goal(engine: Engine, station: Station) -> int | None:
     plan = engine.flight.plan
     cruise = plan.cruise_ft if plan else None
     if station.kind == "center":
@@ -759,7 +810,7 @@ def _climb_goal(engine, station) -> int | None:
     return min(cruise, DEPARTURE_TOP_FT) if cruise else DEPARTURE_TOP_FT
 
 
-def _near_cleared(engine, raw) -> bool:
+def _near_cleared(engine: Engine, raw: SimState) -> bool:
     cleared = engine.flight.cleared_ft
     return cleared is not None and abs(_feet(raw) - cleared) <= NEXT_STEP_WITHIN_FT
 
@@ -767,7 +818,7 @@ def _near_cleared(engine, raw) -> bool:
 # ---- departure and en-route -------------------------------------------------
 
 
-def _departure(engine, intent, station, raw, callsign, hello):
+def _departure(engine: Engine, intent: Intent, station: Station, raw: SimState, callsign: str, hello: str) -> Reply | None:
     flight = engine.flight
     faa = uses_faa_style(station.airport.ident)
     top = _climb_goal(engine, station)
@@ -785,7 +836,7 @@ def _departure(engine, intent, station, raw, callsign, hello):
     return _climb(engine, target, station.airport.ident, faa, callsign, lead)
 
 
-def _extra_track_nm(engine, destination: Airport) -> float:
+def _extra_track_nm(engine: Engine, destination: Airport) -> float:
     """How many miles more than the straight line the arrival takes over the last TRACK_FROM_NM miles to the runway:
     along the STAR from where it comes within that distance of the airport, then round the pattern to the runway
     the plan names (straight to the airport when it names none). Nothing without a STAR, and nothing for one that
@@ -808,7 +859,7 @@ def _extra_track_nm(engine, destination: Airport) -> float:
     return max(arrivalplan.miles(legs) - straight, 0.0)
 
 
-def _descent_target(engine, destination: Airport | None, raw: dict | None = None, track: bool = True) -> int:
+def _descent_target(engine: Engine, destination: Airport | None, raw: SimState | None = None, track: bool = True) -> int:
     """The level to be at when handed to approach: about 9000 ft above where the approach is joined, higher for an
     arrival that still has a long way round to fly from there (not counted without `track`), and never below the
     minimum off-route altitude of the terrain being crossed."""
@@ -822,7 +873,7 @@ def _descent_target(engine, destination: Airport | None, raw: dict | None = None
     return _above_terrain(engine, destination, raw, target)
 
 
-def _above_terrain(engine, destination: Airport | None, raw: dict | None, target: float) -> int:
+def _above_terrain(engine: Engine, destination: Airport | None, raw: SimState | None, target: float) -> int:
     """`target` raised to the minimum off-route altitude at the destination and where the aircraft is, in thousands."""
     if engine.navfix:
         cells = [(destination.lat, destination.lon)] if destination else []
@@ -832,7 +883,7 @@ def _above_terrain(engine, destination: Airport | None, raw: dict | None, target
     return int(math.ceil(target / 1000) * 1000)
 
 
-def _handoff_level(engine, destination: Airport | None, raw: dict | None = None) -> int:
+def _handoff_level(engine: Engine, destination: Airport | None, raw: SimState | None = None) -> int:
     """The level the centre clears an arrival down to, to be handed to approach at. In the contiguous United States
     the measured one (see US_HANDOFF_FT); elsewhere the level the descent is timed for."""
     if not destination or not destination.ident.startswith("K") or len(destination.ident) != 4:
@@ -843,7 +894,7 @@ def _handoff_level(engine, destination: Airport | None, raw: dict | None = None)
     return _above_terrain(engine, destination, raw, level)
 
 
-def _star(engine, destination: Airport):
+def _star(engine: Engine, destination: Airport) -> Procedure | None:
     """Choose the STAR and place its level restrictions, once."""
     flight, plan = engine.flight, engine.flight.plan
     if flight.constraints is None:
@@ -857,7 +908,7 @@ def _star(engine, destination: Airport):
     return flight.star_procedure
 
 
-def _announce_star(engine, destination: Airport) -> str:
+def _announce_star(engine: Engine, destination: Airport) -> str:
     """', Inpip one Echo arrival', the first time a descent is given."""
     flight = engine.flight
     star = _star(engine, destination)
@@ -867,7 +918,9 @@ def _announce_star(engine, destination: Airport) -> str:
     return f", {spoken_name(star, engine.navaids, destination.lat, destination.lon)} arrival"
 
 
-def _descent(engine, station, raw, callsign, lead: str, faa: bool, discretion: bool = False):
+def _descent(
+    engine: Engine, station: CenterStation, raw: SimState, callsign: str, lead: str, faa: bool, discretion: bool = False
+) -> Reply | None:
     """The first descent clearance from the centre, with the arrival. `discretion`: given earlier than the descent
     needs, so the pilot starts down when ready."""
     flight, plan = engine.flight, engine.flight.plan
@@ -881,7 +934,7 @@ def _descent(engine, station, raw, callsign, lead: str, faa: bool, discretion: b
     return _descend(engine, target, destination.ident if destination else None, faa, callsign, lead, tail, discretion)
 
 
-def _oceanic(engine, intent, station, raw, callsign, hello):
+def _oceanic(engine: Engine, intent: Intent, station: CenterStation, raw: SimState, callsign: str, hello: str) -> Reply | None:
     """Oceanic airspace has no radar: the controller takes position reports and clears levels, nothing else."""
     from .airways import next_ahead
 
@@ -904,7 +957,9 @@ def _oceanic(engine, intent, station, raw, callsign, hello):
     return None
 
 
-def _capped_by_arrival(engine, intent, destination, raw, callsign, lead: str, faa: bool):
+def _capped_by_arrival(
+    engine: Engine, intent: Intent, destination: Airport | None, raw: SimState, callsign: str, lead: str, faa: bool
+) -> Reply | None:
     """'Request higher' with the arrival's next restriction close ahead and below the level asked for: the climb
     would be turned into a descent within minutes. Refused, with the restriction as the reason."""
     flight, plan = engine.flight, engine.flight.plan
@@ -930,7 +985,7 @@ def _capped_by_arrival(engine, intent, destination, raw, callsign, lead: str, fa
     return None
 
 
-def _center(engine, intent, station, raw, callsign, hello):
+def _center(engine: Engine, intent: Intent, station: CenterStation, raw: SimState, callsign: str, hello: str) -> Reply | None:
     flight, plan = engine.flight, engine.flight.plan
     if station.center.oceanic:
         return _oceanic(engine, intent, station, raw, callsign, hello)
@@ -995,7 +1050,7 @@ def _center(engine, intent, station, raw, callsign, hello):
     return _reply(engine, f"{callsign}, {hello}{_contact_word(faa)}" if hello else f"{callsign}, roger")
 
 
-def _visual_later(engine, destination, raw, callsign, lead: str):
+def _visual_later(engine: Engine, destination: Airport | None, raw: SimState, callsign: str, lead: str) -> Reply | None:
     """'Request the visual approach' of a centre: it is approach's to clear, and is passed on to it. Not where the
     weather at the airport rules one out."""
     from . import answers
@@ -1011,17 +1066,19 @@ def _visual_later(engine, destination, raw, callsign, lead: str):
     return _reply(engine, f"{callsign}, {lead}roger, visual approach request passed to approach")
 
 
-def visual_weather(weather) -> bool:
+def visual_weather(weather: Weather) -> bool:
     """Whether this weather allows a visual approach."""
     return _good_enough(weather, VISUAL_VISIBILITY_SM, VISUAL_CEILING_FT)
 
 
-def _may_hold(engine, station) -> bool:
+def _may_hold(engine: Engine, station: AnyStation) -> bool:
     """Whether a hold on the way is this controller's to give: not over the ocean, and not to a visual flight."""
     return engine.flight.rules != "VFR" and not (station.kind == "center" and station.center.oceanic)
 
 
-def _reroute(engine, intent, station, raw, callsign, hello, part: str):
+def _reroute(
+    engine: Engine, intent: Intent, station: AnyStation, raw: SimState, callsign: str, hello: str, part: str
+) -> Reply | None:
     """A new route, on the way only: an aircraft being brought in to land is flown on vectors."""
     from . import reroute
 
@@ -1032,7 +1089,7 @@ def _reroute(engine, intent, station, raw, callsign, hello, part: str):
     return reroute.new_route(engine, intent, station, raw, callsign, hello)
 
 
-def _direct(engine, intent, station, raw, callsign, part: str):
+def _direct(engine: Engine, intent: Intent, station: AnyStation, raw: SimState, callsign: str, part: str) -> Reply | None:
     """'Request direct BIBAX': granted for a waypoint on the filed route, or one near it, outside radar vectors."""
     flight, plan = engine.flight, engine.flight.plan
     fix = (intent.fix or "").upper()
@@ -1053,7 +1110,7 @@ def _direct(engine, intent, station, raw, callsign, part: str):
     return _reply(engine, f"{callsign}, route direct {_fix_word(engine, fix, raw.get('lat', 0.0), raw.get('lon', 0.0))}")
 
 
-def _passed(engine, fix: str, raw: dict) -> bool:
+def _passed(engine: Engine, fix: str, raw: SimState) -> bool:
     """Whether a waypoint of the route has been flown past: before the next one ahead, and behind the aircraft."""
     from .airways import next_point
 
@@ -1080,7 +1137,9 @@ def _sentences(*parts: str) -> str:
     return ", ".join(soften(part) for part in parts if part)
 
 
-def weather_request(engine, station, issue, raw, variation, callsign, hello):
+def weather_request(
+    engine: Engine, station: AnyStation, issue: Issue | None, raw: SimState, variation: float, callsign: str, hello: str
+) -> Reply | None:
     """Wind and pressure at this controller's airport, or the destination's weather from a centre."""
     if station.airport and issue:
         faa = uses_faa_style(station.airport.ident)
@@ -1104,7 +1163,7 @@ def weather_request(engine, station, issue, raw, variation, callsign, hello):
     return _reply(engine, f"{callsign}, {hello}{destination.spoken_name} weather, {summary}")
 
 
-def _deviation(engine, intent, callsign, part: str):
+def _deviation(engine: Engine, intent: Intent, callsign: str, part: str) -> Reply | None:
     """Leaving the cleared track to go around weather, and coming back."""
     flight = engine.flight
     if intent.intent == "clear_of_weather":
@@ -1120,7 +1179,9 @@ def _deviation(engine, intent, callsign, part: str):
     return _reply(engine, f"{callsign}, deviation {side} approved, report clear of weather")
 
 
-def _flight_following(engine, intent, station, issue, callsign, hello):
+def _flight_following(
+    engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, callsign: str, hello: str
+) -> Reply | None:
     """Radar service for a VFR flight: a code, identification, and traffic calls from then on."""
 
     flight = engine.flight
@@ -1141,7 +1202,7 @@ def _flight_following(engine, intent, station, issue, callsign, hello):
 # ---- arrival: vectors and the approach clearance ----------------------------
 
 
-def _setup_arrival(engine, station, issue, raw, intent) -> Arrival | None:
+def _setup_arrival(engine: Engine, station: AnyStation, issue: Issue | None, raw: SimState, intent: Intent) -> Arrival | None:
     flight, airport = engine.flight, station.airport
     active = engine.active_runways(airport, issue)
     if not active:
@@ -1194,7 +1255,7 @@ def _setup_arrival(engine, station, issue, raw, intent) -> Arrival | None:
     return flight.arrival
 
 
-def _platform(approach, airport: Airport, safe: float = 0) -> int:
+def _platform(approach: Approach | None, airport: Airport, safe: float = 0) -> int:
     """The altitude final is joined at: the approach's own, else 3,000 ft above the airport, but then no lower than
     the minimum sector altitude `safe` (nothing published says lower is safe). Never less than 1,500 ft above the
     airport: procedure data that does not match the airport's elevation would put the flight in the ground."""
@@ -1204,7 +1265,14 @@ def _platform(approach, airport: Airport, safe: float = 0) -> int:
     return max(int(math.ceil((airport.elev_ft + 3000) / 500) * 500), int(math.ceil(safe / 100) * 100))
 
 
-def _published_ft(engine, approach, airport: Airport, threshold, course_true: float, final_nm: float) -> int | None:
+def _published_ft(
+    engine: Engine,
+    approach: Approach | None,
+    airport: Airport,
+    threshold: tuple[float, float],
+    course_true: float,
+    final_nm: float,
+) -> int | None:
     """The altitude the approach publishes for final joined `final_nm` out: the highest of the one at its final
     approach fix and those at the fixes of its final segment the aircraft still has to cross from there.
 
@@ -1229,7 +1297,16 @@ def _published_ft(engine, approach, airport: Airport, threshold, course_true: fl
     return max(heights)
 
 
-def _fit_final(engine, approach, airport: Airport, threshold, course_true: float, rank: int, ahead: int, safe: float):
+def _fit_final(
+    engine: Engine,
+    approach: Approach | None,
+    airport: Airport,
+    threshold: tuple[float, float],
+    course_true: float,
+    rank: int,
+    ahead: int,
+    safe: float,
+) -> tuple[int, int]:
     """The altitude final is joined at and how far out it is joined, which go together: the further out, the more of
     the approach's published altitudes are still ahead, and the higher the altitude, the further out it has to be.
 
@@ -1258,24 +1335,24 @@ def _fit_final(engine, approach, airport: Airport, threshold, course_true: float
     return highest, _join_nm(rank, ahead, highest, airport, safe)
 
 
-def _tailwind_kt(airport: Airport, runway: str, issue) -> float:
+def _tailwind_kt(airport: Airport, runway: str, issue: Issue | None) -> float:
     if issue is None:
         return 0.0
     course = next(heading for rw in airport.runways for ident, heading in rw.ends() if ident == runway)
     return -issue.weather.wind_kt * math.cos(math.radians(issue.weather.wind_dir_true - course))
 
 
-def _weather_allows(issue, visibility_sm: float, ceiling_ft: float) -> bool:
+def _weather_allows(issue: Issue, visibility_sm: float, ceiling_ft: float) -> bool:
     """Whether the reported weather is at least this good: for a visual approach, or for circling."""
     return issue is not None and _good_enough(issue.weather, visibility_sm, ceiling_ft)
 
 
-def _good_enough(weather, visibility_sm: float, ceiling_ft: float) -> bool:
+def _good_enough(weather: Weather, visibility_sm: float, ceiling_ft: float) -> bool:
     ceiling = min((cloud.base_ft_agl for cloud in weather.clouds if cloud.coverage >= 0.5), default=None)
     return weather.visibility_sm >= visibility_sm and (ceiling is None or ceiling >= ceiling_ft) and not weather.fog
 
 
-def _speed(arrival: Arrival, stage: str, raw: dict, faa: bool, to_run_nm: float, above_ft: float) -> str | None:
+def _speed(arrival: Arrival, stage: str, raw: SimState, faa: bool, to_run_nm: float, above_ft: float) -> str | None:
     """Speed control as the aircraft is brought onto final: by the miles it still has to fly and its height above
     the airport (speeds.py), not by the leg it is on. Not said if already that slow, or to a pilot given its own who is not high for its miles."""
     if arrival.speed_free:
@@ -1313,9 +1390,9 @@ def _speed(arrival: Arrival, stage: str, raw: dict, faa: bool, to_run_nm: float,
 
 
 def _only_speed(
-    engine, arrival: Arrival, airport: Airport, position, raw: dict, faa: bool, callsign: str, lead: str, first: bool,
+    engine: Engine, arrival: Arrival, airport: Airport, position: Position, raw: SimState, faa: bool, callsign: str, lead: str, first: bool,
     to_run: float | None = None,
-):  # fmt: skip
+) -> Reply | None:  # fmt: skip
     """No new heading or level is due: the next speed on its own, when the aircraft has come to where it is said."""
     if to_run is None:
         to_run = miles_to_run(position, arrival.final_nm, arrival.stage)
@@ -1329,13 +1406,13 @@ def _only_speed(
     return None if not first else _reply(engine, f"{callsign}, {lead.rstrip(', ')}") if lead else None
 
 
-def _joins_inside_circle(airport: Airport, arrival: Arrival, position) -> bool:
+def _joins_inside_circle(airport: Airport, arrival: Arrival, position: Position) -> bool:
     """Whether an intercept from here meets final inside the sector altitude's circle, which is centred on the airport."""
     centre = locate(airport.lat, airport.lon, arrival.threshold, arrival.course_true)
     return math.hypot(joins_at(position) - centre.along_nm, centre.cross_nm) < MSA_RADIUS_NM - CIRCLE_MARGIN_NM
 
 
-def _on_final_ahead(engine, raw: dict, airport: Airport, runway: str) -> int:
+def _on_final_ahead(engine: Engine, raw: SimState, airport: Airport, runway: str) -> int:
     """The aircraft on final for the runway now: the sim's own, and real ones when they are switched on."""
     if not engine.traffic_enabled or "lat" not in raw:
         return 0
@@ -1350,7 +1427,7 @@ def _join_nm(rank: int, ahead: int, platform_ft: float, airport: Airport, safe_f
     return min(max(drawn, math.ceil((platform_ft - airport.elev_ft) / 320)), FINAL_MAX_NM)
 
 
-def _refit_final(engine, arrival: Arrival, airport: Airport, raw: dict) -> None:
+def _refit_final(engine: Engine, arrival: Arrival, airport: Airport, raw: SimState) -> None:
     """Until the base turn is given, the length of final follows the aircraft on final for the runway: an arrival
     is turned in early behind nobody and further out behind three, as real ones are. Not once the pilot was given
     a short approach, and not while the number is what it was when the length was last chosen."""
@@ -1396,7 +1473,7 @@ def points_ahead(path: list[tuple[float, float]], lat: float, lon: float) -> tup
     return leg.index, list(path[leg.index if before else leg.index + 1 :])
 
 
-def _published_floor_ft(engine, airport: Airport, raw: dict) -> int | None:
+def _published_floor_ft(engine: Engine, airport: Airport, raw: SimState) -> int | None:
     """The lowest altitude the arrival (STAR) publishes at the next waypoint ahead of an aircraft flying it, or None
     when that waypoint has none in the sim's data. On its arrival an aircraft is kept to the arrival's own altitudes,
     not to the minimum off-route altitude of the terrain below: that grid held arrivals to San Diego on LUCKI1 at
@@ -1410,7 +1487,7 @@ def _published_floor_ft(engine, airport: Airport, raw: dict) -> int | None:
     return restrictions.floor_at_ft(engine, star, airport, _star_runway(engine), route_fixes(plan.route), found[1][0])
 
 
-def _arrival_ahead(engine, arrival: Arrival, airport: Airport, raw: dict) -> ArrivalAhead | None:
+def _arrival_ahead(engine: Engine, arrival: Arrival, airport: Airport, raw: SimState) -> ArrivalAhead | None:
     """The rest of the arrival (STAR) of an aircraft that is flying it, when the arrival itself takes it to where the
     pattern begins: along a downwind leg, or to a point it can be turned onto final from. Such an aircraft is left on
     its arrival: a controller does not turn an aircraft off a track that is taking it where the vectors would.
@@ -1459,7 +1536,9 @@ def _arrival_ahead(engine, arrival: Arrival, airport: Airport, raw: dict) -> Arr
     return ArrivalAhead(leg_true, plan)
 
 
-def _held_up_further_out(engine, arrival: Arrival, airport: Airport, position, vector: Vector, safe: float) -> bool:
+def _held_up_further_out(
+    engine: Engine, arrival: Arrival, airport: Airport, position: Position, vector: Vector, safe: float
+) -> bool:
     """Whether the leg takes the aircraft out of the sector altitude's circle, to where the terrain's floor is above
     the leg's altitude, before it turns in. Such an aircraft comes down to the leg's altitude inside the circle,
     while it may: kept high for the miles it still has to fly, it is held up by the floor out there and turned
@@ -1474,7 +1553,14 @@ def _held_up_further_out(engine, arrival: Arrival, airport: Airport, position, v
 
 
 def _plan(
-    engine, arrival: Arrival, airport: Airport, raw: dict, position, stage: str | None, star: ArrivalAhead | None, safe
+    engine: Engine,
+    arrival: Arrival,
+    airport: Airport,
+    raw: SimState,
+    position: Position,
+    stage: str | None,
+    star: ArrivalAhead | None,
+    safe: int,
 ) -> arrivalplan.Plan:
     """The way in as it stands at this look: the rest of the arrival and the turn onto final from it for an aircraft
     left on its arrival, else the pattern the vectors make from where it is (`arrivalplan`). Kept on the arrival,
@@ -1495,7 +1581,9 @@ def _plan(
     return replace(plan, made_at=engine.now())
 
 
-def _plan_via(engine, arrival: Arrival, airport: Airport, raw: dict, fix: str, where, direct: bool) -> arrivalplan.Plan:
+def _plan_via(
+    engine: Engine, arrival: Arrival, airport: Airport, raw: SimState, fix: str, where: tuple[float, float], direct: bool
+) -> arrivalplan.Plan:
     """The way in of an aircraft cleared for its approach from the initial fix `fix`: to the fix, direct or along
     what is left of its arrival, and the approach's published legs from there. Kept as `_plan` keeps the others."""
     here = (raw["lat"], raw["lon"])
@@ -1512,7 +1600,7 @@ def _plan_via(engine, arrival: Arrival, airport: Airport, raw: dict, fix: str, w
     return replace(plan, made_at=engine.now())
 
 
-def _star_runway(engine) -> str | None:
+def _star_runway(engine: Engine) -> str | None:
     """The runway the arrival is flown to: the one approach gave, once it has, else the flight plan's. An arrival's
     altitudes are published for each runway's part of it: read for a plan that names no runway, Denver's LONGZ4 to
     16R was looked up on its part for runway 7, whose waypoints are elsewhere."""
@@ -1520,7 +1608,7 @@ def _star_runway(engine) -> str | None:
     return engine.flight.star_runway or (plan.arrival_runway if plan else None)
 
 
-def _star_to_runway(engine, airport: Airport, runway: str) -> None:
+def _star_to_runway(engine: Engine, airport: Airport, runway: str) -> None:
     """The arrival's track to the runway approach gives: its part for that runway, when it has one, in place of the
     part for the runway the flight plan named. The pilot flies the arrival to the runway it is told to expect."""
     flight, plan = engine.flight, engine.flight.plan
@@ -1533,7 +1621,9 @@ def _star_to_runway(engine, airport: Airport, runway: str) -> None:
         flight.star_fixes, flight.star_path = fixes, [(lat, lon) for _, lat, lon in fixes]
 
 
-def _low_descent(engine, arrival: Arrival, position, raw: dict, vector: Vector, star, safe: float) -> Vector:
+def _low_descent(
+    engine: Engine, arrival: Arrival, position: Position, raw: SimState, vector: Vector, star: ArrivalAhead | None, safe: float
+) -> Vector:
     """A descent for an arrival that came in below the line: given as soon as the line comes down to its level.
 
     The level due now waited for the line to fall 2,000 ft below the level held (`STEP_DOWN_FT`). For an arrival
@@ -1564,7 +1654,16 @@ def _due(vector: Vector) -> int:
     return vector.due_ft if vector.due_ft is not None else vector.altitude_ft
 
 
-def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: bool):
+def _vector(
+    engine: Engine,
+    station: AnyStation,
+    issue: Issue | None,
+    raw: SimState,
+    variation: float,
+    callsign: str,
+    lead: str,
+    first: bool,
+) -> Reply | None:
     """The next vector, descent or approach clearance, or None when nothing new is due."""
     flight, arrival, airport = engine.flight, engine.flight.arrival, station.airport
     faa = uses_faa_style(airport.ident)
@@ -1782,7 +1881,7 @@ def _vector(engine, station, issue, raw, variation, callsign, lead: str, first: 
     return _reply(engine, f"{callsign}, {lead}{', '.join(parts)}", expect)
 
 
-def _far_too_high(arrival: Arrival, position, vector: Vector, raw: dict) -> bool:
+def _far_too_high(arrival: Arrival, position: Position, vector: Vector, raw: SimState) -> bool:
     """Whether the miles left to the runway, turned in now, are far too few for the height: after an emergency in the
     cruise over the airport, say. Turned out once and then in again at the usual place, such a flight was cleared for
     the approach from 18,700 ft 31 miles out."""
@@ -1790,7 +1889,7 @@ def _far_too_high(arrival: Arrival, position, vector: Vector, raw: dict) -> bool
     return down > FAR_TOO_HIGH_FT and position.along_nm < LOSES_HEIGHT_BY_NM
 
 
-def _off_the_descend_via(engine, airport: Airport, raw: dict, safe: float) -> int | None:
+def _off_the_descend_via(engine: Engine, airport: Airport, raw: SimState, safe: float) -> int | None:
     """The level to keep for an aircraft that was coming down its arrival's own altitudes to the approach and is taken
     off it (vectors asked for, another approach, another runway); None for any other. The level it was cleared down
     to is good on the arrival's track only: off it, the terrain's floor counts again, and the aircraft keeps its
@@ -1806,14 +1905,14 @@ def _off_the_descend_via(engine, airport: Airport, raw: dict, safe: float) -> in
     return held
 
 
-def _hold_level(engine, airport: Airport, feet: float, level_ft: int, faa: bool) -> str:
+def _hold_level(engine: Engine, airport: Airport, feet: float, level_ft: int, faa: bool) -> str:
     level = say.level(level_ft, _transition_ft(engine, airport.ident, faa), faa)
     if level_ft <= feet + 300:
         return f"maintain {level}"
     return f"climb and maintain {level}" if faa else f"climb {level}"
 
 
-def _on_arrival(engine, raw) -> bool:
+def _on_arrival(engine: Engine, raw: SimState) -> bool:
     """Whether the aircraft is on the track of the arrival it was given: within the distance a controller lets it
     stray before saying so."""
     path = engine.flight.star_path
@@ -1823,7 +1922,7 @@ def _on_arrival(engine, raw) -> bool:
     return gap is not None and gap <= OFF_TRACK_NM
 
 
-def arrival_fixes(engine, airport) -> set[str]:
+def arrival_fixes(engine: Engine, airport: Airport) -> set[str]:
     """The fixes of the arrival (STAR) the flight was given into this airport; none when it has none."""
     plan = engine.flight.plan
     if not plan or plan.destination != airport.ident:
@@ -1832,7 +1931,7 @@ def arrival_fixes(engine, airport) -> set[str]:
     return set(star.fixes()) if star else set()
 
 
-def procedure_fixes(engine, approach, fix: str | None, airport) -> list[tuple[str, float, float]]:
+def procedure_fixes(engine: Engine, approach: Approach, fix: str | None, airport: Airport) -> list[tuple[str, float, float]]:
     """The fixes of the published legs from the initial approach fix `fix` to the last fix before the runway, as
     (name, lat, lon): the transition, then the final segment. Without `fix`, the final segment alone."""
     legs: list = []
@@ -1857,7 +1956,7 @@ def procedure_fixes(engine, approach, fix: str | None, airport) -> list[tuple[st
     return points
 
 
-def procedure_points(engine, approach, fix: str, airport) -> list[tuple[float, float]]:
+def procedure_points(engine: Engine, approach: Approach, fix: str, airport: Airport) -> list[tuple[float, float]]:
     """Where the published legs from the initial approach fix `fix` go, to the last fix before the runway: the
     transition, then the final segment. Curved legs are taken as straight lines between their fixes."""
     return [(lat, lon) for _, lat, lon in procedure_fixes(engine, approach, fix, airport)]
@@ -1868,7 +1967,9 @@ def _track_nm(points: list[tuple[float, float]], threshold: tuple[float, float])
     return sum(distance_nm(*a, *b) for a, b in zip(path, path[1:]))
 
 
-def _initial_fix(engine, airport, arrival, raw, position, floor: float = 0):
+def _initial_fix(
+    engine: Engine, airport: Airport, arrival: Arrival, raw: SimState, position: Position, floor: float = 0
+) -> tuple | None:
     """(fix, crossing altitude, position, whether down the arrival) of the published initial approach fix that suits
     where the aircraft is: one it can get down from to the runway, given the floor it must be held at until the fix.
     The one the flight's arrival leads to comes first, as a controller clears it: the arrival and the approach's
@@ -1924,7 +2025,7 @@ def _initial_fix(engine, airport, arrival, raw, position, floor: float = 0):
     return best[1:] if best else None
 
 
-def _published_to(engine, airport: Airport, arrival: Arrival, raw: dict, where: tuple[float, float]) -> int | None:
+def _published_to(engine: Engine, airport: Airport, arrival: Arrival, raw: SimState, where: tuple[float, float]) -> int | None:
     """The altitude the arrival publishes at `where`, an initial fix on it, for an aircraft flying the arrival that can
     come down its published altitudes all the way there: one at every waypoint ahead, none of them above the aircraft,
     no steeper than a jet descends, and not the long way round (`ROUNDABOUT_NM`). Else None, and the aircraft is kept
@@ -1955,7 +2056,7 @@ def _published_to(engine, airport: Airport, arrival: Arrival, raw: dict, where: 
     return lowest if _feet(raw) - lowest <= miles * restrictions.STEEPEST_FT_PER_NM else None
 
 
-def _floor_to_fix(engine, airport: Airport, raw: dict, safe: float) -> float:
+def _floor_to_fix(engine: Engine, airport: Airport, raw: SimState, safe: float) -> float:
     """The floor on the way direct to an initial fix from wherever the aircraft is: never below the minimum sector
     altitude, nor, beyond its 25 miles, below the minimum off-route altitude of the terrain under the aircraft;
     never below the field."""
@@ -1966,7 +2067,18 @@ def _floor_to_fix(engine, airport: Airport, raw: dict, safe: float) -> float:
     )
 
 
-def _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe, faa, held: int | None = None):
+def _via_initial_fix(
+    engine: Engine,
+    station: AnyStation,
+    issue: Issue | None,
+    raw: SimState,
+    callsign: str,
+    lead: str,
+    position: Position,
+    safe: int,
+    faa: bool,
+    held: int | None = None,
+) -> Reply | None:
     """An R NAV approach is not vectored: direct to its initial approach fix, and cleared for the procedure. `held`:
     the level an aircraft taken off a "descend via" has to be told (`_off_the_descend_via`)."""
     flight, arrival, airport = engine.flight, engine.flight.arrival, station.airport
@@ -2013,7 +2125,7 @@ def _via_initial_fix(engine, station, issue, raw, callsign, lead, position, safe
     return _reply(engine, f"{callsign}, {lead}{', '.join(parts)}", expect)
 
 
-def _early(raw: dict, plan: arrivalplan.Plan, where: tuple[float, float], altitude: float) -> bool:
+def _early(raw: SimState, plan: arrivalplan.Plan, where: tuple[float, float], altitude: float) -> bool:
     """Whether a descent now would leave the aircraft level and low for miles before the fix the approach begins at. The
     altitude is then one to cross the fix at, and the pilot chooses when to go down to it, as a controller clears an
     aircraft that is not on a published leg yet ("proceed direct Sea Isle, cross Sea Isle at or above two thousand one
@@ -2029,7 +2141,17 @@ def _early(raw: dict, plan: arrivalplan.Plan, where: tuple[float, float], altitu
     return miles > (_feet(raw) - altitude) / GLIDE_FT_PER_NM + EARLY_NM
 
 
-def _down_the_arrival(engine, issue, raw, callsign, lead, star, bottom_ft: int, word: str, faa: bool):
+def _down_the_arrival(
+    engine: Engine,
+    issue: Issue | None,
+    raw: SimState,
+    callsign: str,
+    lead: str,
+    star: Procedure,
+    bottom_ft: int,
+    word: str,
+    faa: bool,
+) -> Reply:
     """'Descend via the Tarvr two arrival, cleared I L S approach runway three five left via Spoon': down the
     arrival's published altitudes to the fix the approach begins at, and the approach from there. The altitudes on
     the way are the pilot's to meet. As in `_descend_via`, the level is said too elsewhere than under the FAA."""
@@ -2050,7 +2172,7 @@ def _down_the_arrival(engine, issue, raw, callsign, lead, star, bottom_ft: int, 
     return _reply(engine, f"{callsign}, {lead}{', '.join(parts)}", expect)
 
 
-def _on_final(arrival: Arrival, raw: dict):
+def _on_final(arrival: Arrival, raw: SimState) -> Position | None:
     """Where the aircraft is on final, when it is flying in along it; else None."""
     position = locate(raw["lat"], raw["lon"], arrival.threshold, arrival.course_true)
     # Inside the joining point counts only near the centreline: abeam the airport, forty miles to the side, the
@@ -2063,7 +2185,7 @@ def _on_final(arrival: Arrival, raw: dict):
     return position if inbound and (established(position, arrival.final_nm) or inside) else None
 
 
-def on_the_approach(engine, arrival: Arrival | None, raw: dict) -> bool:
+def on_the_approach(engine: Engine, arrival: Arrival | None, raw: SimState) -> bool:
     """Whether a pilot who reports established is believed: cleared for the approach and, on the radar, flying in
     near the final approach course, or, on an approach flown from its own initial fix, past that fix. The report is
     taken wider than the hand-off the controller makes unasked (`_on_final`): a localiser coming in counts. Thirty
@@ -2078,7 +2200,7 @@ def on_the_approach(engine, arrival: Arrival | None, raw: dict) -> bool:
     return inbound and position.cross_nm < REPORTED_CROSS_NM and 0 < position.along_nm <= limit
 
 
-def _not_established(engine, arrival: Arrival, callsign: str):
+def _not_established(engine: Engine, arrival: Arrival, callsign: str) -> Reply:
     """The answer to 'established' from an aircraft that is not: where it still has to get to, and the report again."""
     if arrival.stage == "procedure" and arrival.via and not arrival.via_reached:
         where = f"not yet at {_fix_word(engine, arrival.via, *arrival.threshold)}"
@@ -2087,7 +2209,7 @@ def _not_established(engine, arrival: Arrival, callsign: str):
     return _reply(engine, f"{callsign}, radar shows you {where}, continue, report established")
 
 
-def _to_tower(engine, station, callsign):
+def _to_tower(engine: Engine, station: AnyStation, callsign: str) -> Reply:
     arrival = engine.flight.arrival
     arrival.stage = "tower"
     engine.flight.going_around = False  # the next approach, if the last was flown away from
@@ -2098,7 +2220,16 @@ def _to_tower(engine, station, callsign):
     return _reply(engine, f"{callsign}, contact {target[0]} {target[1]}", {"frequency": target[2]})
 
 
-def _arrival(engine, intent, station, issue, raw, variation, callsign, hello):
+def _arrival(
+    engine: Engine,
+    intent: Intent,
+    station: AnyStation,
+    issue: Issue | None,
+    raw: SimState,
+    variation: float,
+    callsign: str,
+    hello: str,
+) -> Reply | None:
     flight = engine.flight
     faa = uses_faa_style(station.airport.ident)
     if "lat" not in raw:
@@ -2162,7 +2293,7 @@ def _arrival(engine, intent, station, issue, raw, variation, callsign, hello):
         if found:
             minutes = None if asked else engine._rng.choice(holding.DELAYS_MIN)
 
-            def level_text(feet):
+            def level_text(feet: int) -> str:
                 return _level(engine, feet, station.airport.ident, faa)
 
             return holding.issue(engine, station, raw, callsign, lead, found, minutes, level_text)
@@ -2176,7 +2307,9 @@ def _arrival(engine, intent, station, issue, raw, variation, callsign, hello):
     return _vector(engine, station, issue, raw, variation, callsign, lead, first=True) or _reply(engine, f"{callsign}, roger")
 
 
-def _arrival_level(engine, intent, station, raw, callsign, hello, faa: bool):
+def _arrival_level(
+    engine: Engine, intent: Intent, station: AnyStation, raw: SimState, callsign: str, hello: str, faa: bool
+) -> Reply:
     """A level asked for while being vectored: lower down to where the approach is joined, never higher."""
     flight, arrival = engine.flight, engine.flight.arrival
     lead = f"{hello}{_contact_word(faa)}, " if hello else ""
@@ -2194,7 +2327,7 @@ def _arrival_level(engine, intent, station, raw, callsign, hello, faa: bool):
     return _level_request(engine, intent, station, raw, callsign, lead, faa, floor=arrival.platform_ft, ceiling=ceiling)
 
 
-def _visual(engine, station, issue, raw, callsign, lead: str):
+def _visual(engine: Engine, station: AnyStation, issue: Issue, raw: SimState, callsign: str, lead: str) -> Reply | None:
     """'Field in sight': a visual approach when the weather and the distance allow it, and over to the tower."""
     arrival, airport = engine.flight.arrival, station.airport
     if arrival.stage == "tower":
@@ -2221,7 +2354,7 @@ def _visual(engine, station, issue, raw, callsign, lead: str):
     return _reply(engine, text, expect)
 
 
-def _traffic_on_final(engine, arrival: Arrival, airport: Airport, raw: dict) -> bool:
+def _traffic_on_final(engine: Engine, arrival: Arrival, airport: Airport, raw: SimState) -> bool:
     """Whether another aircraft is on final where this one would join it: the reason a controller keeps a speed or
     a longer final. Only with traffic switched on."""
     if not engine.traffic_enabled:
@@ -2234,7 +2367,7 @@ def speed_said(text: str) -> bool:
     return "reduce speed" in text or " knots until " in text
 
 
-def _speed_needed(arrival: Arrival, airport: Airport, raw: dict) -> str | None:
+def _speed_needed(arrival: Arrival, airport: Airport, raw: SimState) -> str | None:
     """Why a speed given for the approach is not taken off for the asking: the aircraft is on its base leg, about to
     be turned onto final, or it is high for the miles it has left, and slowing down is how it gets down."""
     if arrival.stage == "base":
@@ -2247,7 +2380,9 @@ def _speed_needed(arrival: Arrival, airport: Airport, raw: dict) -> str | None:
     return None
 
 
-def speed_request(engine, intent, station, raw, callsign, hello, unable: bool = False):
+def speed_request(
+    engine: Engine, intent: Intent, station: AnyStation, raw: SimState, callsign: str, hello: str, unable: bool = False
+) -> Reply:
     """'Request high speed', 'request normal speed', 'unable one six zero knots', 'request to slow down'.
 
     Slowing down is the pilot's own to do when no speed is being held, and is given. A speed assigned for the
@@ -2286,7 +2421,9 @@ def speed_request(engine, intent, station, raw, callsign, hello, unable: bool = 
     return _reply(engine, f"{callsign}, {lead}no speed restrictions")
 
 
-def _short_approach(engine, station, issue, raw, variation, callsign, lead: str):
+def _short_approach(
+    engine: Engine, station: AnyStation, issue: Issue | None, raw: SimState, variation: float, callsign: str, lead: str
+) -> Reply:
     """'Request short approach': final is joined as close in as the approach's own altitude allows, when the
     aircraft is not yet on it and nobody is on final where it would turn in."""
     arrival, airport = engine.flight.arrival, station.airport
@@ -2316,7 +2453,7 @@ def _short_approach(engine, station, issue, raw, variation, callsign, lead: str)
     return given or _reply(engine, f"{callsign}, {lead}roger, short approach{expect}")
 
 
-def _other_approach(engine, intent, station, callsign, lead: str):
+def _other_approach(engine: Engine, intent: Intent, station: AnyStation, callsign: str, lead: str) -> Reply | None:
     """'Request the R NAV approach': given when one is published for the runway and final has not been joined."""
     arrival = engine.flight.arrival
     family = intent.approach
@@ -2346,7 +2483,7 @@ def _other_approach(engine, intent, station, callsign, lead: str):
     return _reply(engine, f"{callsign}, {lead}roger, expect {arrival.words()}")
 
 
-def replan(engine, station, issue, raw):
+def replan(engine: Engine, station: Station, issue: Issue, raw: SimState) -> Arrival:
     """The arrival planned again from where it is, for the runway now wanted. None when nothing changes."""
     flight = engine.flight
     old = flight.arrival
@@ -2361,7 +2498,7 @@ def replan(engine, station, issue, raw):
     return new
 
 
-def _runway_change(engine, station, issue, raw, callsign):
+def _runway_change(engine: Engine, station: Station, issue: Issue, raw: SimState, callsign: str) -> Reply | None:
     """The runway in use has changed under an arrival that is not yet on final: a new approach, new vectors."""
     flight = engine.flight
     old = flight.arrival
@@ -2378,7 +2515,16 @@ def _runway_change(engine, station, issue, raw, callsign):
     return _reply(engine, f"{callsign}, runway change, expect {new.words()}", {"runway": new.runway})
 
 
-def divert(engine, intent, station, raw, variation, callsign, lead: str, hello: str = ""):
+def divert(
+    engine: Engine,
+    intent: Intent,
+    station: AnyStation,
+    raw: SimState,
+    variation: float,
+    callsign: str,
+    lead: str,
+    hello: str = "",
+) -> Reply:
     """A diversion: cleared to the alternate, the nearest suitable airport or the one asked for, and handed on. From far
     enough out it is by way of the arrival that leads in from there; nearer, or in an emergency, on a heading. Once that
     is read back the pilot is told the approach to expect, and asked what the controllers there will want to know."""
@@ -2458,7 +2604,7 @@ def divert(engine, intent, station, raw, variation, callsign, lead: str, hello: 
     return reply
 
 
-def _safe_toward(engine, raw, target, miles: float) -> int:
+def _safe_toward(engine: Engine, raw: SimState, target: Airport, miles: float) -> int:
     """The level that clears the terrain here and over the next miles of a straight line to `target`."""
     steps = [min(step, miles) / max(miles, 1.0) for step in (0, *DIVERSION_CLEARS_NM)]
     along = [(raw["lat"] + (target.lat - raw["lat"]) * part, raw["lon"] + (target.lon - raw["lon"]) * part) for part in steps]
@@ -2470,7 +2616,7 @@ def _safe_toward(engine, raw, target, miles: float) -> int:
 NEAREST = re.compile(r"\b(nearest|closest)\b")
 
 
-def _after_divert(engine, target, raw) -> str:
+def _after_divert(engine: Engine, target: Airport, raw: SimState) -> str:
     """Said once the new clearance is read back: the approach to expect there, and what is still to be told."""
     from . import answers, emergency
 
@@ -2479,7 +2625,9 @@ def _after_divert(engine, target, raw) -> str:
     return ", ".join(([f"expect {expected}"] if expected else []) + ([wanted] if wanted else []))
 
 
-def vectors_again(engine, station, issue, raw, variation, callsign, hello):
+def vectors_again(
+    engine: Engine, station: AnyStation, issue: Issue, raw: SimState, variation: float, callsign: str, hello: str
+) -> Reply | None:
     """'Request vectors' while on the arrival: out of a hold or off the approach, and onto vectors for final again."""
     arrival = engine.flight.arrival
     if arrival is None or station.airport is None or arrival.airport != station.airport.ident or arrival.stage == "tower":
@@ -2500,7 +2648,9 @@ def vectors_again(engine, station, issue, raw, variation, callsign, hello):
     return _reply(engine, f"{callsign}, {hello}roger, expect vectors for the {arrival.words()}")
 
 
-def _vectors_to_track(engine, station, raw, variation, callsign, hello, part: str):
+def _vectors_to_track(
+    engine: Engine, station: AnyStation, raw: SimState, variation: float, callsign: str, hello: str, part: str
+) -> Reply | None:
     """'Request vectors' off the arrival: a heading back to the departure or to the filed route."""
     if station.kind == "center" and station.center.oceanic:
         return None  # no radar over the ocean: nobody to give a heading
@@ -2509,7 +2659,9 @@ def _vectors_to_track(engine, station, raw, variation, callsign, hello, part: st
     return rejoin(engine, track, raw, variation, callsign, hello, heading=True, faa=_faa(station))
 
 
-def rejoin(engine, track: str, raw, variation, callsign, hello, heading: bool, faa: bool):
+def rejoin(
+    engine: Engine, track: str, raw: SimState, variation: float, callsign: str, hello: str, heading: bool, faa: bool
+) -> Reply | None:
     """Back to a track the flight has left: direct to its next waypoint, or a heading toward it when vectors
     are asked for. None when the engine knows no waypoint of that track."""
     from . import questions
@@ -2538,13 +2690,15 @@ def rejoin(engine, track: str, raw, variation, callsign, hello, heading: bool, f
     return _reply(engine, f"{callsign}, {hello}roger, {'proceed' if faa else 'route'} direct {word}")
 
 
-def _blank_plan():
+def _blank_plan() -> FlightPlan:
     from .flightplan import FlightPlan
 
     return FlightPlan()
 
 
-def _leave_hold(engine, station, issue, raw, variation, callsign, lead: str = ""):
+def _leave_hold(
+    engine: Engine, station: Station, issue: Issue, raw: SimState, variation: float, callsign: str, lead: str = ""
+) -> Reply:
     """End the hold and go straight to vectors."""
     arrival = engine.flight.arrival
     arrival.hold, arrival.stage = None, None
@@ -2552,7 +2706,7 @@ def _leave_hold(engine, station, issue, raw, variation, callsign, lead: str = ""
     return reply or _reply(engine, f"{callsign}, {lead}leave the hold, expect vectors")
 
 
-def go_around(engine, station, callsign, here: bool = False, order: str = ""):
+def go_around(engine: Engine, station: AnyStation, callsign: str, here: bool = False, order: str = "") -> Reply:
     """Tower's reply to an instrument flight going around: climb, back to approach for new vectors. `order`: the
     tower's own, which sends it around. `here`: said by approach itself, to a flight it had sent to the tower: it
     keeps the flight. So does a tower with no approach controller, where the pilot flies the approach again."""
@@ -2607,7 +2761,7 @@ def go_around(engine, station, callsign, here: bool = False, order: str = ""):
 # ---- calls the controller makes unprompted ----------------------------------
 
 
-def after_takeoff(engine, airport: Airport, raw: dict):
+def after_takeoff(engine: Engine, airport: Airport, raw: SimState) -> tuple[str, str, str] | None:
     """Who the tower hands a departing IFR flight to: departure, else approach, else the centre."""
     for kind in ("departure", "approach"):
         target = engine._handoff(airport, kind, raw)
@@ -2628,7 +2782,7 @@ def after_takeoff(engine, airport: Airport, raw: dict):
     return None
 
 
-def _centre_place(engine, raw: dict) -> tuple[float, float] | None:
+def _centre_place(engine: Engine, raw: SimState) -> tuple[float, float] | None:
     """Where to look for the centre to hand a departure to: where the aircraft is, or, where no centre covers that
     (the sim's data has holes), the first place ahead on its heading that one does."""
     if not engine.centers or "lat" not in raw:
@@ -2643,12 +2797,12 @@ def _centre_place(engine, raw: dict) -> tuple[float, float] | None:
     return next((place for place in places if engine.centers.at(*place, _feet(raw))), None)
 
 
-def _in_airspace(station, raw: dict) -> bool:
+def _in_airspace(station: CenterStation, raw: SimState) -> bool:
     """In the centre's airspace, or just short of its boundary (sent on a little before it)."""
     return station.center.contains(raw["lat"], raw["lon"]) or station.center.near(raw["lat"], raw["lon"], NEAR_DEG)
 
 
-def _ahead(raw: dict, miles: float | None = None) -> tuple[float, float]:
+def _ahead(raw: SimState, miles: float | None = None) -> tuple[float, float]:
     """Where the aircraft will be in a minute and a half, or `miles` further on, on its present heading."""
     if miles is None:
         miles = max(BOUNDARY_AHEAD_NM, raw.get("groundspeed_ms", 0.0) * 1.944 * BOUNDARY_AHEAD_S / 3600)
@@ -2658,14 +2812,16 @@ def _ahead(raw: dict, miles: float | None = None) -> tuple[float, float]:
     return lat, lon
 
 
-def _handoff_nm(engine, destination) -> float:
+def _handoff_nm(engine: Engine, destination: Airport) -> float:
     """How far out the centre hands the flight to the destination: to approach at 45 miles; to a tower with
     no approach controller only once it is in the tower's range."""
     approach = engine._handoff(destination, "approach") or notower.centre_brings_in(engine, destination)
     return APPROACH_HANDOFF_NM if approach else TOWER_HANDOFF_NM
 
 
-def _to_approach(engine, station, destination, raw, callsign, lead: str = ""):
+def _to_approach(
+    engine: Engine, station: CenterStation, destination: Airport, raw: SimState, callsign: str, lead: str = ""
+) -> Reply:
     """'Contact approach', from a centre. Said once by each centre: if the pilot turns up on another centre
     without having reached approach, that one says it too."""
     flight = engine.flight
@@ -2682,13 +2838,20 @@ def _to_approach(engine, station, destination, raw, callsign, lead: str = ""):
     return _reply(engine, f"{callsign}, {lead}contact {target[0]} {target[1]}", {"frequency": target[2]})
 
 
-def _approach_missed(engine, station) -> bool:
+def _approach_missed(engine: Engine, station: CenterStation) -> bool:
     """Told to contact approach, not with approach yet, and now talking to a centre that did not say it."""
     flight = engine.flight
     return flight.told_approach and flight.arrival is None and flight.approach_told_by != station.key
 
 
-def _centre_handoff(engine, raw, callsign, exclude=None, where=None, khz=None):
+def _centre_handoff(
+    engine: Engine,
+    raw: SimState,
+    callsign: str,
+    exclude: Center | None = None,
+    where: tuple[float, float] | None = None,
+    khz: int | None = None,
+) -> Reply | None:
     """'Contact the next centre': the one at `where`, or where the aircraft is. `khz` is the frequency the
     flight is on, when it is with a centre."""
     if not engine.centers:
@@ -2728,7 +2891,16 @@ def _descent_lead_nm(ident: str, feet: float = 45000) -> int:
     return next(miles for below, miles in US_DESCENT_EARLY_NM if feet < below)
 
 
-def _descent_due(engine, station, raw, callsign, destination, remaining: float, gate: float, faa: bool):
+def _descent_due(
+    engine: Engine,
+    station: CenterStation,
+    raw: SimState,
+    callsign: str,
+    destination: Airport | None,
+    remaining: float,
+    gate: float,
+    faa: bool,
+) -> Reply | None:
     """The first descent, or the next step down, when a three degree path to the hand-off needs it; else None."""
     flight = engine.flight
     cleared = flight.cleared_ft or 0
@@ -2756,7 +2928,7 @@ def _descent_due(engine, station, raw, callsign, destination, remaining: float, 
     return None
 
 
-def _crossing_missed(engine, crossing, raw, ident: str, faa: bool, callsign: str):
+def _crossing_missed(engine: Engine, crossing: Constraint, raw: SimState, ident: str, faa: bool, callsign: str) -> Reply | None:
     """What the controller says when a SID crossing is flown outside its restriction: too low, too high or too fast."""
     feet = _feet(raw)
     word = _fix_word(engine, crossing.fix, crossing.lat, crossing.lon)
@@ -2775,7 +2947,9 @@ def _crossing_missed(engine, crossing, raw, ident: str, faa: bool, callsign: str
     return None
 
 
-def _shortcut(engine, station, raw, callsign, destination, faa: bool):
+def _shortcut(
+    engine: Engine, station: CenterStation, raw: SimState, callsign: str, destination: Airport | None, faa: bool
+) -> Reply | None:
     """A shorter way, given unasked: direct to a waypoint further along the filed route. Looked at once a flight,
     level in the cruise and on its route, and given to about half of the flights that have one to give: a waypoint
     that saves miles for a small turn, still in the cruise's part of the route, with no restriction passed over."""
@@ -2825,8 +2999,15 @@ def _shortcut(engine, station, raw, callsign, destination, faa: bool):
 
 
 def _route_watch(
-    engine, raw, callsign, points, name: str | None, kind: str, limit: float = OFF_TRACK_NM, after: float = OFF_TRACK_AFTER_S
-):
+    engine: Engine,
+    raw: SimState,
+    callsign: str,
+    points: list,
+    name: str | None,
+    kind: str,
+    limit: float = OFF_TRACK_NM,
+    after: float = OFF_TRACK_AFTER_S,
+) -> Reply | None:
     """Tell a flight that has left the track of its SID, its STAR or its route, once, after it has been off it for a while."""
     flight = engine.flight
     if not points or not name or name in flight.off_route_called or flight.direct_to or flight.deviating or flight.emergency:
@@ -2856,7 +3037,7 @@ def _route_watch(
     return _reply(engine, text, event="off_route")
 
 
-def alerts(engine, station, raw, callsign):
+def alerts(engine: Engine, station: AnyStation, raw: SimState, callsign: str) -> Reply | None:
     """What a radar controller says at once even while waiting for a readback: a level bust, a low altitude
     alert, traffic. None of it is an instruction to read back."""
     if bool(raw.get("on_ground", True)) or "lat" not in raw or station.key not in engine.flight.contacted:
@@ -2866,7 +3047,7 @@ def alerts(engine, station, raw, callsign):
     return _safety(engine, station, raw, callsign) or _traffic(engine, raw, callsign)
 
 
-def _traffic(engine, raw, callsign):
+def _traffic(engine: Engine, raw: SimState, callsign: str) -> Reply | None:
     """Traffic information. A Basic Service gives none; every other service, and every IFR flight, gets it."""
     flight = engine.flight
     if not engine.traffic_enabled or (flight.following and flight.service == "basic"):
@@ -2875,7 +3056,7 @@ def _traffic(engine, raw, callsign):
     return _reply(engine, f"{callsign}, {call}") if call else None
 
 
-def _on_profile(arrival: Arrival, raw: dict) -> bool:
+def _on_profile(arrival: Arrival, raw: SimState) -> bool:
     """On the final approach segment, near the centreline, and no lower than a three degree path less a margin."""
     if "lat" not in raw or "agl_m" not in raw:
         return False
@@ -2887,7 +3068,7 @@ def _on_profile(arrival: Arrival, raw: dict) -> bool:
     return on_final and raw["agl_m"] / 0.3048 >= position.along_nm * 318 - PROFILE_MARGIN_FT
 
 
-def _watch(engine, station, raw, callsign):
+def _watch(engine: Engine, station: AnyStation, raw: SimState, callsign: str) -> Reply | None:
     """Things a radar controller notices: a level bust, an assigned heading not being flown."""
     arrival = engine.flight.arrival
     alert = _safety(engine, station, raw, callsign)
@@ -2909,7 +3090,7 @@ def _watch(engine, station, raw, callsign):
     return _traffic(engine, raw, callsign) or vfr.airspace_watch(engine, station, raw, callsign, _faa(station))
 
 
-def _flying_procedure(engine, arrival: Arrival, raw: dict) -> bool:
+def _flying_procedure(engine: Engine, arrival: Arrival, raw: SimState) -> bool:
     """Cleared for an approach via its initial fix, and past that fix: the aircraft descends with the published
     procedure, and the altitude it was last given no longer applies. Before the fix it still does."""
     if arrival.stage != "procedure" or not arrival.via or not engine.navfix or "lat" not in raw:
@@ -2930,7 +3111,7 @@ def _flying_procedure(engine, arrival: Arrival, raw: dict) -> bool:
     return arrival.via_reached
 
 
-def _published_to_run_nm(engine, arrival: Arrival, airport: Airport, raw: dict) -> float:
+def _published_to_run_nm(engine: Engine, arrival: Arrival, airport: Airport, raw: SimState) -> float:
     """The miles still to fly along the published legs of an approach flown from its initial fix; 0 for any other, and
     off those legs. Where they curve round onto final, the runway is nearer than it is along them: on Palm Springs's
     R NAV Y to 31L an aircraft is eight miles out at 5,000 ft, as published, with twelve to fly."""
@@ -2940,7 +3121,7 @@ def _published_to_run_nm(engine, arrival: Arrival, airport: Airport, raw: dict) 
     return _track_nm([(raw["lat"], raw["lon"]), *ahead[1]], arrival.threshold) if ahead else 0.0
 
 
-def _before_initial_fix(engine, arrival: Arrival, raw: dict) -> bool:
+def _before_initial_fix(engine: Engine, arrival: Arrival, raw: SimState) -> bool:
     """Cleared via an initial fix and not there yet. On the way to it the aircraft is not on final, even where its
     track crosses final: the procedure begins at the fix."""
     if arrival.stage != "procedure" or not arrival.via or not engine.navfix:
@@ -2950,7 +3131,7 @@ def _before_initial_fix(engine, arrival: Arrival, raw: dict) -> bool:
     return not _flying_procedure(engine, arrival, raw)
 
 
-def watch_level(flight, raw: dict) -> None:
+def watch_level(flight: Flight, raw: SimState) -> None:
     """Note where the aircraft was when its cleared level changed, at every look at the sim. Between there and the
     new level it is on its way; outside that band, going further out, is a bust (`_safety`). An aircraft climbing
     when it is told to descend needs the readback and the turn-round before it comes down, and one just given a level
@@ -2967,7 +3148,7 @@ def watch_level(flight, raw: dict) -> None:
     flight.seen_ft = feet
 
 
-def _safety(engine, station, raw, callsign):
+def _safety(engine: Engine, station: AnyStation, raw: SimState, callsign: str) -> Reply | None:
     """A level bust or a low altitude alert."""
     flight, arrival = engine.flight, engine.flight.arrival
     feet, rate, cleared = _feet(raw), raw.get("vs_fpm", 0.0), flight.cleared_ft
@@ -3008,7 +3189,9 @@ def _safety(engine, station, raw, callsign):
     return None
 
 
-def tick(engine, station, issue, raw, variation, callsign):
+def tick(
+    engine: Engine, station: AnyStation, issue: Issue | None, raw: SimState, variation: float, callsign: str
+) -> Reply | None:
     """Hand-offs, the next level, the descent clearance and the next vector, as the flight progresses."""
     flight, plan = engine.flight, engine.flight.plan
     if bool(raw.get("on_ground", True)) or "lat" not in raw:
@@ -3225,7 +3408,7 @@ def tick(engine, station, issue, raw, variation, callsign):
     return _vector(engine, station, issue, raw, variation, callsign, "", first=False)
 
 
-def _approach_choices(procedures, arrival, family: str | None) -> list[tuple[str, str, str | None]]:
+def _approach_choices(procedures: Procedures, arrival: Arrival, family: str | None) -> list[tuple[str, str, str | None]]:
     """(label, words, letter) of each approach of `family` to the runway that could be asked for instead of the one
     expected: one for each letter when there are several ('RNAV Z', 'R NAV Zulu'), else the family's own."""
     if family is None:
@@ -3243,7 +3426,7 @@ def _approach_choices(procedures, arrival, family: str | None) -> list[tuple[str
     ]
 
 
-def suggestions(engine, station, raw, add, callsign) -> None:
+def suggestions(engine: Engine, station: AnyStation, raw: SimState, add: Callable[..., None], callsign: str) -> None:
     """Click-to-transmit calls for radar frequencies."""
     flight, plan = engine.flight, engine.flight.plan
     if bool(raw.get("on_ground", True)):
