@@ -156,6 +156,7 @@ export function startEngine(
 
   const run = (index: number): void => {
     const step = steps[index]
+    if (!step) return
     if (step.note) onLine(step.note)
     const child = spawn(step.command, step.args, {
       cwd,
@@ -173,8 +174,8 @@ export function startEngine(
         if (line.trim()) onLine(line.trim())
       }
     }
-    child.stdout?.on('data', forward)
-    child.stderr?.on('data', forward)
+    child.stdout.on('data', forward)
+    child.stderr.on('data', forward)
     child.on('error', (error) => {
       if (!stopped) onExit(`The engine could not be started: ${error.message}`)
     })
@@ -185,7 +186,9 @@ export function startEngine(
       if (code === 0 && !last) run(index + 1)
       else
         onExit(
-          last ? `The engine stopped (exit code ${code ?? 'unknown'}).` : `Engine setup failed (exit code ${code}).`
+          last
+            ? `The engine stopped (exit code ${code ?? 'unknown'}).`
+            : `Engine setup failed (exit code ${code ?? 'unknown'}).`
         )
     })
   }

@@ -192,7 +192,7 @@ def _coarse(text: str) -> str:
     return re.sub(r"-?\d+\.\d+", lambda number: f"{float(number.group()):.1f}", text)
 
 
-def rounded(value: float | list) -> float | list:
+def rounded(value: Any) -> Any:
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):

@@ -44,6 +44,9 @@ jobs:
         run: npm run format:check
       - name: Lint
         run: npm run lint
+      # The engine's tests hold every message to tests/protocol.json, which is made from protocol.ts.
+      - name: Messages between the window and the engine
+        run: node scripts/protocol-schema.mjs --check
       - name: Type-check
         run: npm run typecheck
       - name: Tests
@@ -52,7 +55,7 @@ jobs:
         run: npm run build
 
   engine-lint:
-    name: Engine (format, lint)
+    name: Engine (format, lint, types)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +66,54 @@ jobs:
         run: uvx ruff@0.17.5 format --check .
       - name: Lint
         run: uvx ruff@0.17.5 check .
+      - name: Type-check
+        run: uvx mypy@1.18.2
+
+  workflows:
+    name: Workflows (lint, security)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: Lint
+        run: uvx --from actionlint-py==1.7.12.24 actionlint
+      - name: Security
+        run: uvx zizmor@1.33.1 --offline .github/workflows
+
+  # A version with a known hole is not let in. A hole found later in a version already here is audit.yml's to report:
+  # it must not stop a pull request that has nothing to do with it.
+  dependencies:
+    name: Dependencies (known vulnerabilities)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Look for a changed version
+        id: locked
+        run: |
+          # Each locked package has the address it comes from: the app's own new version is no change here.
+          if git diff HEAD^1 -- package-lock.json uv.lock | grep -E '^[+].*https://'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No locked version changed."
+          fi
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.locked.outputs.changed
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        if: steps.locked.outputs.changed
+      - name: npm packages that ship in the app
+        if: steps.locked.outputs.changed
+        run: node scripts/audit.mjs npm
+      - name: Python packages that ship with the engine
+        if: steps.locked.outputs.changed
+        run: node scripts/audit.mjs python
 
   # The engine's tests on every system an installer is built for. The audio and global-hotkey
   # libraries are imported by the tests: on Linux they need PortAudio and a display.
@@ -93,6 +144,10 @@ jobs:
         run: uv sync --frozen --no-install-package nvidia-cublas-cu12 --no-install-package nvidia-cudnn-cu12
       - name: Tests
         shell: bash
+        env:
+          # A test that passes only at some hours of the day fails here and now, not on main in the evening: each
+          # system runs at another time of day (tests/conftest.py).
+          PROATC_TEST_HOURS_ON: ${{ runner.os == 'Linux' && '8' || runner.os == 'macOS' && '16' || '0' }}
         run: |
           # Coverage is measured everywhere and enforced: new engine code comes with tests.
           if [ "$RUNNER_OS" = "Linux" ]; then
@@ -142,12 +197,14 @@ jobs:
   ci-ok:
     name: CI passed
     if: always()
-    needs: [interface, engine-lint, engine-tests, smoke]
+    needs: [interface, engine-lint, workflows, dependencies, engine-tests, smoke]
     runs-on: ubuntu-24.04
     steps:
       - name: Check results
         env:
-          RESULTS: ${{ needs.interface.result }} ${{ needs.engine-lint.result }} ${{ needs.engine-tests.result }}
+          RESULTS: >-
+            ${{ needs.interface.result }} ${{ needs.engine-lint.result }} ${{ needs.workflows.result }}
+            ${{ needs.dependencies.result }} ${{ needs.engine-tests.result }}
           PACKAGED: ${{ needs.smoke.result }}
           SKIP_PACKAGED: ${{ inputs.skip-packaged-app && 'yes' || 'no' }}
           MACOS: ${{ vars.SKIP_MACOS_CHECKS == 'true' && 'left out (SKIP_MACOS_CHECKS is set)' || 'checked' }}

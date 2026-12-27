@@ -55,7 +55,7 @@ function Broadcast({ broadcast }: { broadcast: RealAtisBroadcast }) {
  * and a button to read it all. */
 export function RealAtisLine({ real, onOpen }: { real?: RealAtis; onOpen: () => void }) {
   if (!real || !real.broadcasts.length) return null
-  const letters = real.broadcasts.map((each) => `${each.letter} ${each.kind.split(' ')[0].toLowerCase()}`)
+  const letters = real.broadcasts.map((each) => `${each.letter} ${each.kind.replace(/ .*/, '').toLowerCase()}`)
   return (
     <div className="real-atis-card" title="The real airport's digital ATIS, from atis.info">
       <div className="real-atis-line">

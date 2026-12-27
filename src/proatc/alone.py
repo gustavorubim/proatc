@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from . import notower
 from .atis import SOFT_SURFACES
-from .flights import GateToGate, _runway_course
+from .flights import GateToGate
 from .ifr import ON_APPROACH, RADAR_KINDS
 from .navdata import AirportDB, distance_nm
 
@@ -53,7 +53,9 @@ def _pairs(db: AirportDB, count: int | None, seed: int, short: bool) -> list[tup
     rows = [row for row in rows if (len(row[0]) != 4) == short]
     rng = random.Random(seed)
     rng.shuffle(rows)
-    under = lambda lat, lon: (centre := db.centers.at(lat, lon)) is not None and not centre.oceanic  # noqa: E731
+    centers = db.centers
+    assert centers is not None, "opened with `shared_data`, before the airports are picked"
+    under = lambda lat, lon: (centre := centers.at(lat, lon)) is not None and not centre.oceanic  # noqa: E731
     pairs: list[tuple[str, str]] = []
     for ident, lat, lon in rows:
         if count is not None and len(pairs) >= count:
@@ -82,7 +84,7 @@ class Alone(GateToGate):
         found = notower.who_clears(self.engine, self.origin, self._raw())
         return SimpleNamespace(khz=round(float(found[2]) * 1000)) if found else None
 
-    def _raw(self) -> dict:
+    def _raw(self) -> SimState:
         """The sim's own weather with it: no controller at these airports has any to give."""
         weather = self.first_weather
         return {
@@ -121,10 +123,11 @@ class Alone(GateToGate):
             self.departure_runway = flight.runway or self.origin.runways[0].end1
             threshold = self.engine._threshold(self.origin, self.departure_runway)
             self.plane.lat, self.plane.lon = threshold
-            self.plane.heading = _runway_course(self.origin, self.departure_runway)
+            self.plane.heading = self._course(self.origin, self.departure_runway)
             self.set_stage("ready")
             return None
-        calls = None
+        calls: dict[str, dict] | None = None
+        wanted = ""
         if self.released and not self.plane.on_ground:
             self.released = False
             calls, wanted = self._calls(station, issue, raw), "Check in"  # "report airborne"
@@ -159,7 +162,7 @@ class Alone(GateToGate):
             super()._check_destination_controller()
 
     def _check_final(self) -> None:
-        position = self._final_position()
+        position = self._from_final()
         if not self.on_its_own and position.along_nm < NOT_RELEASED_NM and position.cross_nm < 1:
             self.problem("not released to the advisory frequency", f"{position.along_nm:.1f} NM out", stop=True)
             return

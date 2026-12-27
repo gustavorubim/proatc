@@ -1,5 +1,5 @@
 import { type PointerEvent, type WheelEvent, useEffect, useMemo, useRef, useState } from 'react'
-import type { Chart, TaxiView } from '../../shared/protocol'
+import type { Chart, RunwayEnd, TaxiView } from '../../shared/protocol'
 import {
   type Box,
   type XY,
@@ -47,7 +47,7 @@ export function AirportMap({
   }, [])
 
   // A new airport or a new route: back to showing all of it.
-  const routeKey = view.route ? `${view.route.goal.label}` : ''
+  const routeKey = view.route?.goal.label ?? ''
   useEffect(() => {
     setMode((current) => (current === 'free' ? 'fit' : current))
   }, [chart.ident, routeKey])
@@ -103,6 +103,7 @@ export function AirportMap({
   const small = { fontSize: 9.5 * unit, strokeWidth: 2.5 * unit }
   const detail = 1 / unit // pixels in one metre
   const [px, py] = screen(view.position)
+  const place = ([, lat, lon]: RunwayEnd): XY => screen([lat, lon])
   const route = view.route
 
   return (
@@ -119,7 +120,7 @@ export function AirportMap({
         <path className="map-pavement" d={drawn.pavement} fillRule="evenodd" />
         <path className="map-taxiway" d={drawn.taxiways} />
         {chart.runways.map((runway) => {
-          const [a, b] = runway.ends.map((end) => screen([end[1], end[2]]))
+          const [a, b] = [place(runway.ends[0]), place(runway.ends[1])]
           return (
             <g key={runway.name}>
               <line
@@ -166,9 +167,9 @@ export function AirportMap({
           })}
         {chart.runways.map((runway) =>
           runway.ends.map((end, index) => {
-            const here = screen([end[1], end[2]])
-            const other = runway.ends[1 - index]
-            const [x, y] = beyondEnd(here, screen([other[1], other[2]]), 14 * unit)
+            const here = place(end)
+            const other = runway.ends[index === 0 ? 1 : 0]
+            const [x, y] = beyondEnd(here, place(other), 14 * unit)
             return (
               <text
                 key={`${runway.name}${end[0]}`}

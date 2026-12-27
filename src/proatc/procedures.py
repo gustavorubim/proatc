@@ -408,6 +408,7 @@ class NavaidNames:
         """The navaid with this ident nearest the given position, if it is within about 200 NM."""
         if self._names is None:
             self._load()
+        assert self._names is not None, "loaded above"
         options = self._names.get(ident, [])
         if not options:
             return None

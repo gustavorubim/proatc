@@ -19,8 +19,8 @@ import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from typing import Any
+    from collections.abc import Callable, Sequence
+    from typing import Any, TypeGuard
 
 log = logging.getLogger(__name__)
 
@@ -32,12 +32,12 @@ PLACES = 9
 
 # Every call that has one fixed name, by when it is made. A name may stand for the labels one call has in different
 # countries or phases, tried in this order; one that ends in " *" is any that begins so ("Divert to KDEN"). tests/test_hotkeys.py holds the list to the calls there are.
-CALLS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
+CALLS: dict[str, tuple[tuple[str, Sequence[str]], ...]] = {
     "Answers": tuple(
-        (name, labels or (name,))
-        for name, *labels in (
-            ("Read back",), ("Say again",), ("Affirm",), ("Negative",), ("Unable",), ("Able now",), ("Stand by",),
-            ("Correcting",), ("Confirm level",), ("Verify altitude",), ("Set in error",),
+        (name, (name,))
+        for name in (
+            "Read back", "Say again", "Affirm", "Negative", "Unable", "Able now", "Stand by",
+            "Correcting", "Confirm level", "Verify altitude", "Set in error",
         )
     ),
     "On the ground": tuple(
@@ -128,7 +128,7 @@ def key_name(key: Any, system: str | None = None) -> tuple[str, str] | None:
         return name, KEY_LABELS.get(name, name.replace("_", " ").title())
     vk, char = getattr(key, "vk", None), getattr(key, "char", None)
     shown = char.upper() if char and char.isprintable() and not char.isspace() else None
-    if system.startswith("linux") and shown:
+    if system.startswith("linux") and char and shown:
         return f"={char.lower()}", shown
     if vk is not None:
         if system == "win32":
@@ -136,7 +136,7 @@ def key_name(key: Any, system: str | None = None) -> tuple[str, str] | None:
         elif system == "darwin":
             shown = MAC_DIGITS.get(vk) or shown
         return f"vk{vk}", shown or f"Key {vk}"
-    return (f"={char.lower()}", shown) if shown else None
+    return (f"={char.lower()}", shown) if char and shown else None
 
 
 def is_function_key(name: str) -> bool:
@@ -163,7 +163,7 @@ def button_of(on: str) -> tuple[str, int] | None:
     return device, int(number)
 
 
-def _good(on: list | str) -> bool:
+def _good(on: object) -> TypeGuard[str]:
     if not isinstance(on, str) or len(on) > 200 or on.count(":") < 2:
         return False
     kind, middle, last = on.split(":", 2)
@@ -193,14 +193,15 @@ def valid(entries: list) -> bool:
 def _still_down(key: Any) -> bool:
     """Windows: whether a modifier reported as pressed is down now. Its release goes unseen when it comes on the lock
     screen or in a program run as administrator, and every later press would be taken for a combination."""
-    if sys.platform != "win32":
+    system: str = sys.platform
+    if system != "win32":
         return True
     vk = getattr(getattr(key, "value", None), "vk", None)
     if vk is None:
         return True
     import ctypes
 
-    return bool(ctypes.windll.user32.GetAsyncKeyState(int(vk)) & 0x8000)
+    return bool(ctypes.windll.user32.GetAsyncKeyState(int(vk)) & 0x8000)  # type: ignore[attr-defined]  # Windows only
 
 
 class Hotkeys:
@@ -379,7 +380,7 @@ class Hotkeys:
         if len(entries) > MAX_HOTKEYS:
             return self.cancel(f"{MAX_HOTKEYS} hotkeys are the most there can be.")
         moved = had is not None and had["action"] != action
-        note = f"{label} was “{NAMES[had['action']]}” and is now “{NAMES[action]}”." if moved else ""
+        note = f"{label} was “{NAMES[had['action']]}” and is now “{NAMES[action]}”." if had is not None and moved else ""
         try:
             self.save(entries)
         except Exception as error:

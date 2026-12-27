@@ -8,7 +8,7 @@ import numpy as np
 from scipy.signal import butter, sosfilt
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
 
 def radio_effect(samples: np.ndarray, sample_rate: int, noise: float = 0.012, seed: int | None = None) -> np.ndarray:
@@ -65,7 +65,7 @@ class RadioStream:
         return np.clip(sosfilt(self.sos, tail), -1, 1).astype(np.float32)
 
 
-def radio_stream(pieces: list, sample_rate: int, noise: float = 0.012, seed: int | None = None) -> Iterator:
+def radio_stream(pieces: Iterable, sample_rate: int, noise: float = 0.012, seed: int | None = None) -> Iterator:
     """`pieces` of clean speech, through the radio, as they come."""
     effect = RadioStream(sample_rate, noise, seed)
     try:

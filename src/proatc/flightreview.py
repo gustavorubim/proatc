@@ -166,7 +166,7 @@ def far_tower(records: list[dict], locate: Callable | None = None) -> list[dict]
 def quiet_approach(records: list[dict], clock: dict) -> list[dict]:
     """Airborne on approach's or the tower's frequency with nothing said, by the pilot or the controller, for
     minutes. In the cruise that is an ordinary sector; near the airport someone has been forgotten."""
-    findings = []
+    findings: list[dict] = []
     last: dict | None = None  # the last thing said on the radio
     for record in records:
         kind = record.get("type")
@@ -265,9 +265,9 @@ def odd_names(records: list[dict]) -> list[dict]:
         for name in (record.get("station"), _station(record)):
             if not isinstance(name, str) or not name:
                 continue
-            wrong = ABBREVIATION.search(name) or TWO_ROLES.search(name)
-            if wrong:
-                first, names = found.setdefault(wrong.group(0), (record, []))
+            match = ABBREVIATION.search(name) or TWO_ROLES.search(name)
+            if match:
+                first, names = found.setdefault(match.group(0), (record, []))
                 if name not in names:
                     names.append(name)
     findings = []
@@ -458,7 +458,7 @@ def flights(folder: Path, most: int = 12) -> list[dict]:
 def summary(records: list) -> dict:
     """When the flight was, from where to where, and how long: what tells one flight from another."""
     records = _records(records)
-    plans = [r.get("plan") for r in records if r.get("type") == "plan" and r.get("plan")]
+    plans = [r["plan"] for r in records if r.get("type") == "plan" and r.get("plan")]
     plan = plans[-1] if plans else {}
     flown = [r for r in records if _airborne(r)]
     calls = [r for r in records if r.get("type") == "pilot"]

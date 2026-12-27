@@ -86,14 +86,14 @@ def path(engine: Engine, procedure: Procedure, kind: str, airport: Airport, runw
 
 def named_path(
     engine: Engine, procedure: Procedure, kind: str, airport: Airport, runway: str | None, route: list[str] | None
-) -> list:
+) -> list[tuple[str, float, float]]:
     """The same track as (fix, lat, lon): the waypoints a flight that has left it can be sent back to."""
     if not engine.navfix:
         return []
     flown, ordered = _legs(procedure, kind, runway, route)
     if not ordered:
         return []
-    points = []
+    points: list[tuple[str, float, float]] = []
     for leg in flown:
         position = engine.navfix.position(leg.fix, airport.lat, airport.lon, 300) if leg.fix else None
         if position and (not points or position != points[-1][1:]):

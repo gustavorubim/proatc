@@ -19,6 +19,10 @@ import json
 import statistics
 from collections import Counter
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Any
 
 LEVEL_S = 60  # level flight this long is a level-off
 LEVEL_WITHIN_FT = 150  # of the height it began at
@@ -76,7 +80,7 @@ def measure(track: list[tuple[float, float, float]], cruise_ft: float, elevation
     last = max(i for i, (_, feet, _) in enumerate(track) if feet >= top - LEVEL_WITHIN_FT)
     while last > 0 and track[last][1] < track[last - 1][1] - 1:
         last -= 1  # already on its way down, though still within a level's width of the cruise
-    found = {"tod_nm": round(togo[last], 1)}
+    found: dict[str, Any] = {"tod_nm": round(togo[last], 1)}
     for mark in MARKS_NM:
         height = _height_at(track, togo, mark)
         if height is not None and togo[last] >= mark:
@@ -195,7 +199,7 @@ def measures_summary(records: list[dict]) -> str:
 
 def dump(records: list[dict], path: str | Path) -> None:
     """One line a flight: its problems by kind, its measures and its findings."""
-    with open(path, "w", encoding="utf-8") as target:
+    with open(path, "w", encoding="utf-8") as target:  # allowed(write): a developer's measurements
         for record in records:
             target.write(json.dumps(record, ensure_ascii=False) + "\n")
 
@@ -231,9 +235,9 @@ def against(records: list[dict], before: list[dict]) -> str:
         lines.append(f"  flights that landed in both with every measure the same: {same} of {len(landed)}")
         lines.append(f"  measures of the {len(landed)} flights that landed in both (before -> now):")
         for key, name, decimals in MEASURES:
-            pairs = [(was[key], now[key]) for was, now in landed if was.get(key) is not None and now.get(key) is not None]
-            if pairs:
-                changed = sum(1 for was, now in pairs if was != now)
-                was, now = spread([was for was, _ in pairs], decimals), spread([now for _, now in pairs], decimals)
-                lines.append(f"    {name:<50} {was} -> {now}   ({changed} flights differ)")
+            values = [(was[key], now[key]) for was, now in landed if was.get(key) is not None and now.get(key) is not None]
+            if values:
+                changed = sum(1 for was, now in values if was != now)
+                held, held_now = spread([was for was, _ in values], decimals), spread([now for _, now in values], decimals)
+                lines.append(f"    {name:<50} {held} -> {held_now}   ({changed} flights differ)")
     return "\n".join(lines)

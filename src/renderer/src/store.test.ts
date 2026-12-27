@@ -116,7 +116,7 @@ describe('store', () => {
     }))
     const store = feed(many)
     expect(store.log).toHaveLength(MAX_LINES)
-    expect(store.log[0].text).toBe('note 20')
+    expect(store.log[0]!.text).toBe('note 20')
   })
 
   it('an annotation with no matching line changes nothing', () => {
@@ -181,7 +181,7 @@ describe('store', () => {
     }
     const open = feed([debrief])
     expect(open.debrief?.score).toBe(94)
-    expect(open.debrief?.health[0].title).toBe('Hand-off not followed')
+    expect(open.debrief?.health[0]!.title).toBe('Hand-off not followed')
     expect(open.log).toHaveLength(0)
     expect(reduce(open, { type: 'close_debrief' }).debrief).toBeNull()
 
@@ -226,7 +226,7 @@ describe('store', () => {
       [{ type: 'phrase', said: 'pizza', text: '', intent: null, note: 'Ask the cabin crew.' }],
       worded
     )
-    expect(refused.log[1].text).toBe('Ask the cabin crew.')
+    expect(refused.log[1]!.text).toBe('Ask the cabin crew.')
     expect(refused.phrase).toEqual({ id: 2, text: '', intent: null })
   })
 
@@ -283,7 +283,7 @@ describe('store', () => {
       path: '/data/logs/reports/proatc-report-20261117-120000.zip',
       issue: 'https://x/new'
     })
-    expect(saved.log[0].text).toBe('Problem report saved: /data/logs/reports/proatc-report-20261117-120000.zip')
+    expect(saved.log[0]!.text).toBe('Problem report saved: /data/logs/reports/proatc-report-20261117-120000.zip')
     expect(reduce(saved, { type: 'close_report' }).report).toBeNull()
   })
 
@@ -304,13 +304,13 @@ describe('store', () => {
     }
     expect(initialStore.review).toBeNull()
     const shown = feed([review])
-    expect(shown.review?.findings[0].kind).toBe('far_tower')
+    expect(shown.review?.findings[0]!.kind).toBe('far_tower')
     const shared = feed(
       [{ type: 'flight_shared', path: '/data/logs/shared/proatc-flight.zip', issue: 'https://x/new' }],
       shown
     )
     expect(shared.shared).toEqual({ path: '/data/logs/shared/proatc-flight.zip', issue: 'https://x/new' })
-    expect(shared.log[0].text).toBe('Anonymous copy of the flight saved: /data/logs/shared/proatc-flight.zip')
+    expect(shared.log[0]!.text).toBe('Anonymous copy of the flight saved: /data/logs/shared/proatc-flight.zip')
     // The same flight reviewed again keeps its copy; another flight has none yet.
     expect(feed([review], shared).shared).not.toBeNull()
     expect(feed([{ ...review, journal: 'session-20261116-090000.jsonl' }], shared).shared).toBeNull()
@@ -417,13 +417,13 @@ describe("the traffic map's background, as kept", () => {
   it('keeps what a tile had of the layer an answer does not hold', () => {
     const first = feed([tile({})])
     const water = feed([tile({ size: 512, terrain: false, image: null, water: [] })], first)
-    expect(water.mapTiles['53,-2'].ground).toEqual({ size: 256, image: 'data:image/png;base64,AAAA' })
-    expect(water.mapTiles['53,-2'].water).toEqual({ size: 512, shapes: [] })
+    expect(water.mapTiles['53,-2']!.ground).toEqual({ size: 256, image: 'data:image/png;base64,AAAA' })
+    expect(water.mapTiles['53,-2']!.water).toEqual({ size: 512, shapes: [] })
     const ground = feed([tile({ size: 64, image: 'data:image/png;base64,BBBB', water: null })], water)
-    expect(ground.mapTiles['53,-2'].ground).toEqual({ size: 64, image: 'data:image/png;base64,BBBB' })
-    expect(ground.mapTiles['53,-2'].water).toBe(water.mapTiles['53,-2'].water) // the same: its path is not made again
+    expect(ground.mapTiles['53,-2']!.ground).toEqual({ size: 64, image: 'data:image/png;base64,BBBB' })
+    expect(ground.mapTiles['53,-2']!.water).toBe(water.mapTiles['53,-2']!.water) // the same: its path is not made again
     const only = feed([tile({ lat: 1, lon: 1, terrain: false, image: null })])
-    expect(only.mapTiles['1,1'].ground).toBeNull() // not asked for yet
+    expect(only.mapTiles['1,1']!.ground).toBeNull() // not asked for yet
   })
 
   it('keeps only so many tiles, the newest', () => {

@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .audio_io import MIC_RATE, Meter, device_name, play_underruns
-from .config import private, private_folder
+from .config import private_folder, write_whole
 from .radio import SECOND_RADIO_GAIN, transmit
 from .radio_fx import radio_effect
 
@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from typing import Any
 
     from .config import Config, Tts
+    from .simstate import SimState
     from .tts import TextToSpeech
 
 SENTENCE = "Radio check. This is the Pro ATC sound check. How do you read?"
@@ -53,7 +54,7 @@ Ask = Callable[[int, int, str, str, str], "bool | None"]  # (step, total, title,
 Tell = Callable[[int, int, str, str], None]  # (step, total, title, what is happening)
 
 
-def refusal(connected: bool, state: dict, busy: bool, running: bool = False) -> str | None:
+def refusal(connected: bool, state: SimState, busy: bool, running: bool = False) -> str | None:
     """Why the sound check may not start now, or None. It must never talk over a flight."""
     if running:
         return "A sound check is already running."
@@ -61,7 +62,7 @@ def refusal(connected: bool, state: dict, busy: bool, running: bool = False) -> 
         return "A controller is talking. Try again when the radio is quiet."
     if not connected:
         return None
-    parked = state.get("on_ground", False) and abs(state.get("groundspeed_ms", 0.0)) < PARKED_MS
+    parked = state.get("on_ground", False) and abs(state.get("groundspeed_ms") or 0.0) < PARKED_MS
     if not parked:
         return "The sound check would talk over your flight. Run it parked on the ground, or with X-Plane closed."
     return None
@@ -79,7 +80,7 @@ class Timed:
     def streams(self) -> bool:
         return bool(getattr(self.tts, "streams", False))
 
-    def stream(self, text: str, voice: str | None = None, speed: float | None = None) -> Iterator:
+    def stream(self, text: str, voice: str | None = None, speed: float | None = None) -> tuple[Iterator, int]:
         pieces, rate = self.tts.stream(text, voice, speed)
 
         def noted() -> Iterator:
@@ -138,7 +139,7 @@ class Kit:
     second: Any  # the SecondRadio: its player plays alongside the first
     recorder: Any
     config: Config
-    engines: Callable[[], list[tuple[str, object]]]  # (name, a TextToSpeech, or why it could not be loaded)
+    engines: Callable[[], list[tuple[str, TextToSpeech | str]]]  # (name, a TextToSpeech, or why it could not be loaded)
     clock: Callable[[], float] = time.perf_counter
     sleep: Callable[[float], None] = time.sleep
 
@@ -377,8 +378,7 @@ def keep(outcome: dict, folder: Path) -> Path | None:
     try:
         private_folder(folder)
         path = folder / RESULT_FILE
-        path.write_text(json.dumps(outcome, indent=1, default=str), encoding="utf-8")
-        private(path)
+        write_whole(path, json.dumps(outcome, indent=1, default=str))
         return path
     except OSError:
         return None
@@ -391,12 +391,12 @@ def last(folder: Path) -> dict | None:
         return None
 
 
-def load_engines(current: TextToSpeech, settings: Tts, load: Callable | None = None) -> list[tuple[str, object]]:
+def load_engines(current: TextToSpeech, settings: Tts, load: Callable | None = None) -> list[tuple[str, TextToSpeech | str]]:
     """Every voice engine: the one in use, and the others if they load (Phonon may not be installed)."""
     from .tts import ENGINES, TextToSpeech
 
-    load = load or TextToSpeech._load
-    found: list[tuple[str, object]] = []
+    load = load or current._load
+    found: list[tuple[str, TextToSpeech | str]] = []
     for name in ENGINES:
         if name == current.engine_name:
             found.append((name, current))
@@ -413,7 +413,7 @@ def load_engines(current: TextToSpeech, settings: Tts, load: Callable | None = N
 # ---- from the terminal: `proatc sound-check` ------------------------------------
 
 
-def run_in_terminal(config: Config, state: dict, ask_person: Callable = input) -> int:
+def run_in_terminal(config: Config, state: SimState, ask_person: Callable = input) -> int:
     """The same check, with questions asked in the terminal. Writes a journal of its own."""
     from .audio_io import Player, Recorder
     from .config import PROJECT_DIR
@@ -428,13 +428,13 @@ def run_in_terminal(config: Config, state: dict, ask_person: Callable = input) -
     tts = TextToSpeech(config.tts)
     tts.speak("Radio check.")
     player = Player(config.audio.output_device)
-    second = SecondRadio(None, None, tts, Player(config.audio.output_device, alongside=True), None, config)
+    second = SecondRadio(None, None, tts, Player(config.audio.output_device, alongside=True), None, config)  # type: ignore[arg-type]  # only its player is used
     kit = Kit(tts, player, second, Recorder(config.audio.input_device), config, lambda: load_engines(tts, config.tts))
 
     def tell(step: int, total: int, title: str, text: str) -> None:
         print(f"\n[{step}/{total}] {title}: {text}" if total else text, flush=True)
 
-    def ask(step: int, total: int, title: str, shown: str, question: str) -> bool:
+    def ask(step: int, total: int, title: str, shown: str, question: str) -> bool | None:
         print(f"  {shown}")
         while True:
             try:

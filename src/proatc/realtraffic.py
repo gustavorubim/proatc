@@ -30,10 +30,11 @@ from typing import TYPE_CHECKING
 import httpx
 
 from . import realrunways
-from .navdata import distance_nm
+from .config import write_whole
+from .navdata import distance_nm, wrap_lon
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
     from typing import Any
 
     from .simstate import SimState
@@ -208,11 +209,11 @@ class Answer:
 _answered: list[str] = []  # the address of the service that last answered: tried first
 
 
-def _addresses() -> list[str | None]:
+def _addresses() -> Sequence[str | None]:
     """The service's addresses to try, the one that last answered first. Left to itself the system tries them in
     the order the name service gives, waiting the whole timeout on one that is down. None: the name itself."""
     try:
-        found = list(dict.fromkeys(info[4][0] for info in socket.getaddrinfo(HOST, 443, socket.AF_INET, socket.SOCK_STREAM)))
+        found = list(dict.fromkeys(str(info[4][0]) for info in socket.getaddrinfo(HOST, 443, socket.AF_INET, socket.SOCK_STREAM)))
     except OSError:
         return [None]
     found.sort(key=lambda address: address not in _answered)
@@ -275,7 +276,7 @@ def move(lat: float, lon: float, track: float, miles: float) -> tuple[float, flo
     """A point `miles` along `track` from here. Flat-earth: good for the few miles an aircraft coasts."""
     north = miles * math.cos(math.radians(track)) / 60
     east = miles * math.sin(math.radians(track)) / (60 * max(math.cos(math.radians(lat)), 0.05))
-    return lat + north, lon + east
+    return lat + north, wrap_lon(lon + east)
 
 
 def plain(name: str | None) -> str:
@@ -348,6 +349,7 @@ def write_recording(
     for at, aircraft in frames:
         trimmed = [{key: one[key] for key in keep if key in one} for one in aircraft if isinstance(one, dict)]
         lines.append(json.dumps({"t": round(at, 1), "ac": trimmed}, separators=(",", ":")))
+    # allowed(write): a recording, kept once at its end
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -400,7 +402,7 @@ class Budget:
         if self.path:
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                self.path.write_text(json.dumps({"day_start": self.day_start, "used": self.used}), encoding="utf-8")
+                write_whole(self.path, json.dumps({"day_start": self.day_start, "used": self.used}))
             except OSError:
                 pass  # counted in memory all the same
 
@@ -419,7 +421,9 @@ class RealTraffic:
     def __init__(self, fetch: Callable | None=fetch, radius_nm: float = RADIUS_NM, clock: Callable=time.monotonic, key: str | None = None,
                  recording: Recording | None = None, budget: Budget | None = None, own_callsigns: Callable | None=None) -> None:  # fmt: skip
         self.recording = recording
-        self._fetch = recording.fetch if recording else fetch
+        asked = recording.fetch if recording else fetch
+        assert asked is not None, "a feed with no recording asks the service"
+        self._fetch = asked
         self.radius_nm = min(max(float(radius_nm), 5.0), MAX_RADIUS_NM)
         self._clock, self._key = clock, key
         self.budget = None if recording else budget
@@ -536,7 +540,7 @@ class RealTraffic:
         here the answer in hand is the picture. Dropping it at once left the controllers no aircraft at all."""
         return max(COAST_S, 1.5 * max(self.interval_s(), self._answered_every))
 
-    def observe(self, raw: SimState) -> dict:
+    def observe(self, raw: SimState) -> SimState:
         """The sim's snapshot with the real aircraft added. Called from any thread, often."""
         if "lat" not in raw or "lon" not in raw:
             return raw
@@ -555,11 +559,12 @@ class RealTraffic:
                 self._next_at = min(self._next_at, self._clock() + POLL[regime])
                 self._regime = regime
         own = tuple(self.own_callsigns())
+        lats, lons = raw.get("tcas_lat"), raw.get("tcas_lon")
         asked = (
             raw["lat"], raw["lon"], raw.get("on_ground"), raw.get("elevation_m"), raw.get("tail_number"), raw.get("callsign"),
             raw.get("wx_qnh_pas"),
-            tuple(raw["tcas_lat"]) if isinstance(raw.get("tcas_lat"), list) else None,
-            tuple(raw["tcas_lon"]) if isinstance(raw.get("tcas_lon"), list) else None,
+            tuple(lats) if isinstance(lats, list) else None,
+            tuple(lons) if isinstance(lons, list) else None,
             own,
         )  # fmt: skip
         looked, now = self._looked, self._clock()
@@ -568,7 +573,7 @@ class RealTraffic:
         else:
             entries = screen(self.current(raw), raw, own)
             self._looked = (asked, now, entries)
-        out = dict(raw)
+        out = raw.copy()
         out["real_traffic"] = entries
         return out
 
@@ -586,7 +591,7 @@ class RealTraffic:
                 continue
             lat, lon = one.lat, one.lon
             moving = one.track is not None and (not one.on_ground or one.speed_kt >= EXTRAPOLATE_GROUND_KT)
-            if moving and age > 0:
+            if moving and age > 0 and one.track is not None:
                 lat, lon = move(lat, lon, one.track, one.speed_kt * age / 3600)
             entries.append(
                 {
@@ -649,8 +654,8 @@ def regime_of(raw: SimState) -> str:
     if bool(raw.get("paused")):
         return "parked"
     if bool(raw.get("on_ground", True)):
-        return "parked" if raw.get("groundspeed_ms", 0.0) < PARKED_BELOW_MS else "ground"
-    return "low" if raw.get("agl_m", 0.0) / 0.3048 < LOW_BELOW_FT else "high"
+        return "parked" if (raw.get("groundspeed_ms") or 0.0) < PARKED_BELOW_MS else "ground"
+    return "low" if (raw.get("agl_m") or 0.0) / 0.3048 < LOW_BELOW_FT else "high"
 
 
 def _altitude(one: Aircraft, age: float, qnh_hpa: float | None) -> float:
@@ -666,22 +671,24 @@ def _altitude(one: Aircraft, age: float, qnh_hpa: float | None) -> float:
     return feet + max(-MAX_CLIMB_FT, min(MAX_CLIMB_FT, change))
 
 
-def sim_targets(raw: SimState) -> list[tuple[float, float, float, float]]:
+def sim_targets(raw: SimState) -> list[tuple[float, float, float, float | None]]:
     """(lat, lon, feet, heading) of the aircraft the sim itself tracks: its AI aircraft, or a plugin's."""
     lats, lons, eles = raw.get("tcas_lat"), raw.get("tcas_lon"), raw.get("tcas_ele_m")
     if not isinstance(lats, list) or not isinstance(lons, list) or not isinstance(eles, list):
         return []
-    headings = raw.get("tcas_heading") if isinstance(raw.get("tcas_heading"), list) else []
+    given = raw.get("tcas_heading")
+    headings = given if isinstance(given, list) else []
     found = []
     for index in range(1, min(len(lats), len(lons), len(eles))):
-        if None in (lats[index], lons[index], eles[index]):
+        lat, lon, ele = lats[index], lons[index], eles[index]
+        if lat is None or lon is None or ele is None:
             continue  # a number the sim could not write (null): nothing to place
-        if abs(lats[index]) > 1e-6 or abs(lons[index]) > 1e-6:
-            found.append((lats[index], lons[index], eles[index] / 0.3048, headings[index] if index < len(headings) else None))
+        if abs(lat) > 1e-6 or abs(lon) > 1e-6:
+            found.append((lat, lon, ele / 0.3048, headings[index] if index < len(headings) else None))
     return found
 
 
-def _in_sim(entry: dict, sim: list[tuple[float, float, float, float]]) -> bool:
+def _in_sim(entry: dict, sim: list[tuple[float, float, float, float | None]]) -> bool:
     """Whether the sim already shows this aircraft: one of its targets is where this one is, or was up to
     DUPLICATE_LAG_S ago, going the same way."""
     track = entry["heading_true"]
@@ -700,7 +707,7 @@ def _in_sim(entry: dict, sim: list[tuple[float, float, float, float]]) -> bool:
             continue
         # The sim's target in this aircraft's own frame: how far behind it on its track, and how far to the side.
         north = (lat - entry["lat"]) * 60
-        east = (lon - entry["lon"]) * 60 * math.cos(math.radians(entry["lat"]))
+        east = wrap_lon(lon - entry["lon"]) * 60 * math.cos(math.radians(entry["lat"]))
         along = north * math.cos(math.radians(track)) + east * math.sin(math.radians(track))
         across = abs(east * math.cos(math.radians(track)) - north * math.sin(math.radians(track)))
         if -reach <= along <= DUPLICATE_AHEAD_NM and across <= DUPLICATE_CROSS_NM:
@@ -715,7 +722,7 @@ def screen(entries: list[dict], raw: SimState, own_callsigns: tuple = ()) -> lis
     own = {plain(name) for name in (raw.get("tail_number"), raw.get("callsign"), *own_callsigns)} - {""}
     here = (raw["lat"], raw["lon"]) if "lat" in raw and "lon" in raw else None
     on_ground = bool(raw.get("on_ground", True))
-    own_ft = raw.get("elevation_m", 0.0) / 0.3048
+    own_ft = (raw.get("elevation_m") or 0.0) / 0.3048
     sim = sim_targets(raw)
     shown = []
     for entry in entries:

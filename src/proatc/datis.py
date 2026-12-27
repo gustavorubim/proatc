@@ -160,7 +160,9 @@ def read(text: str, kind: str = "combined") -> tuple[list[str], list[str], list[
                     waiting = []
                     continue
                 keyword_end = None
-                number, side = RUNWAY.fullmatch(word).groups()
+                runway = RUNWAY.fullmatch(word)
+                assert runway is not None, "WORD finds a keyword, a word to stop at, or a runway"
+                number, side = runway.groups()
                 name = f"{int(number)}{side or ''}"
                 introduced = bool(INTRODUCED.search(clause[max(0, found.start() - LOOK_BACK) : found.start()])) or (
                     list_end is not None and bool(JOINED.fullmatch(clause[list_end : found.start()]))
@@ -201,7 +203,7 @@ def notes(text: str) -> tuple[list[tuple[str, str]], tuple[str, bool] | None]:
         first.setdefault(name, family)  # the first said for a runway
     expected = EXPECTED.search(plain)
     named = _named(expected.group(2)) if expected else []  # none when the number is no runway's ("RY 88")
-    said = (named[0], bool(expected.group(1))) if named else None
+    said = (named[0], bool(expected.group(1))) if expected and named else None
     return list(first.items()), said
 
 
@@ -252,11 +254,11 @@ def runways(airport: Airport, entries: list[dict], now_minutes: int | None = Non
     for name, family in approaches:
         if name in own and own[name] in lands_at:
             on.setdefault(own[name], family)
-    told = own.get(expected[0]) if expected else None
-    told = told if told in lands_at else None
+    only = own.get(expected[0]) if expected else None
+    only = only if only in lands_at else None
     found = RealRunways(
-        lands_at, departing_ends or landing_ends, frozenset(closed_ends), tuple(on.items()), told,
-        bool(told and expected[1]),
+        lands_at, departing_ends or landing_ends, frozenset(closed_ends), tuple(on.items()), only,
+        bool(only and expected and expected[1]),
     )  # fmt: skip
     return found if found.in_use or found.closed else None
 

@@ -196,7 +196,7 @@ def program(folder: Path) -> Path | None:
 # ---- ending with the engine -----------------------------------------------------------------------------------------
 
 
-def _tie_windows(process: subprocess.Popen) -> int:
+def _tie_windows(process: subprocess.Popen) -> int | None:
     """Put the server in a job that Windows ends as soon as the engine is gone, a crash included. The handle returned
     is that job: it must be kept."""
     import ctypes
@@ -210,7 +210,7 @@ def _tie_windows(process: subprocess.Popen) -> int:
     class Extended(ctypes.Structure):
         _fields_ = [("Basic", Basic), ("Io", ctypes.c_uint64 * 6), ("memory", ctypes.c_size_t * 4)]
 
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]  # Windows only
     kernel.CreateJobObjectW.restype = ctypes.c_void_p
     kernel.SetInformationJobObject.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
     kernel.AssignProcessToJobObject.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
@@ -220,9 +220,9 @@ def _tie_windows(process: subprocess.Popen) -> int:
     if not (
         job
         and kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
-        and kernel.AssignProcessToJobObject(job, int(process._handle))
+        and kernel.AssignProcessToJobObject(job, int(process._handle))  # type: ignore[attr-defined]  # Windows only
     ):
-        log.warning("the language model's server is not tied to the engine (error %s)", ctypes.get_last_error())
+        log.warning("the language model's server is not tied to the engine (error %s)", ctypes.get_last_error())  # type: ignore[attr-defined]
     return job
 
 
@@ -230,7 +230,7 @@ def _tie_windows(process: subprocess.Popen) -> int:
 WATCHER = 'while kill -0 "$1" 2>/dev/null; do kill -0 "$2" 2>/dev/null || exit 0; sleep 1; done; kill -9 "$2" 2>/dev/null'
 
 
-def tie(process: subprocess.Popen) -> int:
+def tie(process: subprocess.Popen) -> int | subprocess.Popen | None:
     """See that the server ends when this process does, however it does. What is returned must be kept."""
     try:
         if sys.platform == "win32":
@@ -283,7 +283,7 @@ class Builtin:
         self._lock = threading.RLock()
         self._stop_fetch = threading.Event()
         self._process: subprocess.Popen | None = None
-        self._tied = None
+        self._tied: int | subprocess.Popen | None = None
         self._found: Path | None = None
         self._run = 0  # counts the starts: a watcher of an earlier one has nothing to say any more
         self._ended: list[float] = []
@@ -433,7 +433,9 @@ class Builtin:
             flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
         server, log_file = self._server(), self.folder / "server.log"
         try:
-            with open(log_file, "wb") as out:
+            if server is None:  # taken away while it ran, by an antivirus program for one
+                raise FileNotFoundError("its program is gone")
+            with open(log_file, "wb") as out:  # allowed(write): the program's own log
                 self._process = subprocess.Popen(
                     command(server, self.folder / self.model.download.file, port, self.graphics), stdin=subprocess.DEVNULL, stdout=out,
                     stderr=subprocess.STDOUT, creationflags=flags, cwd=str(server.parent),
@@ -451,6 +453,7 @@ class Builtin:
         import httpx
 
         try:
+            # allowed(whole answer): the program this app started, on this computer
             return httpx.get(f"http://127.0.0.1:{port}/health", timeout=2, trust_env=False).status_code == 200
         except httpx.HTTPError:
             return False

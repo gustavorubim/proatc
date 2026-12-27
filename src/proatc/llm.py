@@ -139,6 +139,7 @@ def trouble(status: int, name: str, text: str) -> str:
 def check_key(key: str) -> tuple[bool | None, str]:
     """Whether OpenRouter takes this key, and what to tell the person who entered it. None: could not be asked."""
     try:
+        # allowed(whole answer): OpenRouter's few words on a key, within LIMIT_S
         response = _within(LIMIT_S, lambda: httpx.get(KEY_URL, headers={"Authorization": f"Bearer {key}"}, timeout=10))
     except (httpx.HTTPError, LlmSlow):
         return None, "OpenRouter could not be reached, so the key was saved without being tested."
@@ -219,6 +220,7 @@ class Controller:
             if answer and not self.formless:
                 body.update(answer)
         until = getattr(_call, "until", None) or time.monotonic() + (LOCAL_LIMIT_S if self.local else LIMIT_S)
+        response: httpx.Response | None = None
         for attempt in range(3):
             try:
                 response = _within(until - time.monotonic(), lambda: self.client.post(url, json=body))
@@ -241,6 +243,7 @@ class Controller:
             if response.status_code not in (429, 502, 503) or attempt == 2:
                 break
             time.sleep(min(0.6 * (attempt + 1), max(until - time.monotonic(), 0.0)))
+        assert response is not None, "it was asked, and what went wrong was raised"
         if response.status_code != 200:
             raise LlmError(trouble(response.status_code, name, response.text))
         payload = _answered(response, name)

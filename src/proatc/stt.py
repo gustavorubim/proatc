@@ -37,7 +37,7 @@ def _add_nvidia_dlls() -> None:
         return
     for root in spec.submodule_search_locations:
         for bin_dir in Path(root).glob("*/bin"):
-            os.add_dll_directory(str(bin_dir))
+            os.add_dll_directory(str(bin_dir))  # type: ignore[attr-defined]  # Windows only, as the function is
             os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
 
 

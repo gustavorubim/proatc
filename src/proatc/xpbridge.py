@@ -13,7 +13,7 @@ import json
 import threading
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import httpx
 from websockets.exceptions import ConnectionClosed
@@ -22,8 +22,10 @@ from websockets.sync.client import connect
 from .phraseology import filed_callsign, spoken_callsign
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Any
 
+    from .radiopower import RadioPower
     from .simstate import SimState
 
 # key -> dataref name. All verified against X-Plane 12.4.4.
@@ -85,12 +87,11 @@ DATAREFS = {
 }
 
 
-def tuned_khz(state: dict) -> int | None:
+def tuned_khz(state: SimState) -> int | None:
     """Frequency of the COM radio selected for transmitting; None while it is off, as if none were tuned."""
     if transmit_radio(state) in (state.get("radios_off") or ()):
         return None
-    key = "com2_khz" if state.get("com_selection") == 7 else "com1_khz"
-    value = state.get(key)
+    value = state.get("com2_khz") if state.get("com_selection") == 7 else state.get("com1_khz")
     return int(value) if value else None
 
 
@@ -100,7 +101,7 @@ def tuned_khz(state: dict) -> int | None:
 _IN_BLOCK_HZ = {0: 0, 5: 0, 10: 8333, 15: 16667, 20: 20000}
 
 
-def channel_hz(khz: int) -> int:
+def channel_hz(khz: float) -> int:
     """The frequency, in Hz, of a channel name given in kHz (118425 for 118.425)."""
     khz = int(round(khz))
     return (khz - khz % 25) * 1000 + _IN_BLOCK_HZ.get(khz % 25, (khz % 25) * 1000)
@@ -118,29 +119,32 @@ def same_channel(wanted_khz: int | float | None, reported_khz: int | float | Non
     return abs(channel_hz(wanted_khz) - channel_hz(reported_khz)) <= 5000
 
 
-def transmit_radio(state: dict) -> int:
+def transmit_radio(state: SimState) -> int:
     """The COM radio selected for transmitting: 1 or 2."""
     return 2 if state.get("com_selection") == 7 else 1
 
 
-def other_radio(state: dict) -> dict:
+def other_radio(state: SimState) -> dict:
     """The COM radio that is not transmitted on: its number, its frequency, and whether it is being listened to.
 
     It is listened to when the aircraft's audio panel has its reception on and its volume up. An aircraft
     that does not report its audio panel is taken as not listening."""
     number = 3 - transmit_radio(state)
-    khz = state.get(f"com{number}_khz")
-    volume = state.get(f"com{number}_volume")
-    listening = bool(khz) and bool(state.get(f"com{number}_listen")) and (volume is None or volume > 0.05)
+    if number == 1:
+        khz, volume, listen = state.get("com1_khz"), state.get("com1_volume"), state.get("com1_listen")
+    else:
+        khz, volume, listen = state.get("com2_khz"), state.get("com2_volume"), state.get("com2_listen")
+    listening = bool(khz) and bool(listen) and (volume is None or volume > 0.05)
     listening = listening and number not in (state.get("radios_off") or ())
     return {"radio": number, "khz": int(khz) if khz else None, "listening": listening,
             "volume": 1.0 if volume is None else max(0.0, min(1.0, float(volume)))}  # fmt: skip
 
 
-def magnetic_variation(state: dict) -> float:
+def magnetic_variation(state: SimState) -> float:
     """Magnetic minus true heading, in degrees."""
-    if "heading_mag" in state and "heading_true" in state:
-        return (state["heading_mag"] - state["heading_true"] + 180) % 360 - 180
+    magnetic, true = state.get("heading_mag"), state.get("heading_true")
+    if magnetic is not None and true is not None:
+        return (magnetic - true + 180) % 360 - 180
     return 0.0
 
 
@@ -201,7 +205,7 @@ class _Ref:
     value_type: str
 
 
-def decode_value(value_type: str, raw: SimState) -> float | list | str | None:
+def decode_value(value_type: str, raw: Any) -> float | list | str | None:
     """Turn a Web API value into a plain Python value."""
     if value_type == "data":
         if not isinstance(raw, str):
@@ -215,37 +219,37 @@ def decode_value(value_type: str, raw: SimState) -> float | list | str | None:
     return raw
 
 
-def describe(state: dict) -> dict:
+def describe(state: SimState) -> dict:
     """Convert raw sim units into the units pilots and controllers use."""
     out: dict = {}
-    given = filed_callsign(state.get("callsign"))
-    if given or state.get("tail_number"):
-        out["callsign"] = state["callsign"] if given else state["tail_number"]
-        out["callsign_spoken"] = given or spoken_callsign(state["tail_number"])
+    given, tail = filed_callsign(state.get("callsign")), state.get("tail_number")
+    if given or tail:
+        out["callsign"] = state["callsign"] if given else tail
+        out["callsign_spoken"] = given or spoken_callsign(tail or "")
     if "aircraft_type" in state:
         out["aircraft_type"] = state["aircraft_type"]
     if "lat" in state and "lon" in state:
         out["lat"] = round(state["lat"], 5)
         out["lon"] = round(state["lon"], 5)
-    if "elevation_m" in state:
-        out["altitude_ft"] = round(state["elevation_m"] * 3.28084 / 10) * 10
-    if "agl_m" in state:
-        out["height_agl_ft"] = round(state["agl_m"] * 3.28084)
-    if "ias_kt" in state:
-        out["airspeed_kt"] = round(state["ias_kt"])
-    if "groundspeed_ms" in state:
-        out["groundspeed_kt"] = round(state["groundspeed_ms"] * 1.94384)
-    if "heading_mag" in state:
-        out["heading_mag"] = round(state["heading_mag"]) % 360
-    if "vs_fpm" in state:
-        out["vertical_speed_fpm"] = round(state["vs_fpm"] / 50) * 50
+    if (elevation_m := state.get("elevation_m")) is not None:
+        out["altitude_ft"] = round(elevation_m * 3.28084 / 10) * 10
+    if (agl_m := state.get("agl_m")) is not None:
+        out["height_agl_ft"] = round(agl_m * 3.28084)
+    if (ias_kt := state.get("ias_kt")) is not None:
+        out["airspeed_kt"] = round(ias_kt)
+    if (groundspeed_ms := state.get("groundspeed_ms")) is not None:
+        out["groundspeed_kt"] = round(groundspeed_ms * 1.94384)
+    if (heading_mag := state.get("heading_mag")) is not None:
+        out["heading_mag"] = round(heading_mag) % 360
+    if (vs_fpm := state.get("vs_fpm")) is not None:
+        out["vertical_speed_fpm"] = round(vs_fpm / 50) * 50
     if "on_ground" in state:
         out["on_ground"] = bool(state["on_ground"])
-    for key in ("com1_khz", "com2_khz"):
-        if key in state:
-            out[key.replace("_khz", "_mhz")] = f"{state[key] / 1000:.3f}"
-    if "squawk" in state:
-        out["squawk"] = f"{int(state['squawk']):04d}"
+    for name, khz in (("com1_mhz", state.get("com1_khz")), ("com2_mhz", state.get("com2_khz"))):
+        if khz is not None:
+            out[name] = f"{khz / 1000:.3f}"
+    if (squawk := state.get("squawk")) is not None:
+        out["squawk"] = f"{int(squawk):04d}"
     return out
 
 
@@ -255,7 +259,7 @@ class XPBridge:
         self.ws_url = f"ws://{host}:{port}/api/v3"
         self.capabilities_url = f"http://{host}:{port}/api/capabilities"
         self._refs: dict[int, _Ref] = {}
-        self._state: dict = {}
+        self._state: dict[str, Any] = {}  # by the names of DATAREFS
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -269,10 +273,10 @@ class XPBridge:
         self._caps: dict | None = None
         # What is added to every snapshot that does not come from the sim: the real aircraft around it, when
         # the user has switched them on (realtraffic.RealTraffic.observe). The bridge still only reads the sim.
-        self.overlay = None
+        self.overlay: Callable[[SimState], SimState] | None = None
         # The callsign the pilot gave in the app: the sim's state carries it beside the aircraft's registration.
         self.callsign = ""
-        self.power = None  # radiopower.RadioPower: adds to every snapshot which radios are off
+        self.power: RadioPower | None = None  # radiopower.RadioPower: adds to every snapshot which radios are off
 
     # ---- REST -------------------------------------------------------------
 
@@ -348,18 +352,18 @@ class XPBridge:
         if response.status_code != 200:
             raise SimUnavailable(f"X-Plane refused the change ({response.status_code}).")
 
-    def read_once(self) -> dict:
+    def read_once(self) -> SimState:
         """One REST read of every dataref; used by `proatc check`."""
         if not self._refs:
             self.resolve()
-        state = {}
+        state: dict[str, Any] = {}
         with httpx.Client(timeout=5, headers={"Accept": "application/json"}) as client:
             for ref in self._refs.values():
                 response = client.get(f"{self.rest}/datarefs/{ref.id}/value")
                 value = decode_value(ref.value_type, response.json()["data"]) if response.status_code == 200 else None
                 if value is not None:
                     state[ref.key] = value
-        return state
+        return cast("SimState", state)  # its keys are the names of DATAREFS
 
     # ---- WebSocket ---------------------------------------------------------
 
@@ -374,9 +378,9 @@ class XPBridge:
         if self._thread:
             self._thread.join(timeout=3)
 
-    def snapshot(self) -> dict:
+    def snapshot(self) -> SimState:
         with self._lock:
-            state = dict(self._state)
+            state = cast("SimState", dict(self._state))  # its keys are the names of DATAREFS
         if state and self.callsign:
             state["callsign"] = self.callsign
         if state and self.power is not None:

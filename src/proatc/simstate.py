@@ -46,7 +46,7 @@ class SimState(TypedDict, total=False):
     aircraft_file: str | None
     callsign: str | None
     fuel_kg: float | None
-    fuel_flow_kg_s: float | None
+    fuel_flow_kg_s: float | Slots | None  # one for each engine
     # The sim.
     paused: float | bool | None
     zulu_seconds: float | None
@@ -61,7 +61,7 @@ class SimState(TypedDict, total=False):
     wx_cloud_base_m: Slots | None
     wx_cloud_type: Slots | None
     wx_dewpoint_c: float | Slots | None
-    wx_oat_c: float | Slots | None
+    wx_oat_c: float | None
     wx_sealevel_temp_c: float | None
     wx_rain: float | None
     # The other aircraft in the sim, a slot each. Slot 0 is the user's own.

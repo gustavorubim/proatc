@@ -398,16 +398,16 @@ def bench_intents(
 ) -> tuple[int, int, list[str]]:
     """(calls with the right intent and values, calls, what went wrong)."""
     small = controller.local  # read as in the app: the words first, then the model (voice_loop._read)
-    parser = SmallParser(controller) if small else IntentParser(controller)
+    small_parser, parser = SmallParser(controller) if small else None, IntentParser(controller)
     known, who = ["BIBAX", "INPIP", "EGPF", "EGPH"], "Speedbird one two three"
     right, asked, wrong, times = 0, 0, [], []
     for row in rows:
         ground, transcript, last, expected = row if len(row) == 4 else (None, *row)
         began = time.perf_counter()
-        if small:
+        if small_parser is not None:
             question = last if any(word in last for word in ("confirm", "advise", "say ")) else ""
             plain = heard.plainly(transcript, (), last, None, who, "", known, question=bool(question))
-            intent = _clean(plain) if plain else parser.parse(
+            intent = _clean(plain) if plain else small_parser.parse(
                 transcript, last, known, on_ground=ground, callsign=who, question=question, waiting=bool(last) and not question)  # fmt: skip
         else:
             intent = parser.parse(transcript, last, known)
@@ -436,7 +436,7 @@ def bench_intents(
 
 # ---- off-script calls: the first reading, then the second (resolver.py) ---------------------
 
-CRUISE = {
+CRUISE: dict[str, Any] = {
     "station": "Washington Center (center)",
     "conversation": ["Pilot: Washington Center, November one two three Alfa Bravo, level flight level three six zero",
                      "November one two three Alfa Bravo, Washington Center, radar contact"],
@@ -448,7 +448,7 @@ CRUISE = {
                        'Direct BAF: "request direct Baf" -> {"intent": "request_direct", "fix": "BAF"}',
                        'Destination weather: "request weather at destination" -> {"intent": "request_weather"}'],
 }  # fmt: skip
-APPROACH = {
+APPROACH: dict[str, Any] = {
     "station": "Washington Dulles Approach (approach)",
     "conversation": ["Pilot: Washington Dulles Approach, November one two three Alfa Bravo, descending one zero thousand",
                      "November one two three Alfa Bravo, Washington Dulles Approach, radar contact, expect I L S approach runway one left",
@@ -460,7 +460,7 @@ APPROACH = {
                        'Field in sight: "field in sight" -> {"intent": "request_visual"}',
                        'Request runway 1C: "request runway one center" -> {"intent": "request_runway", "runway": "1C"}'],
 }  # fmt: skip
-GROUND = {
+GROUND: dict[str, Any] = {
     "station": "Boston Ground (ground)",
     "conversation": ["Pilot: Boston Ground, November one two three Alfa Bravo, request taxi",
                      "November one two three Alfa Bravo, runway two seven, taxi via Kilo, Mike, Charlie"],
@@ -471,7 +471,7 @@ GROUND = {
 }  # fmt: skip
 OFF_TRACK = ("November one two three Alfa Bravo, you appear to be six miles off the departure track, "
              "confirm you are following the departure")  # fmt: skip
-DEPARTURE = {
+DEPARTURE: dict[str, Any] = {
     "station": "Boston Departure (departure)",
     "conversation": ["Pilot: Boston Departure, November one two three Alfa Bravo, passing two thousand climbing five thousand",
                      "November one two three Alfa Bravo, Boston Departure, radar contact, climb and maintain one five thousand",
@@ -506,7 +506,7 @@ FINAL = {
 
 # (situation, transcript, intents that are right, values that must be right; a set of values means any of them). The pilot does not use the standard
 # words: that is the point. An empty set of intents means nothing should be acted on.
-OFF_SCRIPT = (
+OFF_SCRIPT: tuple[tuple[dict, str, set[str], dict[str, Any]], ...] = (
     (CRUISE, "it's getting pretty bumpy up here, any chance we could go a bit lower", {"request_descent"}, {}),
     (CRUISE, "we'd love to cut the corner and head straight for baf if that works for you", {"request_direct"}, {"fix": "BAF"}),
     (CRUISE, "how's the weather looking at dulles", {"request_weather"}, {}),

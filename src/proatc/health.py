@@ -110,7 +110,9 @@ def _paused(record: dict) -> bool:
     return bool(_raw(record).get("paused"))
 
 
-def _khz(mhz: str) -> int | None:
+def _khz(mhz: str | None) -> int | None:
+    if mhz is None:
+        return None
     try:
         return int(round(float(mhz) * 1000))
     except (TypeError, ValueError):
@@ -188,6 +190,7 @@ def silent_frequencies(records: list[dict], clock: dict) -> list[dict]:
         seconds = clock[id(last)] - clock[id(stretch[0])]
         if seconds > SILENT_AFTER_S:
             first, khz = stretch[0], _tuned(stretch[0])
+            assert khz is not None, "only records with a frequency are in it"
             findings.append(_finding(
                 "silent_frequency", first["t"],
                 f"Nobody answered on {_mhz(khz)} for {_duration(seconds)} while airborne.",
@@ -264,10 +267,14 @@ def station_changes(records: list[dict]) -> list[dict]:
     A station that changes as the aircraft flies past an airport nobody is talking to is the
     radio working as it should; only a change after the pilot has spoken on the frequency is reported."""
     findings: list[dict] = []
-    khz, names, talked, changes, start = None, [], False, 0, None
+    khz: int | None = None
+    start: dict | None = None
+    names: list[str] = []
+    talked, changes = False, 0
 
     def close() -> None:
         if changes:
+            assert khz is not None and start is not None, "both are noted before a change is"
             sequence = " -> ".join(names)  # plain characters: a Windows console cannot print every arrow
             findings.append(_finding(
                 "station_changed", start["t"],
@@ -314,7 +321,7 @@ def handoffs(records: list[dict], clock: dict) -> list[dict]:
             continue
         match = HANDOFF.search(record.get("text", ""))
         khz = _spoken_frequency(match.group("freq")) if match else None
-        if khz:
+        if match and khz:
             given.append((record, match.group("name"), khz))
     findings = []
     for index, (record, name, khz) in enumerate(given):
@@ -409,7 +416,9 @@ def arrival_contact(records: list[dict], locate: Callable | None = None) -> list
         ))  # fmt: skip
     approach = [r for r in calls if r.get("type") == "pilot" and APPROACH.search(_station(r)) and near(r)]
     if approach and _came_from_afar(records, approach[0], destination):
-        miles = distance_nm(*_position(approach[0]), *destination)
+        place = _position(approach[0])
+        assert place is not None, "it was near the destination"
+        miles = distance_nm(*place, *destination)
         if miles < LATE_APPROACH_NM:
             findings.append(_finding(
                 "late_approach", approach[0]["t"],
@@ -445,7 +454,7 @@ def _landing(records: list[dict]) -> dict | None:
 def _destination(records: list[dict], locate: Callable | None) -> tuple[float, float] | None:
     if locate is None:
         return None
-    plans = [r.get("plan") for r in records if r.get("type") == "plan" and r.get("plan")]
+    plans = [r["plan"] for r in records if r.get("type") == "plan" and r.get("plan")]
     ident = plans[-1].get("destination") if plans else None
     try:
         return locate(ident) if ident else None

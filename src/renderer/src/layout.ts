@@ -1,7 +1,7 @@
 // How the window is arranged (a choice in the settings, kept on this device), and the controllers of the
 // flight so far, which both arrangements show.
 
-import type { EngineState } from '../../shared/protocol'
+import type { EngineState, StationKind } from '../../shared/protocol'
 
 /** 'panels': the cards on the left and the conversation beside them. 'strip': the flight as a strip across
  * the top, the conversation in the middle and the controllers down the right. */
@@ -30,14 +30,15 @@ export function rememberLayout(layout: Layout): void {
   }
 }
 
-export const KIND_LABEL: Record<string, string> = {
+export const KIND_LABEL: Record<StationKind, string> = {
   atis: 'ATIS',
   delivery: 'Delivery',
   ground: 'Ground',
   tower: 'Tower',
   departure: 'Departure',
   approach: 'Approach',
-  unicom: 'Unicom'
+  unicom: 'Unicom',
+  center: 'Centre'
 }
 
 /** A controller who has spoken to the flight, and the frequency it was on when that is known. */
@@ -83,9 +84,9 @@ export function controllers(contacts: Contact[], engine: EngineState | null): Co
   if (here) steps.push({ name: here, mhz: tuned, state: 'here' })
   const next = engine?.flight?.next_frequency
   if (next && next !== tuned) {
-    const listed = engine?.airport?.frequencies.find((frequency) => frequency.mhz === next)
+    const listed = engine.airport?.frequencies.find((frequency) => frequency.mhz === next)
     const name =
-      engine?.centre?.mhz === next
+      engine.centre?.mhz === next
         ? engine.centre.callsign
         : listed
           ? listed.label || KIND_LABEL[listed.kind] || listed.kind

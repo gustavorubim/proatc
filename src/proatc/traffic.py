@@ -22,11 +22,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from . import phraseology as say
-from .navdata import Airport, Runway, bearing, distance_nm
+from .navdata import Airport, Runway, bearing, distance_nm, wrap_lon
 from .vectors import locate
 
 if TYPE_CHECKING:
-    from .simstate import SimState
+    from .simstate import SimState, Slots
 
 ADVISORY_NM = 6
 ADVISORY_FT = 1500
@@ -70,38 +70,52 @@ class Target:
     heading_known: bool = True
 
 
+def _slots(value: Slots | None) -> list[float | None]:
+    return value if isinstance(value, list) else []
+
+
+def _slot(slots: list[float | None], index: int) -> float:
+    value = slots[index] if index < len(slots) else 0.0
+    return 0.0 if value is None else value
+
+
+def _heading(raw: SimState) -> float:
+    """The user's heading, true if the sim gives it, else magnetic."""
+    true = raw.get("heading_true")
+    return true if true is not None else raw.get("heading_mag") or 0.0
+
+
 def sim_targets(raw: SimState) -> list[Target]:
     """The other aircraft the sim is tracking. Slot 0 is the user's own, and so is one a plugin draws where the
     user is."""
     lats, lons, eles = raw.get("tcas_lat"), raw.get("tcas_lon"), raw.get("tcas_ele_m")
     if not isinstance(lats, list) or not isinstance(lons, list) or not isinstance(eles, list):
         return []
-    headings = raw.get("tcas_heading") if isinstance(raw.get("tcas_heading"), list) else []
-    rates = raw.get("tcas_vs_fpm") if isinstance(raw.get("tcas_vs_fpm"), list) else []
-    wheels = raw.get("tcas_on_ground") if isinstance(raw.get("tcas_on_ground"), list) else []
+    headings, rates = _slots(raw.get("tcas_heading")), _slots(raw.get("tcas_vs_fpm"))
+    wheels = _slots(raw.get("tcas_on_ground"))
     found = []
-    here = (raw.get("lat"), raw.get("lon"), raw.get("elevation_m") or 0.0)
-    if not all(isinstance(number, int | float) for number in here):
-        here = None
+    own_lat, own_lon, own_ele = raw.get("lat"), raw.get("lon"), raw.get("elevation_m") or 0.0
     for index in range(1, min(len(lats), len(lons), len(eles))):
-        if None in (lats[index], lons[index], eles[index]):
+        lat, lon, ele = lats[index], lons[index], eles[index]
+        if lat is None or lon is None or ele is None:
             continue  # a number the sim could not write (null): nothing to place
-        if abs(lats[index]) < 1e-6 and abs(lons[index]) < 1e-6:
+        if abs(lat) < 1e-6 and abs(lon) < 1e-6:
             continue  # an empty slot
         if (
-            here is not None
-            and abs(eles[index] - here[2]) / 0.3048 < OWN_ECHO_FT
-            and distance_nm(here[0], here[1], lats[index], lons[index]) * 1852 < OWN_ECHO_M
+            isinstance(own_lat, int | float)
+            and isinstance(own_lon, int | float)
+            and abs(ele - own_ele) / 0.3048 < OWN_ECHO_FT
+            and distance_nm(own_lat, own_lon, lat, lon) * 1852 < OWN_ECHO_M
         ):
             continue  # the user's own aircraft
         found.append(
             Target(
                 index,
-                lats[index],
-                lons[index],
-                eles[index] / 0.3048,
-                headings[index] if index < len(headings) else 0.0,
-                rates[index] if index < len(rates) else 0.0,
+                lat,
+                lon,
+                ele / 0.3048,
+                _slot(headings, index),
+                _slot(rates, index),
                 bool(wheels[index]) if index < len(wheels) else False,
                 ident=f"sim{index}",
             )
@@ -159,10 +173,10 @@ def converging(raw: SimState, target: Target, miles: float) -> bool:
     terminal area most of what is within six miles is on its way somewhere else."""
     if miles <= CLOSE_NM:
         return True
-    own_kt = raw.get("groundspeed_ms", 0.0) * 1.94384
-    own_track = raw.get("heading_true", raw.get("heading_mag", 0.0))
+    own_kt = (raw.get("groundspeed_ms") or 0.0) * 1.94384
+    own_track = _heading(raw)
     # Positions in miles east and north of the user's aircraft, speeds in miles a second.
-    x = (target.lon - raw["lon"]) * 60 * math.cos(math.radians(raw["lat"]))
+    x = wrap_lon(target.lon - raw["lon"]) * 60 * math.cos(math.radians(raw["lat"]))
     y = (target.lat - raw["lat"]) * 60
     vx = (target.speed_kt * math.sin(math.radians(target.heading_true)) - own_kt * math.sin(math.radians(own_track))) / 3600
     vy = (target.speed_kt * math.cos(math.radians(target.heading_true)) - own_kt * math.cos(math.radians(own_track))) / 3600
@@ -180,8 +194,8 @@ def advisory(raw: SimState, seen: dict[int, float], now: float, called: list | N
     `called`, when given, is handed the aircraft that was called."""
     if "lat" not in raw or bool(raw.get("on_ground", True)):
         return None
-    own_ft = raw.get("elevation_m", 0.0) / 0.3048
-    heading = raw.get("heading_true", raw.get("heading_mag", 0.0))
+    own_ft = (raw.get("elevation_m") or 0.0) / 0.3048
+    heading = _heading(raw)
     nearest = None
     for target in targets(raw):
         if target.on_ground or now - seen.get(target.index, -1e9) < REPEAT_AFTER_S:

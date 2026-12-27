@@ -15,7 +15,7 @@ import hashlib
 import os
 import threading
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -166,13 +166,28 @@ def level(samples: np.ndarray) -> np.ndarray:
     return (samples * gain).astype(np.float32)
 
 
+class Backend(Protocol):
+    """A voice engine: Kokoro, Phonon, or what a test puts in their place."""
+
+    name: str
+    streams: bool
+    sample_rate: int
+
+    @property
+    def novelty(self) -> tuple[str, ...]: ...
+
+    def voices(self) -> list[str]: ...
+
+    def pieces(self, text: str, voice: str, speed: float) -> Iterator[np.ndarray]: ...
+
+
 class TextToSpeech:
-    def __init__(self, settings: Tts, backend: Any = None) -> None:
+    def __init__(self, settings: Tts, backend: Backend | None = None) -> None:
         self.settings = settings
         self._lock = threading.Lock()  # the controller and the ATIS thread share one engine
-        self.backend = backend or self._load(settings.engine)
+        self.backend: Backend = backend or self._load(settings.engine)
 
-    def _load(self, name: str) -> Kokoro:
+    def _load(self, name: str) -> Backend:
         return (Phonon if name == "phonon" else Kokoro)(self.settings.threads)
 
     @property

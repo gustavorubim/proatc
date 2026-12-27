@@ -13,8 +13,12 @@ from __future__ import annotations
 
 import re
 from difflib import SequenceMatcher
+from typing import TYPE_CHECKING
 
 from .emergency import NATURES, TEENS, TENS, UNITS
+
+if TYPE_CHECKING:
+    from typing import Any
 
 LETTERS = {
     "alfa": "a", "alpha": "a", "bravo": "b", "charlie": "c", "delta": "d", "echo": "e", "foxtrot": "f", "golf": "g",
@@ -23,7 +27,7 @@ LETTERS = {
     "whiskey": "w", "whisky": "w", "xray": "x", "yankee": "y", "zulu": "z",
 }  # fmt: skip
 # Written in more than one way, by the app itself and by speech recognition.
-SPELLED = (
+_SPELLED = (
     (r"\bi\.? ?f\.? ?r\b\.?", "ifr"), (r"\bv\.? ?f\.? ?r\b\.?", "vfr"), (r"\bq\.? ?n\.? ?h\b\.?", "qnh"),
     (r"\bi\.? ?l\.? ?s\b\.?", "ils"), (r"\b(?:r|are|area)[ -]?nav\b", "rnav"), (r"\br\.? ?n\.? ?p\b\.?", "rnp"),
     (r"\bv\.? ?o\.? ?r\b\.?", "vor"), (r"\bn\.? ?d\.? ?b\b\.?", "ndb"), (r"\ba\.? ?t\.? ?i\.? ?s\b\.?", "atis"),
@@ -33,7 +37,7 @@ SPELLED = (
     (r"\bstand ?by\b", "standby"), (r"\bfl ?(?=\d)", "flight level "), (r"\brwy\b", "runway"), (r"\bpan[ -]pan\b", "pan pan"),
     (r"\bprogressive taxi(?:ing)?\b", "progressive taxi"), (r"\bmay ?day\b", "mayday"),
 )  # fmt: skip
-SPELLED = tuple((re.compile(pattern), word) for pattern, word in SPELLED)
+SPELLED = tuple((re.compile(pattern), word) for pattern, word in _SPELLED)
 
 Tokens = list[str]
 
@@ -277,7 +281,8 @@ def _following(words: Tokens, said: str, pattern: re.Pattern, last: bool = False
 
 def values(words: Tokens, instruction: str = "", known: list[str] | None = None) -> dict:
     """Every value the words of a call hold, by the names of `Intent`. What a value is for is not decided here."""
-    said, known, found = " ".join(words), known or [], {}
+    said, known = " ".join(words), known or []
+    found: dict[str, Any] = {}
     asked = " ".join(tokens(instruction))
     runway = RUNWAY.search(said) or RUNWAY_SIDE.search(said)
     if runway:
@@ -362,7 +367,7 @@ def _place(words: Tokens, said: str) -> str | None:
             spelled += 1
         if spelled in (3, 4):
             return _spelled(rest[:spelled])
-        place = []
+        place: list[str] = []
         for word in rest:
             if word in STOP or word.isdigit() or len(place) == 4:
                 break

@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from typing import Any
 
     from .atis import Issue
-    from .centers import AnyStation, CenterStation
+    from .centers import AnyStation
     from .engine import Engine, Reply
     from .intents import Intent
     from .simstate import SimState
@@ -119,7 +119,7 @@ def _why(body: str) -> str:
     return "weather"  # below V F R minima, or the field is I F R
 
 
-def record(engine: Engine, key: str, reply: Reply) -> None:
+def record(engine: Engine, key: str, reply: Reply | None) -> None:
     """Note a controller's transmission: a question opens; a new instruction from the same station closes one."""
     if reply is None or not reply.text:
         return
@@ -206,7 +206,7 @@ def answer(
     flight, name, kind = engine.flight, intent.intent, question.kind
     if flight.pending and flight.pending_key == station.key and name in ("readback", "unable", "acknowledge"):
         return None  # an instruction is waiting for its readback: that comes first
-    reply = None
+    reply: Reply | None = None
     if kind == "off_track":
         reply = _off_track(engine, question, intent, station, raw, variation, callsign, hello)
     elif kind in ("level_bust", "low_altitude") and name in ("affirm", "readback"):
@@ -309,7 +309,8 @@ def _heading_again(engine: Engine, question: Question, raw: SimState, callsign: 
     arrival = engine.flight.arrival
     if arrival:
         arrival.heading, arrival.heading_at, arrival.heading_asked = heading, engine.now(), False
-    current = raw.get("heading_mag", heading)
+    magnetic = raw.get("heading_mag")
+    current = magnetic if magnetic is not None else heading
     turn = "fly" if abs((heading - current + 180) % 360 - 180) < 8 else f"turn {turn_direction(current, heading)}"
     return ifr._reply(engine, f"{callsign}, {hello}{turn} heading {say.heading(heading)}", {"heading": heading})
 
@@ -464,7 +465,7 @@ def _offer_intentions(
 
 
 def _offer_details(
-    engine: Engine, question: Question, station: CenterStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
 ) -> None:
     """The reason for a diversion, with the fuel the sim says is left; in an emergency the fuel alone."""
     from . import emergency
@@ -485,7 +486,7 @@ def _offer_details(
 
 
 def _offer_proceed(
-    engine: Engine, question: Question, station: CenterStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
 ) -> None:
     add("Ready to proceed", "ready to proceed", "cancel_hold")
 

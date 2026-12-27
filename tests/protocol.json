@@ -1,0 +1,1132 @@
+{
+  "messages": {
+    "state": {
+      "fields": {
+        "datalink?": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "on": { "any": [{ "is": false }, { "is": true }] },
+                "secure": { "any": [{ "is": false }, { "is": true }] },
+                "zibo": {
+                  "any": [
+                    { "is": "on" },
+                    { "is": "off" },
+                    { "is": "old" },
+                    { "is": "clash" },
+                    { "is": "no_xppython3" },
+                    { "is": "no_xplane" }
+                  ]
+                },
+                "toliss": { "any": [{ "is": "on" }, { "is": "off" }, { "is": "old" }, { "is": "unavailable" }] },
+                "codes": { "list": "string" },
+                "unit": "string",
+                "heard": { "any": [{ "is": false }, { "is": true }] }
+              }
+            }
+          ]
+        },
+        "type": { "is": "state" },
+        "ready": { "any": [{ "is": false }, { "is": true }] },
+        "status": {
+          "fields": {
+            "sim": { "any": [{ "is": false }, { "is": true }] },
+            "has_key": { "any": [{ "is": false }, { "is": true }] },
+            "model": "string",
+            "ptt_key?": "string",
+            "stt_device": { "any": ["null", "string"] },
+            "can_tune?": { "any": [{ "is": false }, { "is": true }] },
+            "provider?": { "any": [{ "is": "openrouter" }, { "is": "local" }, { "is": "builtin" }] },
+            "copilot?": { "any": [{ "is": "off" }, { "is": "readbacks" }, { "is": "full" }] },
+            "xplane?": {
+              "any": [
+                "null",
+                {
+                  "fields": {
+                    "connected": { "any": [{ "is": false }, { "is": true }] },
+                    "age_s": { "any": ["null", "number"] },
+                    "stale": { "any": [{ "is": false }, { "is": true }] },
+                    "paused?": { "any": [{ "is": false }, { "is": true }] },
+                    "problem": {
+                      "any": [
+                        "null",
+                        {
+                          "fields": {
+                            "kind": {
+                              "any": [
+                                { "is": "refused" },
+                                { "is": "version" },
+                                { "is": "no_flight" },
+                                { "is": "timeout" },
+                                { "is": "lost" },
+                                { "is": "other" }
+                              ]
+                            },
+                            "text": "string"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "aircraft": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "callsign?": "string",
+                "aircraft_type?": "string",
+                "on_ground?": { "any": [{ "is": false }, { "is": true }] },
+                "altitude_ft?": "number"
+              }
+            }
+          ]
+        },
+        "radio": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "mhz": { "any": ["null", "string"] },
+                "station": {
+                  "any": [
+                    "null",
+                    {
+                      "fields": {
+                        "callsign": "string",
+                        "kind": {
+                          "any": [
+                            { "is": "atis" },
+                            { "is": "delivery" },
+                            { "is": "ground" },
+                            { "is": "tower" },
+                            { "is": "departure" },
+                            { "is": "approach" },
+                            { "is": "unicom" },
+                            { "is": "center" }
+                          ]
+                        },
+                        "airport": { "any": ["null", "string"] },
+                        "distance_nm": "number"
+                      }
+                    }
+                  ]
+                },
+                "off?": { "any": ["null", "number"] },
+                "second?": {
+                  "fields": {
+                    "radio": "number",
+                    "mhz": "string",
+                    "listening": { "any": [{ "is": false }, { "is": true }] },
+                    "station": { "any": ["null", "string"] },
+                    "kind": {
+                      "any": [
+                        "null",
+                        { "is": "atis" },
+                        { "is": "delivery" },
+                        { "is": "ground" },
+                        { "is": "tower" },
+                        { "is": "departure" },
+                        { "is": "approach" },
+                        { "is": "unicom" },
+                        { "is": "center" }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "airport": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "ident": "string",
+                "name": "string",
+                "frequencies": {
+                  "list": {
+                    "fields": {
+                      "mhz": "string",
+                      "kind": {
+                        "any": [
+                          { "is": "atis" },
+                          { "is": "delivery" },
+                          { "is": "ground" },
+                          { "is": "tower" },
+                          { "is": "departure" },
+                          { "is": "approach" },
+                          { "is": "unicom" },
+                          { "is": "center" }
+                        ]
+                      },
+                      "label": "string",
+                      "tuned": { "any": [{ "is": false }, { "is": true }] }
+                    }
+                  }
+                },
+                "atis_letter?": "string",
+                "atis_name?": "string",
+                "runways_in_use?": { "list": "string" },
+                "wind?": "string",
+                "pressure?": "string",
+                "temperature?": "string",
+                "atis?": {
+                  "list": {
+                    "fields": {
+                      "label": "string",
+                      "value": "string",
+                      "alert?": { "any": [{ "is": false }, { "is": true }] }
+                    }
+                  }
+                },
+                "real_atis?": {
+                  "fields": {
+                    "broadcasts": {
+                      "list": {
+                        "fields": {
+                          "kind": "string",
+                          "letter": "string",
+                          "time": "string",
+                          "special": { "any": [{ "is": false }, { "is": true }] },
+                          "weather": "string",
+                          "notes": { "list": "string" },
+                          "text": "string",
+                          "old": { "any": [{ "is": false }, { "is": true }] }
+                        }
+                      }
+                    },
+                    "used": { "any": [{ "is": false }, { "is": true }] },
+                    "landing": { "list": { "fields": { "runway": "string", "approach": "string" } } },
+                    "departing": { "list": "string" },
+                    "expected": { "any": ["null", "string"] },
+                    "closed": { "list": "string" }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "flight": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "phase?": "string",
+                "flight_rules?": "string",
+                "rules_taken?": { "any": [{ "is": "IFR" }, { "is": "VFR" }] },
+                "destination?": "string",
+                "assigned_squawk?": "string",
+                "assigned_runway?": "string",
+                "sid?": "string",
+                "star?": "string",
+                "cleared_altitude_ft?": "number",
+                "approach?": "string",
+                "approach_cleared?": { "any": [{ "is": false }, { "is": true }] },
+                "holding_for_traffic?": { "any": [{ "is": false }, { "is": true }] },
+                "heading?": "number",
+                "speed_kt?": "number",
+                "direct_to?": "string",
+                "holding?": "string",
+                "next_frequency?": "string",
+                "emergency?": "string",
+                "trouble?": "string",
+                "minimum_fuel?": { "any": [{ "is": false }, { "is": true }] },
+                "radio_failure?": { "any": [{ "is": false }, { "is": true }] },
+                "stand?": "string",
+                "hold_short?": "string",
+                "service?": "string",
+                "cleared_level?": "string"
+              }
+            }
+          ]
+        },
+        "plan": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "origin?": "string",
+                "destination?": "string",
+                "route?": "string",
+                "cruise_ft?": "number",
+                "sid?": "string",
+                "star?": "string",
+                "source?": "string",
+                "airac?": "string",
+                "briefing?": "string",
+                "charts?": "string"
+              }
+            }
+          ]
+        },
+        "navdata?": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "cycle": "string",
+                "from": "string",
+                "to": "string",
+                "current": "string",
+                "behind": { "any": ["null", "number"] },
+                "source": { "any": [{ "is": "custom" }, { "is": "default" }] },
+                "plan": "string",
+                "warning": "string"
+              }
+            }
+          ]
+        },
+        "airspace?": {
+          "list": {
+            "fields": {
+              "kind": "string",
+              "name": "string",
+              "floor_ft": "number",
+              "ceiling_ft": { "any": ["null", "number"] }
+            }
+          }
+        },
+        "centre?": {
+          "any": [
+            "null",
+            {
+              "fields": { "mhz": "string", "callsign": "string", "tuned": { "any": [{ "is": false }, { "is": true }] } }
+            }
+          ]
+        },
+        "map?": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "ident": "string",
+                "position": { "tuple": ["number", "number"] },
+                "heading": "number",
+                "route?": {
+                  "fields": {
+                    "cleared": { "list": { "tuple": ["number", "number"] } },
+                    "beyond": { "list": { "tuple": ["number", "number"] } },
+                    "goal": { "fields": { "label": "string", "at": { "tuple": ["number", "number"] } } },
+                    "hold?": { "fields": { "runway": "string", "at": { "tuple": ["number", "number"] } } }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "traffic?": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "status": {
+                  "fields": {
+                    "off?": { "any": [{ "is": false }, { "is": true }] },
+                    "source": "string",
+                    "attribution": "string",
+                    "recorded": { "any": [{ "is": false }, { "is": true }] },
+                    "count": "number",
+                    "age_s": { "any": ["null", "number"] },
+                    "error": "string",
+                    "radius_nm": "number",
+                    "requests_left": { "any": ["null", "number"] },
+                    "waiting": { "record": "number" },
+                    "runways": {
+                      "record": {
+                        "fields": {
+                          "landing": { "list": "string" },
+                          "departing": { "list": "string" },
+                          "aircraft": "number",
+                          "sure": { "any": [{ "is": false }, { "is": true }] }
+                        }
+                      }
+                    }
+                  }
+                },
+                "own": {
+                  "fields": {
+                    "lat": "number",
+                    "lon": "number",
+                    "heading": "number",
+                    "altitude_ft": "number",
+                    "on_ground": { "any": [{ "is": false }, { "is": true }] }
+                  }
+                },
+                "targets": {
+                  "list": {
+                    "fields": {
+                      "id": "string",
+                      "lat": "number",
+                      "lon": "number",
+                      "alt": { "any": ["null", "number"] },
+                      "hdg": { "any": ["null", "number"] },
+                      "gs": "number",
+                      "vs": "number",
+                      "ground": { "any": [{ "is": false }, { "is": true }] },
+                      "callsign": "string",
+                      "kind": "string",
+                      "nm": { "any": ["null", "number"] },
+                      "ignored": "string",
+                      "role": "string",
+                      "talking?": { "any": [{ "is": false }, { "is": true }] },
+                      "sim?": { "any": [{ "is": false }, { "is": true }] }
+                    }
+                  }
+                },
+                "airports": {
+                  "list": {
+                    "fields": {
+                      "ident": "string",
+                      "name": "string",
+                      "lat": "number",
+                      "lon": "number",
+                      "runways": {
+                        "list": {
+                          "tuple": [
+                            { "tuple": ["string", "number", "number"] },
+                            { "tuple": ["string", "number", "number"] }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                "layers?": {
+                  "fields": {
+                    "terrain?": { "any": [{ "is": false }, { "is": true }] },
+                    "water?": { "any": [{ "is": false }, { "is": true }] },
+                    "borders?": { "any": [{ "is": false }, { "is": true }] },
+                    "airspace?": { "any": [{ "is": false }, { "is": true }] },
+                    "route?": { "any": [{ "is": false }, { "is": true }] }
+                  }
+                },
+                "route?": {
+                  "any": [
+                    "null",
+                    {
+                      "fields": {
+                        "id": "string",
+                        "next": { "any": ["null", "number"] },
+                        "to": "string",
+                        "to_next_nm": { "any": ["null", "number"] },
+                        "off_nm": { "any": ["null", "number"] },
+                        "side": { "any": [{ "is": "" }, { "is": "left" }, { "is": "right" }] },
+                        "note": {
+                          "any": [{ "is": "" }, { "is": "direct" }, { "is": "vectors" }, { "is": "deviating" }]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "simbrief_user": "string",
+        "callsign_set?": "string",
+        "settings": {
+          "fields": {
+            "values": {
+              "fields": {
+                "audio": {
+                  "fields": {
+                    "input_name": { "any": ["null", "string"] },
+                    "output_name": { "any": ["null", "string"] },
+                    "input_device": { "any": ["null", "number"] },
+                    "output_device": { "any": ["null", "number"] }
+                  }
+                },
+                "ptt": {
+                  "fields": {
+                    "key": "string",
+                    "joystick": { "any": ["null", "string"] },
+                    "joystick_button": { "any": ["null", "number"] }
+                  }
+                },
+                "tts": {
+                  "fields": {
+                    "engine": { "any": [{ "is": "kokoro" }, { "is": "phonon" }] },
+                    "voice": "string",
+                    "atis_voice": "string",
+                    "pilot_voice": "string",
+                    "speed": "number",
+                    "speak_pilot_text": { "any": [{ "is": false }, { "is": true }] },
+                    "vary_voices": { "any": [{ "is": false }, { "is": true }] },
+                    "local_accents": { "any": [{ "is": false }, { "is": true }] },
+                    "threads": "number"
+                  }
+                },
+                "llm": {
+                  "fields": {
+                    "model": "string",
+                    "provider": { "any": [{ "is": "openrouter" }, { "is": "local" }, { "is": "builtin" }] },
+                    "local_url": "string",
+                    "local_model": "string",
+                    "builtin_model": "string",
+                    "builtin_graphics": { "any": [{ "is": false }, { "is": true }] }
+                  }
+                },
+                "radio": { "fields": { "enabled": { "any": [{ "is": false }, { "is": true }] } } },
+                "atc": {
+                  "fields": {
+                    "holding": { "any": [{ "is": "never" }, { "is": "sometimes" }, { "is": "always" }] },
+                    "copilot": { "any": [{ "is": "off" }, { "is": "readbacks" }, { "is": "full" }] },
+                    "traffic": { "any": [{ "is": false }, { "is": true }] },
+                    "chatter": { "any": [{ "is": "off" }, { "is": "some" }, { "is": "busy" }] },
+                    "second_radio": { "any": [{ "is": false }, { "is": true }] },
+                    "radio_power": { "any": [{ "is": false }, { "is": true }] },
+                    "real_atis": { "any": [{ "is": false }, { "is": true }] },
+                    "real_traffic": { "any": [{ "is": false }, { "is": true }] },
+                    "datalink": { "any": [{ "is": false }, { "is": true }] }
+                  }
+                },
+                "sim": {
+                  "fields": {
+                    "allow_tuning": { "any": [{ "is": false }, { "is": true }] },
+                    "auto_tune": { "any": [{ "is": false }, { "is": true }] },
+                    "xplane_path": { "any": ["null", "string"] }
+                  }
+                },
+                "remote": { "fields": { "enabled": { "any": [{ "is": false }, { "is": true }] } } },
+                "hotkeys": "anything"
+              }
+            },
+            "options": {
+              "fields": {
+                "inputs": { "list": { "fields": { "id": "number", "name": "string" } } },
+                "outputs": { "list": { "fields": { "id": "number", "name": "string" } } },
+                "voices": { "list": "string" },
+                "joysticks": { "list": "string" }
+              }
+            },
+            "capturing": { "any": [{ "is": false }, { "is": true }] }
+          }
+        },
+        "cost": {
+          "fields": { "calls": "number", "prompt_tokens": "number", "completion_tokens": "number", "cost": "number" }
+        },
+        "computer?": {
+          "list": {
+            "fields": {
+              "id": "string",
+              "label": "string",
+              "ok": { "any": ["null", { "is": false }, { "is": true }] },
+              "text": "string",
+              "fix": "string"
+            }
+          }
+        },
+        "hotkeys?": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "keys": {
+                  "list": {
+                    "fields": {
+                      "action": "string",
+                      "on": "string",
+                      "label": "string",
+                      "name": "string",
+                      "types": { "any": [{ "is": false }, { "is": true }] }
+                    }
+                  }
+                },
+                "recording": { "any": ["null", "string"] },
+                "replaces": { "any": ["null", "string"] },
+                "note": "string"
+              }
+            }
+          ]
+        },
+        "sound_check?": { "fields": { "running": { "any": [{ "is": false }, { "is": true }] }, "last": "string" } },
+        "builtin?": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "available": { "any": [{ "is": false }, { "is": true }] },
+                "state": { "any": [{ "is": "off" }, { "is": "starting" }, { "is": "ready" }, { "is": "failed" }] },
+                "model": { "any": ["null", "string"] },
+                "fetching": { "any": ["null", "string"] },
+                "progress": "number",
+                "note": "string",
+                "measured_with": "number",
+                "models": {
+                  "list": {
+                    "fields": {
+                      "key": "string",
+                      "name": "string",
+                      "size_gb": "number",
+                      "memory_gb": "number",
+                      "right": "number",
+                      "asked": "number",
+                      "seconds": "number",
+                      "licence": "string",
+                      "page": "string",
+                      "installed": { "any": [{ "is": false }, { "is": true }] }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "model_test?": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "right": "number",
+                "of": "number",
+                "enough": { "any": [{ "is": false }, { "is": true }] },
+                "error": "string"
+              }
+            }
+          ]
+        },
+        "remote?": {
+          "fields": {
+            "available": { "any": [{ "is": false }, { "is": true }] },
+            "enabled": { "any": [{ "is": false }, { "is": true }] },
+            "running": { "any": [{ "is": false }, { "is": true }] },
+            "url": "string",
+            "code": "string",
+            "pairing_s": "number",
+            "devices": "number"
+          }
+        },
+        "suggestions": {
+          "list": {
+            "fields": {
+              "label": "string",
+              "text": "string",
+              "intent": { "record": "anything" },
+              "needs?": { "any": [{ "is": "route" }, { "is": "destination" }, { "is": "fix" }] },
+              "primary?": { "any": [{ "is": false }, { "is": true }] },
+              "hotkey?": "string"
+            }
+          }
+        }
+      }
+    },
+    "info": {
+      "fields": { "type": { "any": [{ "is": "info" }, { "is": "error" }, { "is": "status" }] }, "text": "string" }
+    },
+    "error": {
+      "fields": { "type": { "any": [{ "is": "info" }, { "is": "error" }, { "is": "status" }] }, "text": "string" }
+    },
+    "status": {
+      "fields": { "type": { "any": [{ "is": "info" }, { "is": "error" }, { "is": "status" }] }, "text": "string" }
+    },
+    "loading": { "fields": { "type": { "is": "loading" }, "percent": "number", "download_mb?": "number" } },
+    "tx": { "fields": { "type": { "is": "tx" }, "on": { "any": [{ "is": false }, { "is": true }] } } },
+    "calling": { "fields": { "type": { "is": "calling" }, "labels": { "list": "string" } } },
+    "pilot": {
+      "fields": {
+        "type": { "is": "pilot" },
+        "text": "string",
+        "source": {
+          "any": [{ "is": "voice" }, { "is": "typed" }, { "is": "clicked" }, { "is": "copilot" }, { "is": "datalink" }]
+        }
+      }
+    },
+    "coach": { "fields": { "type": { "is": "coach" }, "text": "string" } },
+    "phrase": {
+      "fields": {
+        "type": { "is": "phrase" },
+        "said": "string",
+        "text": "string",
+        "intent": { "any": ["null", { "record": "anything" }] },
+        "note": "string"
+      }
+    },
+    "capture": { "fields": { "type": { "is": "capture" }, "active": { "any": [{ "is": false }, { "is": true }] } } },
+    "hotkeys": {
+      "fields": {
+        "type": { "is": "hotkeys" },
+        "keys": {
+          "list": {
+            "fields": {
+              "action": "string",
+              "on": "string",
+              "label": "string",
+              "name": "string",
+              "types": { "any": [{ "is": false }, { "is": true }] }
+            }
+          }
+        },
+        "recording": { "any": ["null", "string"] },
+        "replaces": { "any": ["null", "string"] },
+        "note": "string"
+      }
+    },
+    "hotkey_actions": {
+      "fields": {
+        "type": { "is": "hotkey_actions" },
+        "actions": { "list": { "fields": { "id": "string", "name": "string", "group": "string" } } }
+      }
+    },
+    "log_saved": { "fields": { "type": { "is": "log_saved" }, "path": "string" } },
+    "understood": { "fields": { "type": { "is": "understood" }, "intent": "string" } },
+    "atc": {
+      "fields": {
+        "type": { "is": "atc" },
+        "station": "string",
+        "text": "string",
+        "unprompted": { "any": [{ "is": false }, { "is": true }] },
+        "shown?": "string"
+      }
+    },
+    "silent": { "fields": { "type": { "is": "silent" }, "text?": "string" } },
+    "timings": {
+      "fields": {
+        "type": { "is": "timings" },
+        "listen": "number",
+        "think": "number",
+        "voice": "number",
+        "total": "number",
+        "source?": "string"
+      }
+    },
+    "key_checked": {
+      "fields": {
+        "type": { "is": "key_checked" },
+        "saved": { "any": [{ "is": false }, { "is": true }] },
+        "works": { "any": ["null", { "is": false }, { "is": true }] },
+        "text": "string"
+      }
+    },
+    "xplane_folder": {
+      "fields": { "type": { "is": "xplane_folder" }, "wanted": { "any": [{ "is": false }, { "is": true }] } }
+    },
+    "atis": { "fields": { "type": { "is": "atis" }, "airport": "string", "mhz": "string", "text": "string" } },
+    "chatter": {
+      "fields": {
+        "type": { "is": "chatter" },
+        "station": "string",
+        "callsign": "string",
+        "said": "string",
+        "answered": "string",
+        "real?": { "any": [{ "is": false }, { "is": true }] }
+      }
+    },
+    "flight_review": {
+      "fields": {
+        "type": { "is": "flight_review" },
+        "journal": "string",
+        "started": "string",
+        "origin": "string",
+        "destination": "string",
+        "minutes": "number",
+        "airborne_minutes": "number",
+        "calls": "number",
+        "response?": {
+          "any": [
+            "null",
+            {
+              "fields": {
+                "typical": "number",
+                "slowest": "number",
+                "calls": "number",
+                "spoken": { "any": [{ "is": false }, { "is": true }] }
+              }
+            }
+          ]
+        },
+        "findings": {
+          "list": {
+            "fields": { "time": "string", "kind": "string", "title": "string", "text": "string", "detail": "string" }
+          }
+        },
+        "flights": {
+          "list": {
+            "fields": { "journal": "string", "started": "string", "origin": "string", "destination": "string" }
+          }
+        }
+      }
+    },
+    "flight_shared": { "fields": { "type": { "is": "flight_shared" }, "path": "string", "issue": "string" } },
+    "debrief": {
+      "fields": {
+        "type": { "is": "debrief" },
+        "minutes": "number",
+        "transmissions": "number",
+        "controller_calls": "number",
+        "stations": { "list": "string" },
+        "readbacks": { "fields": { "given": "number", "corrected": "number", "missed": "number" } },
+        "say_again": "number",
+        "findings": {
+          "list": { "fields": { "time": "string", "kind": "string", "text": "string", "said": "string" } }
+        },
+        "score": { "any": ["null", "number"] },
+        "verdict": "string",
+        "notes?": "string",
+        "health": {
+          "list": {
+            "fields": { "time": "string", "kind": "string", "title": "string", "text": "string", "detail": "string" }
+          }
+        }
+      }
+    },
+    "chart": {
+      "fields": {
+        "type": { "is": "chart" },
+        "ident": "string",
+        "name": "string",
+        "runways": {
+          "list": {
+            "fields": {
+              "name": "string",
+              "width": "number",
+              "ends": {
+                "tuple": [{ "tuple": ["string", "number", "number"] }, { "tuple": ["string", "number", "number"] }]
+              }
+            }
+          }
+        },
+        "pavement": { "list": { "list": { "list": "number" } } },
+        "taxiways": { "list": { "fields": { "name": "string", "lines": { "list": "number" } } } },
+        "labels": { "list": { "fields": { "name": "string", "at": { "tuple": ["number", "number"] } } } },
+        "stands": { "list": { "fields": { "name": "string", "at": { "tuple": ["number", "number"] } } } },
+        "bounds": { "tuple": ["number", "number", "number", "number"] }
+      }
+    },
+    "map_tile": {
+      "fields": {
+        "type": { "is": "map_tile" },
+        "lat": "number",
+        "lon": "number",
+        "size": "number",
+        "terrain": { "any": [{ "is": false }, { "is": true }] },
+        "image": { "any": ["null", "string"] },
+        "water": { "any": ["null", { "list": { "list": { "list": "number" } } }, { "is": "sea" }] }
+      }
+    },
+    "map_lines": {
+      "fields": {
+        "type": { "is": "map_lines" },
+        "box": { "tuple": ["number", "number", "number", "number"] },
+        "borders": { "any": ["null", { "list": { "fields": { "name": "string", "points": { "list": "number" } } } }] },
+        "airspace": {
+          "any": [
+            "null",
+            {
+              "list": {
+                "fields": {
+                  "kind": "string",
+                  "name": "string",
+                  "floor_ft": "number",
+                  "ceiling_ft": { "any": ["null", "number"] },
+                  "points": { "list": "number" }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "map_route": {
+      "fields": {
+        "type": { "is": "map_route" },
+        "id": "string",
+        "points": {
+          "list": {
+            "tuple": [
+              "string",
+              "number",
+              "number",
+              {
+                "any": [
+                  { "is": "approach" },
+                  { "is": "route" },
+                  { "is": "airport" },
+                  { "is": "sid" },
+                  { "is": "star" },
+                  { "is": "runway" },
+                  { "is": "start" }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "briefing": {
+      "fields": {
+        "type": { "is": "briefing" },
+        "id": "string",
+        "units": { "any": [{ "is": "" }, { "is": "kg" }, { "is": "lb" }] },
+        "callsign": "string",
+        "route": "string",
+        "origin": {
+          "fields": {
+            "ident?": "string",
+            "name?": "string",
+            "runway?": "string",
+            "elevation_ft?": "number",
+            "transition_altitude_ft?": "number",
+            "transition_level_ft?": "number",
+            "metar?": "string",
+            "taf?": "string"
+          }
+        },
+        "destination": {
+          "fields": {
+            "ident?": "string",
+            "name?": "string",
+            "runway?": "string",
+            "elevation_ft?": "number",
+            "transition_altitude_ft?": "number",
+            "transition_level_ft?": "number",
+            "metar?": "string",
+            "taf?": "string"
+          }
+        },
+        "alternates?": {
+          "list": {
+            "fields": {
+              "distance_nm?": "number",
+              "level_ft?": "number",
+              "time_s?": "number",
+              "fuel?": "number",
+              "route?": "string",
+              "ident?": "string",
+              "name?": "string",
+              "runway?": "string",
+              "elevation_ft?": "number",
+              "transition_altitude_ft?": "number",
+              "transition_level_ft?": "number",
+              "metar?": "string",
+              "taf?": "string"
+            }
+          }
+        },
+        "points?": {
+          "list": {
+            "fields": {
+              "ident": "string",
+              "name?": "string",
+              "via?": "string",
+              "stage?": { "any": [{ "is": "CLB" }, { "is": "CRZ" }, { "is": "DSC" }] },
+              "altitude_ft?": "number",
+              "distance_nm?": "number",
+              "track?": "number",
+              "wind_dir?": "number",
+              "wind_kt?": "number",
+              "time_s?": "number",
+              "fuel?": "number"
+            }
+          }
+        },
+        "times?": {
+          "fields": {
+            "out?": "number",
+            "off?": "number",
+            "on?": "number",
+            "in?": "number",
+            "airborne_s?": "number",
+            "block_s?": "number"
+          }
+        },
+        "fuel?": {
+          "fields": {
+            "taxi?": "number",
+            "trip?": "number",
+            "contingency?": "number",
+            "alternate?": "number",
+            "reserve?": "number",
+            "etops?": "number",
+            "extra?": "number",
+            "ramp?": "number",
+            "takeoff?": "number",
+            "landing?": "number"
+          }
+        },
+        "weights?": {
+          "fields": {
+            "passengers?": "number",
+            "cargo?": "number",
+            "payload?": "number",
+            "zfw?": "number",
+            "tow?": "number",
+            "ldw?": "number",
+            "max_zfw?": "number",
+            "max_tow?": "number",
+            "max_ldw?": "number"
+          }
+        },
+        "cruise?": {
+          "fields": {
+            "steps?": { "list": { "fields": { "from": "string", "level_ft": "number" } } },
+            "level_ft?": "number",
+            "mach?": "number",
+            "tas_kt?": "number",
+            "cost_index?": "number",
+            "wind_component_kt?": "number",
+            "isa_dev_c?": "number",
+            "distance_nm?": "number"
+          }
+        },
+        "aircraft?": { "fields": { "type?": "string", "name?": "string", "registration?": "string" } },
+        "remarks?": "string",
+        "made?": "number",
+        "airac?": "string"
+      }
+    },
+    "charts": {
+      "fields": {
+        "type": { "is": "charts" },
+        "id?": "string",
+        "cycle?": "string",
+        "current?": { "any": [{ "is": false }, { "is": true }] },
+        "sim_cycle?": "string",
+        "airports?": {
+          "list": {
+            "fields": {
+              "ident": "string",
+              "role": "string",
+              "name": "string",
+              "us": { "any": [{ "is": false }, { "is": true }] },
+              "charts": {
+                "list": {
+                  "fields": {
+                    "kind": {
+                      "any": [{ "is": "departure" }, { "is": "approach" }, { "is": "airport" }, { "is": "arrival" }]
+                    },
+                    "name": "string",
+                    "files": { "list": "string" }
+                  }
+                }
+              },
+              "needed": { "list": { "fields": { "chart?": "number", "note?": "string" } } }
+            }
+          }
+        },
+        "error?": "string"
+      }
+    },
+    "chart_page": {
+      "fields": {
+        "type": { "is": "chart_page" },
+        "file": "string",
+        "cycle?": "string",
+        "pdf?": "string",
+        "error?": "string"
+      }
+    },
+    "sound_check": {
+      "fields": {
+        "type": { "is": "sound_check" },
+        "state": { "any": [{ "is": "refused" }, { "is": "running" }, { "is": "question" }, { "is": "done" }] },
+        "step?": "number",
+        "total?": "number",
+        "title?": "string",
+        "text?": "string",
+        "question?": "string",
+        "verdict?": "string",
+        "steps?": {
+          "list": {
+            "fields": {
+              "title": "string",
+              "text": "string",
+              "answer": { "any": ["null", { "is": false }, { "is": true }] },
+              "problems": { "list": "string" }
+            }
+          }
+        }
+      }
+    },
+    "report_saved": { "fields": { "type": { "is": "report_saved" }, "path": "string", "issue": "string" } }
+  },
+  "commands": {
+    "ptt": { "fields": { "cmd": { "is": "ptt" }, "down": { "any": [{ "is": false }, { "is": true }] } } },
+    "say": { "fields": { "cmd": { "is": "say" }, "text": "string" } },
+    "phrase": { "fields": { "cmd": { "is": "phrase" }, "text": "string" } },
+    "click": {
+      "fields": { "cmd": { "is": "click" }, "text": "string", "intent": { "record": "anything" }, "label?": "string" }
+    },
+    "set_key": { "fields": { "cmd": { "is": "set_key" }, "key": "string" } },
+    "xplane_folder": { "fields": { "cmd": { "is": "xplane_folder" }, "path": "string" } },
+    "simbrief": { "fields": { "cmd": { "is": "simbrief" }, "user": "string" } },
+    "plan": {
+      "fields": {
+        "cmd": { "is": "plan" },
+        "destination": "string",
+        "cruise": "string",
+        "route": "string",
+        "callsign?": "string"
+      }
+    },
+    "callsign": { "fields": { "cmd": { "is": "callsign" }, "callsign": "string" } },
+    "rules": { "fields": { "cmd": { "is": "rules" }, "rules": { "any": [{ "is": "IFR" }, { "is": "VFR" }] } } },
+    "clear_plan": { "fields": { "cmd": { "is": "clear_plan" } } },
+    "tune": { "fields": { "cmd": { "is": "tune" }, "mhz": "string", "radio?": { "is": "other" } } },
+    "settings": { "fields": { "cmd": { "is": "settings" }, "changes": { "record": { "record": "anything" } } } },
+    "capture_ptt": { "fields": { "cmd": { "is": "capture_ptt" } } },
+    "record_hotkey": { "fields": { "cmd": { "is": "record_hotkey" }, "action": "string", "replaces?": "string" } },
+    "cancel_hotkey": { "fields": { "cmd": { "is": "cancel_hotkey" } } },
+    "remove_hotkey": { "fields": { "cmd": { "is": "remove_hotkey" }, "on": "string" } },
+    "hotkey_actions": { "fields": { "cmd": { "is": "hotkey_actions" } } },
+    "typing": { "fields": { "cmd": { "is": "typing" }, "on": { "any": [{ "is": false }, { "is": true }] } } },
+    "clear_joystick": { "fields": { "cmd": { "is": "clear_joystick" } } },
+    "explain": { "fields": { "cmd": { "is": "explain" } } },
+    "what_next": { "fields": { "cmd": { "is": "what_next" } } },
+    "save_log": { "fields": { "cmd": { "is": "save_log" } } },
+    "reset_cost": { "fields": { "cmd": { "is": "reset_cost" } } },
+    "debrief": { "fields": { "cmd": { "is": "debrief" } } },
+    "review_flight": { "fields": { "cmd": { "is": "review_flight" }, "journal?": "string" } },
+    "share_flight": { "fields": { "cmd": { "is": "share_flight" }, "journal?": "string" } },
+    "new_flight": { "fields": { "cmd": { "is": "new_flight" } } },
+    "chart": { "fields": { "cmd": { "is": "chart" }, "ident": "string" } },
+    "map_tiles": {
+      "fields": {
+        "cmd": { "is": "map_tiles" },
+        "tiles": { "list": { "tuple": ["number", "number"] } },
+        "size": "number",
+        "terrain": { "any": [{ "is": false }, { "is": true }] },
+        "water": { "any": [{ "is": false }, { "is": true }] }
+      }
+    },
+    "map_lines": {
+      "fields": {
+        "cmd": { "is": "map_lines" },
+        "box": { "tuple": ["number", "number", "number", "number"] },
+        "borders": { "any": [{ "is": false }, { "is": true }] },
+        "airspace": { "any": [{ "is": false }, { "is": true }] }
+      }
+    },
+    "map_route": { "fields": { "cmd": { "is": "map_route" } } },
+    "briefing": { "fields": { "cmd": { "is": "briefing" } } },
+    "charts": { "fields": { "cmd": { "is": "charts" } } },
+    "chart_page": { "fields": { "cmd": { "is": "chart_page" }, "ident": "string", "file": "string" } },
+    "lead_aircraft": {
+      "fields": {
+        "cmd": { "is": "lead_aircraft" },
+        "aircraft": { "any": [{ "is": "zibo" }, { "is": "toliss" }] },
+        "on": { "any": [{ "is": false }, { "is": true }] }
+      }
+    },
+    "sound_check": { "fields": { "cmd": { "is": "sound_check" } } },
+    "builtin": {
+      "fields": {
+        "cmd": { "is": "builtin" },
+        "do": { "any": [{ "is": "use" }, { "is": "cancel" }, { "is": "remove" }] },
+        "model": "string"
+      }
+    },
+    "sound_check_answer": {
+      "fields": { "cmd": { "is": "sound_check_answer" }, "heard": { "any": ["null", { "is": false }, { "is": true }] } }
+    },
+    "report": { "fields": { "cmd": { "is": "report" }, "hide": { "any": [{ "is": false }, { "is": true }] } } },
+    "pair_device": { "fields": { "cmd": { "is": "pair_device" } } },
+    "forget_devices": { "fields": { "cmd": { "is": "forget_devices" } } }
+  }
+}

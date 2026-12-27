@@ -113,7 +113,7 @@ def situation(engine: Engine, station: AnyStation, issue: Issue | None, raw: Sim
         "flight": engine.summary(),
         "plan": plan,
         "on_ground": bool(raw.get("on_ground", True)),
-        "altitude_ft": round(raw.get("elevation_m", 0.0) / 0.3048, -1),
+        "altitude_ft": round((raw.get("elevation_m") or 0.0) / 0.3048, -1),
         "open_question": question.text if question else None,
         "calls_that_fit": calls,
     }

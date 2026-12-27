@@ -34,7 +34,7 @@ class JoystickButtons(threading.Thread):
         self.on_change = on_change
         self.device, self.button = device, button
         self._halt = threading.Event()
-        self._capture = None  # callback(device name, button) for the next press
+        self._capture: Callable[[str, int], None] | None = None  # callback(device name, button) for the next press
         self._lock = threading.Lock()
         self._looked = False
         self.names: list[str] = []
@@ -51,7 +51,7 @@ class JoystickButtons(threading.Thread):
         """Call `on_button(device, number)` when one of `buttons()` is pressed, beside the bound one."""
         self._on_button, self._buttons = on_button, buttons
 
-    def capture(self, callback: Callable) -> None:
+    def capture(self, callback: Callable[[str, int], None]) -> None:
         """Report the next button pressed on any joystick, once."""
         with self._lock:
             self._capture = callback

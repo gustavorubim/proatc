@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react'
+import { type SubmitEvent, useState } from 'react'
 
 /** The start waits for this: X-Plane was not where its installer said. */
 export function FolderDialog({
@@ -13,7 +13,7 @@ export function FolderDialog({
   onFolder: (path: string) => void
 }) {
   const [path, setPath] = useState('')
-  const submit = (event: FormEvent): void => {
+  const submit = (event: SubmitEvent): void => {
     event.preventDefault()
     if (path.trim()) onFolder(path.trim())
   }

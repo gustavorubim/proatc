@@ -21,6 +21,8 @@ from .navdata import bearing, distance_nm
 from .procedures import choose_sid, choose_star, route_fixes
 
 if TYPE_CHECKING:
+    from typing import Any
+
     from .engine import Engine
     from .navdata import Airport
     from .restrictions import LegGap
@@ -56,6 +58,7 @@ def _sid(engine: Engine, origin: Airport | None, fixes: list[str]) -> list:
         return list(flight.sid_fixes)
     if origin is None:
         return []
+    assert plan is not None, "route_points begins with a plan"
     runway = engine._planned_runway(origin, "departure")
     sid = choose_sid(engine.procedures(origin.ident), runway, plan.route, plan.sid)
     return restrictions.named_path(engine, sid, "SID", origin, runway or NO_RUNWAY, fixes) if sid else []
@@ -66,6 +69,7 @@ def _star(engine: Engine, destination: Airport, fixes: list[str]) -> list:
     flight, plan = engine.flight, engine.flight.plan
     if flight.constraints is not None:  # looked up already (ifr._star)
         return list(flight.star_fixes)
+    assert plan is not None, "route_points begins with a plan"
     star = choose_star(engine.procedures(destination.ident), plan.route, plan.star)
     return restrictions.named_path(engine, star, "STAR", destination, plan.arrival_runway, fixes) if star else []
 
@@ -125,7 +129,7 @@ def route_id(points: list[Point]) -> str:
     return hashlib.sha256(json.dumps(points).encode()).hexdigest()[:12]
 
 
-def _leg(points: list[Point], lat: float, lon: float, last: int | None, heading: float | None = None) -> LegGap:
+def _leg(points: list[Point], lat: float, lon: float, last: int | None, heading: float | None = None) -> LegGap | None:
     """The leg the aircraft is flying. From the one it was last on, the legs are taken in order: the next one once
     the aircraft is abeam the end of this one, or nearer to the next (a turn begun before the waypoint), so that a
     route that turns back over itself is followed out and then back. The nearest leg of all is taken instead when
@@ -205,7 +209,7 @@ class RouteMap:
         points = self.points
         if not points:
             return None
-        view = {"id": self.id, "next": None, "to": "", "to_next_nm": None, "off_nm": None, "side": "", "note": ""}
+        view: dict[str, Any] = {"id": self.id, "next": None, "to": "", "to_next_nm": None, "off_nm": None, "side": "", "note": ""}
         if "lat" not in raw:
             return view
         lat, lon = raw["lat"], raw["lon"]

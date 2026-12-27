@@ -79,8 +79,8 @@ def run_sweep(db: AirportDB, sweep: Sweep, workers: int, progress: Any = None) -
         kinds: dict[str, set[str]] = {f"{origin}-{destination}": set() for origin, destination in pairs}
         for name, _, what in report.failures:
             kinds[name].add(what.split(":")[0] if ": " in what.splitlines()[0] else "exception")
-        records = [{"flight": name, "problems": sorted(found)} for name, found in kinds.items()]
-        return report.summary().replace(" airports,", " flights,", 1), records, report.seconds
+        climbed = [{"flight": name, "problems": sorted(found)} for name, found in kinds.items()]
+        return report.summary().replace(" airports,", " flights,", 1), climbed, report.seconds
     if sweep.alone is not None:
         shared_data(db)  # the centres: which airports lie under one
         pairs = pick_alone(db, sweep.flights)
@@ -127,7 +127,7 @@ def run(db: AirportDB, out: str | Path, against: str | Path | None = None, worke
         text, records, seconds = run_sweep(db, sweep, workers, progress=lambda line, name=sweep.name: say(f"{name}: {line}"))
         (out / f"{sweep.name}.txt").write_text(text + "\n", encoding="utf-8")
         flown.dump(records, out / f"{sweep.name}.jsonl")
-        row = {"sweep": sweep.name, "flights": len(records), "problems": sum(1 for record in records if record["problems"]),
+        row: dict[str, Any] = {"sweep": sweep.name, "flights": len(records), "problems": sum(1 for record in records if record["problems"]),
                "seconds": round(seconds)}  # fmt: skip
         before = earlier / f"{sweep.name}.jsonl" if earlier else None
         if before is not None and before.exists():

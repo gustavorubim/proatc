@@ -161,7 +161,7 @@ class Config:
 
 
 # What the app's settings screen may change, and what each value must look like.
-EDITABLE: dict[str, dict[str, object]] = {
+EDITABLE: dict[str, dict[str, Any]] = {
     "audio": {
         "input_name": (str, type(None)),
         "output_name": (str, type(None)),
@@ -374,6 +374,7 @@ def settings_copy_path() -> Path:
 def _parsed(path: Path) -> dict:
     """The settings in a file. Raises FileNotFoundError, another OSError when it cannot be read, ValueError when
     what is in it is not settings."""
+    found: Any = None
     for left in range(BUSY_TRIES - 1, -1, -1):
         try:
             found = json.loads(path.read_text(encoding="utf-8"))

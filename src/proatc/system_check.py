@@ -18,7 +18,7 @@ import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 # IOHIDCheckAccess (IOKit, macOS 10.15 and newer): may this program listen to keyboard events?
 IOKIT = "/System/Library/Frameworks/IOKit.framework/IOKit"
@@ -54,13 +54,13 @@ def input_monitoring() -> str:
     return ACCESS.get(int(check(LISTEN_EVENT)), "unknown")
 
 
-def on_wayland(env: dict | None = None) -> bool:
+def on_wayland(env: Mapping[str, str] | None = None) -> bool:
     env = os.environ if env is None else env
     return env.get("XDG_SESSION_TYPE", "").lower() == "wayland" or bool(env.get("WAYLAND_DISPLAY"))
 
 
 def keyboard(
-    listening: bool | None, system: str | None = None, env: dict | None = None, access: Callable = input_monitoring
+    listening: bool | None, system: str | None = None, env: Mapping[str, str] | None = None, access: Callable = input_monitoring
 ) -> dict:
     """Whether the push-to-talk key can be heard while X-Plane has the focus.
 

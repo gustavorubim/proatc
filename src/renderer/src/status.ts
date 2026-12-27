@@ -37,7 +37,7 @@ export function xplaneLight(engine: EngineState | null): Light {
   }
   const problem = link?.problem
   return problem
-    ? { ok: false, label: PROBLEM_LABEL[problem.kind] ?? PROBLEM_LABEL.other, detail: problem.text }
+    ? { ok: false, label: PROBLEM_LABEL[problem.kind], detail: problem.text }
     : { ok: false, label: 'X-Plane not connected' }
 }
 

@@ -139,7 +139,7 @@ def read(data: dict | list | None) -> dict | None:
     aircraft, params = _dict(data.get("aircraft")), _dict(data.get("params"))
     points = [_point(_dict(fix)) for fix in _list(_dict(data.get("navlog")).get("fix"))[:MAX_POINTS]]
     units = _text(params.get("units"), 4).lower()
-    parts = {
+    parts: dict[str, dict[str, Any]] = {
         "times": {
             **{name: _time(times.get(f"est_{name}")) for name in ("out", "off", "on", "in")},
             "airborne_s": _duration(times.get("est_time_enroute")),

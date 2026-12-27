@@ -28,7 +28,7 @@ from . import phraseology as say
 from . import vfr
 from .answers import acceptable_runway
 from .atis import wind_on_runway
-from .flights import CRUISE_STEP_S, GateToGate, _moved, _runway_course
+from .flights import CRUISE_STEP_S, GateToGate, _known, _moved, _runway_course
 from .intents import Intent
 from .navdata import bearing, distance_nm
 from .radio import current_station
@@ -100,7 +100,7 @@ class UnusualPilot(GateToGate):
         self.check_in = False  # sent to a controller it has talked to before: the pilot checks in there again
         self.waiting_since: float | None = None  # since when the pilot has had nothing to go by
         self.wind_turned = False
-        self.unheard = None  # an instruction decided and not yet said
+        self.unheard: tuple[str, Reply] | None = None  # (station, reply): an instruction decided and not yet said
         self.in_emergency = False
         self.code_before: str | None = None
         self.round_again = False
@@ -118,6 +118,7 @@ class UnusualPilot(GateToGate):
         """A SID that leaves toward the destination, filed with the waypoint it ends at: what a change of runway
         changes with it."""
         plan, navfix = self.engine.flight.plan, self.engine.navfix
+        assert plan is not None, "every simulated flight files one"
         onward = bearing(self.origin.lat, self.origin.lon, self.destination.lat, self.destination.lon)
         sids = self.engine.procedures(self.origin.ident).sids
         # Where a departure with restrictions on the way also ends: this pilot flies straight to where it is going, and
@@ -159,20 +160,21 @@ class UnusualPilot(GateToGate):
         if issue is None or not self.wind_turned or station.airport.ident != self.origin.ident:
             return issue
         # From behind on the runway the flight was given: a wind that makes another one the right one.
-        course = _runway_course(self.origin, self.given_runway)
+        assert self.given_runway is not None, "the wind turns only once a runway is given"
+        course = self._course(self.origin, self.given_runway)
         return replace(issue, letter="M", weather=replace(issue.weather, wind_dir_true=(course + 180) % 360, wind_kt=TURNED_KT))
 
-    def _raw(self) -> dict:
+    def _raw(self) -> SimState:
         raw = super()._raw()
         runway = self.landing_runway or self.approach_runway
         if self.blocked and runway and not self.plane.on_ground:
-            threshold, course = self.engine._threshold(self.destination, runway), _runway_course(self.destination, runway)
+            threshold, course = self.engine._threshold(self.destination, runway), self._course(self.destination, runway)
             length = next(rw.length_m for rw in self.destination.runways if runway in (rw.end1, rw.end2)) / 1852
             lat, lon = _moved(*threshold, course, min(0.3, length / 2))
-            raw.update(
-                tcas_lat=[raw["lat"], lat], tcas_lon=[raw["lon"], lon], tcas_ele_m=[raw["elevation_m"], self.destination.elev_ft * 0.3048],
-                tcas_heading=[raw["heading_true"], course], tcas_vs_fpm=[raw["vs_fpm"], 0.0], tcas_on_ground=[raw["on_ground"], 1],
-            )  # fmt: skip
+            raw["tcas_lat"], raw["tcas_lon"] = [raw["lat"], lat], [raw["lon"], lon]
+            raw["tcas_ele_m"] = [raw["elevation_m"], self.destination.elev_ft * 0.3048]
+            raw["tcas_heading"], raw["tcas_vs_fpm"] = [raw["heading_true"], course], [raw["vs_fpm"], 0.0]
+            raw["tcas_on_ground"] = [raw["on_ground"], 1]
         return raw
 
     def _step_seconds(self) -> float:
@@ -275,7 +277,7 @@ class UnusualPilot(GateToGate):
             if runways and flight.runway not in runways:
                 self.problem("a departure that does not leave from the runway", f"{flight.sid}, runway {flight.runway}: {text}")
 
-    def _check_tailwind(self, station: Any, issue: Issue | None, text: str) -> None:
+    def _check_tailwind(self, station: Any, issue: Issue, text: str) -> None:
         ends = {end: course for runway in self.origin.runways for end, course in runway.ends()}
         named = next(
             (end for end in sorted(ends, key=lambda e: -len(say.runway(e))) if f"runway {say.runway(end)}" in text), None
@@ -331,7 +333,7 @@ class UnusualPilot(GateToGate):
             end for runway in self.origin.runways for end in (runway.end1, runway.end2) if given not in (runway.end1, runway.end2)
         ]
         closed = self.engine.closed_runways(self.origin)
-        raw = {"aircraft_type": self.aircraft}
+        raw: SimState = {"aircraft_type": self.aircraft}
         fits = [
             e for e in ends if e not in closed and not acceptable_runway(self.origin, e, issue.weather if issue else None, raw)
         ]
@@ -362,7 +364,8 @@ class UnusualPilot(GateToGate):
 
     def _fly_in_the_air(self) -> None:
         back_on_final = self.lateral[0] == "final"
-        if self.round_again and self.around and (back_on_final or self.plane.feet > self.cleared - 200):
+        at_its_level = self.cleared is not None and self.plane.feet > self.cleared - 200
+        if self.round_again and self.around and (back_on_final or at_its_level):
             # Nobody to vector it: at its level, the pilot flies the approach again as it flew the first.
             self.round_again, self.around = False, False
             self.landing_runway = self.engine.flight.runway
@@ -438,7 +441,10 @@ class UnusualPilot(GateToGate):
         airport = self.db.airport(offered) if offered else None
         tower = self.db.station_of(airport, "tower") if airport else None
         if (
-            tower is None or vfr.service(tower) is not None or airport.ident in (self.origin.ident, self.destination.ident)
+            airport is None
+            or tower is None
+            or vfr.service(tower) is not None
+            or airport.ident in (self.origin.ident, self.destination.ident)
         ):  # no controller there
             return None
         self._diverts_to(airport)
@@ -447,9 +453,11 @@ class UnusualPilot(GateToGate):
     def _waypoint_ahead(self) -> tuple[str, float, float] | None:
         """A waypoint ahead, to one side of the way there: a name only one place near here has."""
         plane, navfix = self.plane, self.engine.navfix
+        if not navfix:
+            return None
         onward = bearing(plane.lat, plane.lon, self.destination.lat, self.destination.lon)
         found = []
-        for name, places in navfix.fixes.items() if navfix else ():
+        for name, places in navfix.fixes.items():
             if not (len(name) == 5 and name.isalpha()):
                 continue
             for lat, lon in places:
@@ -484,7 +492,7 @@ class UnusualPilot(GateToGate):
                 continue
             if not by_name and not (len(ident) == 4 and ident.isalpha()):
                 continue  # no code a pilot could say
-            airport = self.db.airport(ident)
+            airport = _known(self.db, ident)
             tower = self.db.station_of(airport, "tower")
             if tower is None or vfr.service(tower) is not None or max(rw.length_m for rw in airport.runways) < 1800:
                 continue
@@ -498,6 +506,7 @@ class UnusualPilot(GateToGate):
         """Another airport to fly to, and nothing left of the way to the first."""
         # The alternate filed is another airport again: the one asked for is the one to be cleared to.
         plan = self.engine.flight.plan
+        assert plan is not None, "every simulated flight files one"
         self.engine.flight.plan = replace(plan, alternate=self.origin.ident)
         self.destination, self.diverted_at = airport, self.t
         self._forget_the_approach()

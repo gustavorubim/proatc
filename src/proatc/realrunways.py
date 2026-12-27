@@ -32,8 +32,8 @@ from .vectors import locate
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from .datalink import Aircraft
     from .partyline import _Craft
+    from .realtraffic import Aircraft
 
 WINDOW_S = 3600.0  # what was seen longer ago than this is forgotten
 SURE = 2  # aircraft: this many say what the airport is doing, whatever the wind
@@ -149,9 +149,9 @@ def read(airport: Airport, seen: dict[tuple[str, str, str], float], now: float) 
                 by_end.setdefault(end, {})[craft] = at
         ends: list[tuple[int, str]] = []
         counted[use] = set()
-        for end, craft in by_end.items():
+        for end, seen_at in by_end.items():
             turned = max(by_end.get(opposite[end], {}).values(), default=-1e18)  # when the other end was last used
-            since = {name for name, at in craft.items() if at > turned}
+            since = {name for name, at in seen_at.items() if at > turned}
             if since:
                 ends.append((len(since), end))
                 counted[use] |= since

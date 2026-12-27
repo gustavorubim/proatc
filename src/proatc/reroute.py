@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from .engine import Engine, Reply
     from .intents import Intent
     from .navdata import Airport
+    from .procedures import Leg, Procedure
     from .simstate import SimState
 
 NEAR_NM = 400  # a waypoint farther from the aircraft than this is another one of the same name, or a misheard one
@@ -30,7 +31,7 @@ ARRIVAL_DETOUR = 1.3  # an arrival is given when the way along it is not longer 
 ARRIVAL_TURN_DEG = 70  # and begins ahead of the aircraft on its way there
 
 
-def _destination(engine: Engine) -> Airport:
+def _destination(engine: Engine) -> Airport | None:
     plan = engine.flight.plan
     return engine.db.airport(plan.destination) if plan and plan.destination else None
 
@@ -38,8 +39,9 @@ def _destination(engine: Engine) -> Airport:
 def take(engine: Engine, points: list[tuple[str, float, float]], keep_arrival: bool) -> None:
     """The flight's route from here on is these waypoints. What was worked out for the old one is forgotten: the
     track that is watched, and the arrival when the route no longer ends where it did."""
-    flight = engine.flight
-    flight.plan = replace(flight.plan, route=[point[0] for point in points], star=flight.plan.star if keep_arrival else None)
+    flight, plan = engine.flight, engine.flight.plan
+    assert plan is not None, "a flight with no plan has no route to change"
+    flight.plan = replace(plan, route=[point[0] for point in points], star=plan.star if keep_arrival else None)
     flight.route_points = list(points)
     flight.on_track.discard("route")
     flight.off_route_called.discard("route")
@@ -54,16 +56,16 @@ def _ahead(engine: Engine, raw: SimState) -> list[tuple[str, float, float]]:
     """The waypoints of the route still in front of the aircraft."""
     from .airways import next_point
 
-    points = [tuple(point[:3]) for point in engine.route()]
+    points = engine.route()
     ahead = next_point(points, raw["lat"], raw["lon"])
-    return points[points.index(tuple(ahead)) :] if ahead is not None and tuple(ahead) in points else []
+    return points[points.index(ahead) :] if ahead is not None and ahead in points else []
 
 
 def _length(track: list[tuple[float, float]]) -> float:
     return sum(distance_nm(*a, *b) for a, b in zip(track, track[1:], strict=False))
 
 
-def _too_far(raw: SimState, points: list, landing: Airport | None) -> bool:
+def _too_far(raw: SimState, points: list[tuple[str, float, float]], landing: Airport | None) -> bool:
     if landing is None:
         return False
     here, end = (raw["lat"], raw["lon"]), (landing.lat, landing.lon)
@@ -120,14 +122,14 @@ def new_route(engine: Engine, intent: Intent, station: AnyStation, raw: SimState
         tokens = tokens[:-1]
     if not tokens:
         return ifr._reply(engine, f"{callsign}, {lead}say the route you request, waypoint by waypoint")
-    points = [tuple(point[:3]) for point in expand(tokens, engine.airways, engine.navfix, (raw["lat"], raw["lon"]))]
+    points = expand(tokens, engine.airways, engine.navfix, (raw["lat"], raw["lon"]))
     placed = {point[0]: point for point in points}
     airways = {token for token in tokens if engine.airways and token in engine.airways}
     unknown = [token for token in tokens if token not in placed and token not in airways]
     if unknown or not points:
         name = _spelled((unknown or tokens)[0])
         return ifr._reply(engine, f"{callsign}, {lead}unable, {name} is not known here, say the route you request again")
-    filed = [tuple(point[:3]) for point in engine.route()]
+    filed = engine.route()
     at = None if to_the_end else next((i for i, point in enumerate(filed) if point[0] == points[-1][0]), None)
     whole = points + (filed[at + 1 :] if at is not None else [])
     if _too_far(raw, whole, landing):
@@ -142,7 +144,9 @@ def new_route(engine: Engine, intent: Intent, station: AnyStation, raw: SimState
     return ifr._reply(engine, f"{callsign}, {lead}cleared to {landing.spoken_name} via {', '.join(names)}, {end}")
 
 
-def _gets_down(feet: float, here: tuple[float, float], at: tuple[float, float], placed: list) -> bool:
+def _gets_down(
+    feet: float, here: tuple[float, float], at: tuple[float, float], placed: list[tuple[Leg, tuple[float, float]]]
+) -> bool:
     """Whether an aircraft at `feet` can be as low as each waypoint of an arrival wants it by the time it is there."""
     miles, last = distance_nm(*here, *at), at
     for leg, where in placed:
@@ -152,7 +156,7 @@ def _gets_down(feet: float, here: tuple[float, float], at: tuple[float, float], 
     return True
 
 
-def way_in(engine: Engine, raw: SimState, target: Airport) -> tuple | None:
+def way_in(engine: Engine, raw: SimState, target: Airport) -> tuple[Procedure, tuple[str, float, float]] | None:
     """(arrival, its first waypoint as (name, lat, lon)) for a flight diverting to `target`: the one that begins ahead
     and costs the fewest miles. None for an airport too near, or one no arrival leads to from here."""
     if not engine.navfix or "lat" not in raw:
@@ -161,7 +165,7 @@ def way_in(engine: Engine, raw: SimState, target: Airport) -> tuple | None:
     straight = distance_nm(*here, *there)
     if straight < ARRIVAL_FROM_NM:
         return None
-    best = None
+    best: tuple[tuple[float, str, str], Procedure, tuple[str, float, float]] | None = None
     for star in engine.procedures(target.ident).stars.values():
         for name in star.start_fixes():
             at = engine.navfix.position(name, *there, 300)
@@ -171,7 +175,7 @@ def way_in(engine: Engine, raw: SimState, target: Airport) -> tuple | None:
                 continue
             chain = [leg for leg in star.chain("STAR", None, [name]) if leg.fix]
             placed = [(leg, where) for leg in chain if (where := engine.navfix.position(leg.fix, *there, 300))]
-            if not _gets_down(raw.get("elevation_m", 0.0) / 0.3048, here, at, placed):
+            if not _gets_down((raw.get("elevation_m") or 0.0) / 0.3048, here, at, placed):
                 continue
             length = _length([here, at, *[where for _, where in placed], there])
             if length <= straight * ARRIVAL_DETOUR and (best is None or (length, star.name, name) < best[0]):

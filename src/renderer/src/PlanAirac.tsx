@@ -10,14 +10,14 @@ export function planAirac(
 ): { cycle: string; differs: boolean; hint: string; warning: string } | null {
   const cycle = engine?.plan?.airac
   if (!cycle) return null
-  const sim = engine?.navdata?.cycle ?? ''
+  const sim = engine.navdata?.cycle ?? ''
   const differs = sim !== '' && sim !== cycle
   const hint = differs
     ? `The sim's navigation data is AIRAC ${sim}`
     : sim
       ? "The sim's navigation data is from the same cycle"
       : 'The navigation data cycle this plan was made on'
-  return { cycle, differs, hint, warning: engine?.navdata?.warning ?? '' }
+  return { cycle, differs, hint, warning: engine.navdata?.warning ?? '' }
 }
 
 /** A line of its own under the route: the card is too narrow for one more chip beside the cruise level. */

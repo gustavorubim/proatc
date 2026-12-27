@@ -1,7 +1,7 @@
 // The radio bar: the frequency, the last thing said, and a button for each call, in a window of its own above the
 // sim. Everything else is in the full window.
 
-import { type FormEvent, useEffect, useState } from 'react'
+import { type SubmitEvent, useEffect, useState } from 'react'
 import type { Command, Suggestion } from '../../shared/protocol'
 import { barText } from './bar'
 import { keyFor, shortKey } from './hotkeys'
@@ -46,7 +46,7 @@ export function RadioBar({ store, send, viewKey, onFull, onExit, onKeyboard }: R
     if (suggestion.needs) ask(suggestion)
     else send({ cmd: 'click', text: suggestion.text, intent: suggestion.intent, label: suggestion.label })
   }
-  const submit = (event: FormEvent): void => {
+  const submit = (event: SubmitEvent): void => {
     event.preventDefault()
     if (!asking || !destination.trim()) return
     send({ cmd: 'click', ...filled(asking, destination), label: asking.label })
@@ -118,7 +118,7 @@ export function RadioBar({ store, send, viewKey, onFull, onExit, onKeyboard }: R
               Add OpenRouter key
             </button>
           )}
-          {next && engine?.status.can_tune && (
+          {next && engine.status.can_tune && (
             <button
               className="call tune"
               title="Tune the frequency you were just given on your COM radio"

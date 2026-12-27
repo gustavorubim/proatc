@@ -23,6 +23,11 @@ from .config import PROJECT_DIR
 if TYPE_CHECKING:
     from typing import Any
 
+    from .centers import CenterIndex
+    from .metar import MetarStore
+
+    type _Rows = tuple[tuple[Any, ...], tuple[tuple[Any, ...], ...], tuple[tuple[Any, ...], ...]]  # airport, runways, freqs
+
 DB_PATH = PROJECT_DIR / "data" / "airports-v4.sqlite"  # bump the name when the schema changes
 SCENERY_LIST = Path("Custom Scenery/scenery_packs.ini")
 APT_RELATIVE = Path("Global Scenery/Global Airports/Earth nav data/apt.dat")
@@ -64,7 +69,6 @@ STATION_WORD = {
 FREQ_TOLERANCE_KHZ = 5
 AREA_DEG = 0.5  # the squares `AirportDB.station` reads a frequency's stations for, once each
 AREAS_KEPT = 4096
-_MISSING = object()
 AIRBAND_KHZ = (118000, 136990)  # 118.000 to 136.975, and 136.990, the name of its last 8.33 kHz channel
 GROUND_SIDE = ("delivery", "ground", "tower")  # who an aircraft on the ground talks to
 INFORMATION_LABEL = re.compile(r"\bAFIS\b|\bInfo(rmation)?\b|\bRadio\b|\bFISO?\b", re.I)  # information, not control
@@ -249,13 +253,18 @@ def wrap_lon(lon: float) -> float:
     return (lon + 180.0) % 360.0 - 180.0
 
 
+def between(lat1: float, lon1: float, lat2: float, lon2: float, part: float = 0.5) -> tuple[float, float]:
+    """The point this part of the way from the first to the second."""
+    return lat1 + (lat2 - lat1) * part, wrap_lon(lon1 + wrap_lon(lon2 - lon1) * part)
+
+
 def lon_bands(lon: float, half_width: float) -> tuple[tuple[float, float], tuple[float, float]]:
     """The longitudes within `half_width` of `lon`, as two ranges (the same one twice unless the date line
     cuts it): a box that runs past 180 goes on from -180, and one past -180 from 180."""
     lon = wrap_lon(lon)
     if half_width >= 180:
         return (-180.0, 180.0), (-180.0, 180.0)
-    west, east = lon - half_width, lon + half_width
+    west, east = lon - half_width, lon + half_width  # allowed(longitude): put right just below
     if west < -180:
         return (west + 360.0, 180.0), (-180.0, east)
     if east > 180:
@@ -494,9 +503,9 @@ class AirportDB:
         # without an ident among them.
         self.path = db_path  # the index file: another process opens its own `AirportDB` on it
         self._local = threading.local()
-        self.centers = None  # centers.CenterIndex, set by the session: en-route stations on the radio
-        self.metars = None  # metar.MetarStore, set by the session: reported weather for any airport
-        self._airports: dict[str, tuple | None] = {}  # ident -> its rows (`_airport_rows`)
+        self.centers: CenterIndex | None = None  # set by the session: en-route stations on the radio
+        self.metars: MetarStore | None = None  # set by the session: reported weather for any airport
+        self._airports: dict[str, _Rows | None] = {}  # ident -> its rows (`_airport_rows`)
         self._on_khz: dict[tuple[int, float, float], list[tuple]] = {}  # (kHz, area) -> rows (`_freq_rows`)
 
     @property
@@ -533,19 +542,25 @@ class AirportDB:
         rows = self._airport_rows(ident.upper())
         if rows is None:
             return None
-        row, runways, freqs = rows
+        (code, name, lat, lon, elev_ft, offset, length, us), runways, freqs = rows
         # A new object each time, as before the rows were kept: a caller may change its copy.
-        airport = Airport(*row[:5], offset=row[5], length=row[6], us=bool(row[7]))
+        airport = Airport(code, name, lat, lon, elev_ft, offset=offset, length=length, us=bool(us))
         airport.runways = [Runway(*r) for r in runways]
         airport.freqs = [Freq(*f) for f in freqs]
         return airport
 
-    def _airport_rows(self, ident: str) -> tuple[tuple, tuple, tuple] | None:
+    def _indexed(self, ident: str) -> Airport:
+        """The airport of a row of the index: it is there."""
+        airport = self.airport(ident)
+        assert airport is not None, "the ident was read from this index"
+        return airport
+
+    def _airport_rows(self, ident: str) -> _Rows | None:
         """An airport's rows in the index, read once: the index does not change while it is open, and the same few
         airports are looked up many times a second (the radio, the ATIS, the engine)."""
-        found = self._airports.get(ident, _MISSING)
-        if found is not _MISSING:
-            return found
+        if ident in self._airports:
+            return self._airports[ident]
+        found: _Rows | None = None
         row = self.db.execute(
             "SELECT ident, name, lat, lon, elev_ft, offset, length, us FROM airports WHERE ident = ?", (ident,)
         ).fetchone()
@@ -557,8 +572,6 @@ class AirportDB:
             found = (row, runways, freqs)
             if row[7]:
                 countries.note(row[0])
-        else:
-            found = None
         self._airports[ident] = found
         return found
 
@@ -622,9 +635,11 @@ class AirportDB:
             (lat - dlat, lat + dlat, *west_side, *east_side),
         ).fetchall()
         ranked = sorted((distance_nm(lat, lon, a_lat, a_lon), ident) for ident, a_lat, a_lon in rows)
-        return [(dist, self.airport(ident)) for dist, ident in ranked[:limit] if dist <= radius_nm]
+        return [(dist, self._indexed(ident)) for dist, ident in ranked[:limit] if dist <= radius_nm]
 
-    def with_runway(self, lat: float, lon: float, radius_nm: float, length_m: float, limit: int = 12) -> list:
+    def with_runway(
+        self, lat: float, lon: float, radius_nm: float, length_m: float, limit: int = 12
+    ) -> list[tuple[float, Airport]]:
         """(miles, airport) of the nearest airports with a paved runway at least this long, nearest first. One marked
         closed in the scenery ("[X] Old Field"), and a heliport or a seaplane base ("[H]", "[S]"), is not one of them."""
         from .atis import SOFT_SURFACES
@@ -638,7 +653,7 @@ class AirportDB:
             (lat - dlat, lat + dlat, *west_side, *east_side, length_m),
         ).fetchall()
         ranked = sorted((distance_nm(lat, lon, *at), ident) for ident, name, *at in rows if not name.startswith("["))
-        return [(miles, self.airport(ident)) for miles, ident in ranked[:limit] if miles <= radius_nm]
+        return [(miles, self._indexed(ident)) for miles, ident in ranked[:limit] if miles <= radius_nm]
 
     def _near_on(self, khz: int, lat: float, lon: float) -> list[tuple]:
         """(ident, lat, lon, kHz, kind, label, elevation) of the airports listing this frequency within a degree or so
@@ -704,4 +719,4 @@ class AirportDB:
         )
         _HELD[khz] = (best[1], best[3])
         dist, ident, f_khz, kind, label = best
-        return Station(self.airport(ident), kind, f_khz, label, dist)
+        return Station(self._indexed(ident), kind, f_khz, label, dist)

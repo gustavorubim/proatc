@@ -49,13 +49,13 @@ def _wait_for(pid: int) -> bool:
         return True
     import ctypes
 
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]  # Windows only
     kernel.OpenProcess.restype = ctypes.c_void_p
     kernel.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
     kernel.WaitForSingleObject.restype = ctypes.c_uint32
     handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE: to wait on it, nothing more
     if not handle:
-        return ctypes.get_last_error() == 87  # ERROR_INVALID_PARAMETER: no such process, it has ended already
+        return ctypes.get_last_error() == 87  # type: ignore[attr-defined]  # ERROR_INVALID_PARAMETER: no such process, it has ended already
     return kernel.WaitForSingleObject(handle, 0xFFFFFFFF) == 0
 
 

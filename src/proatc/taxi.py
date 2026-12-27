@@ -7,7 +7,7 @@ import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from .navdata import bearing, distance_nm, latlon
+from .navdata import bearing, distance_nm, latlon, wrap_lon
 
 if TYPE_CHECKING:
     from typing import Any
@@ -275,7 +275,7 @@ def _start_node(net: TaxiNetwork, lat: float, lon: float) -> int | None:
     return nearest
 
 
-def _centreline(net: TaxiNetwork, name: str | None) -> tuple:
+def _centreline(net: TaxiNetwork, name: str | None) -> tuple[tuple[float, float], tuple[float, float]] | None:
     """The two runway nodes farthest apart: the runway's centreline as the taxi network draws it."""
     points = [net.nodes[n] for n in net.runway_nodes.get(name, ())] if name else []
     if len(points) < 2:
@@ -283,12 +283,12 @@ def _centreline(net: TaxiNetwork, name: str | None) -> tuple:
     return max(((a, b) for a in points for b in points), key=lambda pair: distance_nm(*pair[0], *pair[1]))
 
 
-def _side_m(line: tuple, point: tuple[float, float]) -> float:
+def _side_m(line: tuple[tuple[float, float], tuple[float, float]], point: tuple[float, float]) -> float:
     """Signed distance of `point` from the centreline, in metres: positive on one side, negative on the other."""
     (lat1, lon1), (lat2, lon2) = line
     scale = math.cos(math.radians(lat1))
-    ax, ay = (lon2 - lon1) * scale, lat2 - lat1
-    bx, by = (point[1] - lon1) * scale, point[0] - lat1
+    ax, ay = wrap_lon(lon2 - lon1) * scale, lat2 - lat1
+    bx, by = wrap_lon(point[1] - lon1) * scale, point[0] - lat1
     length = math.hypot(ax, ay) or 1e-12
     return (ax * by - ay * bx) / length * 60 * 1852
 

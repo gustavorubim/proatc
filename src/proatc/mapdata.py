@@ -27,8 +27,10 @@ from .airspace import FOLDERS, POINT, AirspaceIndex
 from .terrain import SIZES, Terrain, tile_folder, tile_name
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
     from typing import Any
+
+    from .airspace import Airspace
 
 WATER = Path("Resources") / "map data" / "water"
 OUTLINED = ("B", "C", "D", "CTR")  # the airspace drawn
@@ -96,9 +98,11 @@ class Border:
         self.box = (min(lats), max(lats), min(lons), max(lons))
 
 
-def parse_borders(lines: list) -> list[Border]:
+def parse_borders(lines: Iterable[str]) -> list[Border]:
     found: list[Border] = []
-    kind, name, points = None, "", []
+    kind: str | None = None
+    name = ""
+    points: list[tuple[float, float]] = []
 
     def finish() -> None:
         if kind == "BRDR" and len(points) >= 2:
@@ -128,7 +132,8 @@ def parse_borders(lines: list) -> list[Border]:
 def stretches(points: list[tuple[float, float]], south: float, north: float, west: float, east: float) -> list[list]:
     """The parts of a line that reach into a box, each from the point before it comes in to the one after it
     leaves: a border is thousands of miles long, and the map shows a few hundred."""
-    runs, run = [], []
+    runs: list[list] = []
+    run: list[tuple[float, float]] = []
     for a, b in zip(points, points[1:], strict=False):
         if min(a[0], b[0]) <= north and max(a[0], b[0]) >= south and min(a[1], b[1]) <= east and max(a[1], b[1]) >= west:
             if not run:
@@ -167,6 +172,7 @@ class MapData:
         """Which layers this X-Plane can supply: the map offers only those."""
         if self._has is None:
             root = self.root
+            assert self.terrain is not None, "made with the data (__post_init__)"
             self._has = {
                 "terrain": bool(self.terrain.folders()),
                 "water": bool(root and (root / WATER).is_dir()),
@@ -196,6 +202,7 @@ class MapData:
                         "water": None}  # fmt: skip
         polygons = self.water(lat, lon) if -90 <= lat < 90 and -180 <= lon < 180 else []
         if terrain:
+            assert self.terrain is not None, "made with the data (__post_init__)"
             picture = self.terrain.picture(lat, lon, size, polygons or None)
             if picture is not None:
                 answer["image"] = "data:image/png;base64," + base64.b64encode(picture).decode("ascii")
@@ -222,10 +229,13 @@ class MapData:
         with self._lock:
             if self._borders is None:
                 path = self._borders_path()
+                if path is None:
+                    self._borders = []
+                    return self._borders
                 try:
                     with open(path, encoding="utf-8", errors="ignore") as handle:
                         self._borders = parse_borders(handle)
-                except (OSError, TypeError, ValueError):
+                except (OSError, ValueError):
                     self._borders = []
             return self._borders
 
@@ -238,14 +248,15 @@ class MapData:
         answer: dict = {"type": "map_lines", "box": [round(v, 3) for v in (south, west, north, east)], "borders": None,
                         "airspace": None}  # fmt: skip
         if borders:
-            found = []
+            found: list[dict] = []
             for one in self.borders():
                 if _overlaps(one.box, south, north, west, east):
                     for run in stretches(one.points, south, north, west, east):
                         found.append({"name": one.name, "points": flat(thinned(run, apart))})
             answer["borders"] = found[:MOST_LINES]
         if airspace and self.airspace is not None:
-            seen, found = set(), []
+            seen: set[int] = set()
+            spaces: list[Airspace] = []
             for lat in range(math.floor(south), math.floor(north) + 1):
                 for lon in range(math.floor(west), math.floor(east) + 1):
                     for space in self.airspace.near(lat + 0.5, lon + 0.5):
@@ -253,10 +264,10 @@ class MapData:
                             continue
                         seen.add(id(space))
                         if _overlaps(space.box, south, north, west, east):
-                            found.append(space)
-            found.sort(key=lambda space: -space.area)  # the small ones drawn last, on top
+                            spaces.append(space)
+            spaces.sort(key=lambda space: -space.area)  # the small ones drawn last, on top
             answer["airspace"] = [
-                {**space.describe(), "points": flat(thinned(space.points, apart, closed=True))} for space in found[:MOST_LINES]
+                {**space.describe(), "points": flat(thinned(space.points, apart, closed=True))} for space in spaces[:MOST_LINES]
             ]
         return answer
 
@@ -268,7 +279,7 @@ def tile_jobs(command: dict) -> list[tuple]:
     """The tiles a `map_tiles` command asks for, as jobs: the nearest to the middle of the view come first in it."""
     size, terrain, water = command.get("size"), bool(command.get("terrain")), bool(command.get("water"))
     size = size if isinstance(size, int) and not isinstance(size, bool) else SIZES[-2]
-    jobs = []
+    jobs: list[tuple] = []
     if not (terrain or water):
         return jobs
     for one in (command.get("tiles") or [])[:MOST_TILES]:
@@ -282,8 +293,9 @@ def tile_jobs(command: dict) -> list[tuple]:
 
 def line_jobs(command: dict) -> list[tuple]:
     box, borders, airspace = command.get("box"), bool(command.get("borders")), bool(command.get("airspace"))
-    numbers = isinstance(box, list) and len(box) == 4 and all(isinstance(v, int | float) and not isinstance(v, bool) for v in box)
-    if not numbers or not all(math.isfinite(v) for v in box) or not (borders or airspace):
+    if not isinstance(box, list) or len(box) != 4 or not (borders or airspace):
+        return []
+    if not all(isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v) for v in box):
         return []
     south, west, north, east = (float(v) for v in box)
     if not (-90 <= south <= 90 and -90 <= north <= 90 and -360 <= west <= 360 and -360 <= east <= 360):

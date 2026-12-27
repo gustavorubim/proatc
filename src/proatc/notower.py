@@ -12,21 +12,19 @@ These are functions over the Engine, like ifr.py, vfr.py and emergency.py.
 from __future__ import annotations
 
 import math
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from . import phraseology as say
 from . import vfr
 from .atis import Issue, uses_faa_style
-from .centers import CenterStation
+from .centers import CentreApproach, is_centre, oceanic
 from .navdata import distance_nm
 from .weather import from_snapshot
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from typing import Any
 
-    from .centers import AnyStation, Center
+    from .centers import AnyStation, Center, CenterStation
     from .engine import Engine, Flight, Reply
     from .intents import Intent
     from .navdata import Airport
@@ -106,13 +104,13 @@ def centre_brings_in(engine: Engine, airport: Airport) -> bool:
 # ---- the arrival, worked by the centre -------------------------------------------------------------------------------
 
 
-def working(engine: Engine, station: AnyStation, issue: Issue | None, raw: SimState) -> tuple:
+def working(engine: Engine, station: AnyStation, issue: Issue | None, raw: SimState) -> tuple[AnyStation, Issue | None]:
     """(station, issue) as the rules of an approach controller want them: the centre itself, standing in for the approach
     controller its flight's destination does not have. Both as they are for anybody else."""
     from . import ifr
 
     flight, plan = engine.flight, engine.flight.plan
-    if station.kind != "center" or station.center.oceanic or not plan or not plan.destination or "lat" not in raw:
+    if not is_centre(station) or station.center.oceanic or not plan or not plan.destination or "lat" not in raw:
         return station, issue
     if (flight.rules == "VFR" and not flight.emergency) or flight.hold or not flight.has_been_airborne:
         return station, issue
@@ -125,21 +123,21 @@ def working(engine: Engine, station: AnyStation, issue: Issue | None, raw: SimSt
     weather = weather_for(engine, airport, raw)
     if weather is None or not engine.active_runways(airport, weather=weather):
         return station, issue  # nothing to choose a runway by
-    stand_in = CenterStation(station.center, station.khz, kind="approach")
-    stand_in.airport = airport
-    return stand_in, Issue("", weather, raw.get("zulu_seconds", 0.0))
+    return CentreApproach(station.center, station.khz, airport), Issue("", weather, raw.get("zulu_seconds") or 0.0)
 
 
-def to_its_centre(engine: Engine, station: Any, destination: Any, raw: SimState, callsign: str, lead: str) -> Any:
+def to_its_centre(
+    engine: Engine, station: AnyStation, destination: Airport, raw: SimState, callsign: str, lead: str
+) -> Reply | None:
     """'Contact Denver Center', for a destination with no controller of its own in another centre's airspace. None when
     there is no such centre."""
     from . import ifr
 
-    centre = centre_over(engine, destination)
-    if centre is None or (station.kind == "center" and _works(engine, station, destination)):
+    centre, centers = centre_over(engine, destination), engine.centers
+    if centre is None or centers is None or (is_centre(station) and _works(engine, station, destination)):
         return None
-    flight, target = engine.flight, engine.centers.station_for(centre)
-    engine.centers.expect(target.khz, centre)
+    flight, target = engine.flight, centers.station_for(centre)
+    centers.expect(target.khz, centre)
     ifr.expect_station(target.khz, target.key)
     flight.told_sector = flight.sector_ahead = centre.name
     text = f"{callsign}, {lead}contact {target.callsign} {say.frequency(target.khz)}"
@@ -167,7 +165,7 @@ def cancel(engine: Engine, station: AnyStation, issue: Issue | None, raw: SimSta
     from .engine import Reply
 
     flight, faa = engine.flight, _faa(station)
-    on_ground, feet = bool(raw.get("on_ground", True)), raw.get("elevation_m", 0.0) / 0.3048
+    on_ground, feet = bool(raw.get("on_ground", True)), (raw.get("elevation_m") or 0.0) / 0.3048
     # A flight that was never cleared, and that radar has been treating as an instrument one because of its flight plan
     # or its height, cancels like any other: it was told "you are V F R already" and vectored on.
     if flight.rules != "IFR" and (on_ground or vfr.visual(flight, raw)):
@@ -182,11 +180,12 @@ def cancel(engine: Engine, station: AnyStation, issue: Issue | None, raw: SimSta
         where = "in class Alpha airspace" if faa else "above flight level one niner five"
         return Reply(f"{callsign}, {hello}unable {where}, maintain I F R")
     at_tower = station.kind == "tower" and vfr.service(station) is None
-    if at_tower and not on_ground and not vfr.vmc(issue, faa):
+    if not is_centre(station) and at_tower and not on_ground and not vfr.vmc(issue, faa):
         return Reply(f"{callsign}, {hello}unable, the weather at {station.place} is below V F R minima, maintain I F R")
     said = "I F R cancellation received"
     if not faa:
-        at = f" at {say.zulu_time(raw['zulu_seconds'])}" if "zulu_seconds" in raw else ""
+        zulu = raw.get("zulu_seconds")
+        at = f" at {say.zulu_time(zulu)}" if zulu is not None else ""
         said = f"I F R flight cancelled{at}"
     before_departure = on_ground and not flight.has_been_airborne
     flight.rules = flight.said_rules = "VFR"
@@ -239,16 +238,17 @@ def pick_up(engine: Engine, intent: Intent, station: AnyStation, raw: SimState, 
     going = _going_to(engine, intent)
     if going is None:
         return Reply(f"{callsign}, {hello}say destination")
-    if station.kind not in ifr.RADAR_KINDS:
+    if not is_centre(station) and station.kind not in ifr.RADAR_KINDS:
         target = who_clears(engine, station.airport, raw)
         if target is None:
             return None
         return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]} for I F R clearance", {"frequency": target[2]})
-    if station.kind == "center" and station.center.oceanic:
+    if oceanic(station):
         return None
     if not flight.plan or flight.plan.destination != going.ident:
         engine._plan_from_clearance(flight.origin_ident, going.ident)
     plan, feet = flight.plan, ifr._feet(raw)
+    assert plan is not None, "made above when there was none"
     floor = int(math.ceil(ifr.safe_floor_ft(engine, raw) / 1000) * 1000)
     wanted = int(intent.altitude or plan.cruise_ft or math.ceil(feet / 1000) * 1000)
     if station.kind != "center":
@@ -287,11 +287,11 @@ def who_clears(engine: Engine, airport: Airport, raw: SimState) -> tuple[str, st
         found = engine._handoff(airport, kind, to_aircraft=True)
         if found:
             return found
-    centre = centre_over(engine, airport)
-    if centre is None:
+    centre, centers = centre_over(engine, airport), engine.centers
+    if centre is None or centers is None:
         return None
-    station = engine.centers.station_for(centre)
-    engine.centers.expect(station.khz, centre)
+    station = centers.station_for(centre)
+    centers.expect(station.khz, centre)
     ifr.expect_station(station.khz, station.key)
     return station.callsign, say.frequency(station.khz), f"{station.khz / 1000:.3f}"
 
@@ -304,8 +304,9 @@ def field(engine: Engine, raw: SimState) -> Airport | None:
 
 def _minutes_words(engine: Engine, raw: SimState) -> str:
     """'one four three two', the time ten minutes from now; or 'in one zero minutes' where the sim gives no time."""
-    if "zulu_seconds" in raw:
-        return f"by {say.zulu_time(raw['zulu_seconds'] + RELEASE_S)}"
+    zulu = raw.get("zulu_seconds")
+    if zulu is not None:
+        return f"by {say.zulu_time(zulu + RELEASE_S)}"
     return f"in {say.digits(str(RELEASE_S // 60))} minutes"
 
 
@@ -319,7 +320,7 @@ def on_the_ground(engine: Engine, intent: Intent, station: AnyStation, raw: SimS
     if intent.intent == "cancel_ifr":
         return cancel(engine, station, None, raw, callsign, hello)
     airport = field(engine, raw)
-    if airport is None or (station.kind == "center" and station.center.oceanic):
+    if airport is None or oceanic(station):
         return None
     if intent.intent == "initial_call":
         return Reply(f"{callsign}, {hello}{'go ahead' if faa else 'pass your message'}")
@@ -339,9 +340,10 @@ def on_the_ground(engine: Engine, intent: Intent, station: AnyStation, raw: SimS
         if not flight.plan or flight.plan.destination != going.ident:
             engine._plan_from_clearance(airport.ident, going.ident)
         flight.origin_ident, flight.said_rules, flight.ifr_cancelled = airport.ident, "IFR", False
-        issue = Issue("", weather_for(engine, airport, raw), raw.get("zulu_seconds", 0.0))
+        weather = weather_for(engine, airport, raw)
+        issue = Issue("", weather, raw.get("zulu_seconds") or 0.0) if weather is not None else None
         reply = ifr.clearance(
-            engine, SimpleNamespace(airport=airport), issue, raw, callsign, hello, uses_faa_style(airport.ident), "",
+            engine, airport, issue, raw, callsign, hello, uses_faa_style(airport.ident), "",
             "readback correct, report ready for departure",
         )  # fmt: skip
         flight.released_by, flight.release_ends = station.key, None
@@ -362,7 +364,7 @@ def awaiting_airborne(engine: Engine, station: AnyStation, raw: SimState) -> boo
     if flight.release_ends is None or flight.released_by != station.key:
         return False
     origin = engine.db.airport(flight.origin_ident) if flight.origin_ident else None
-    if origin is not None and raw.get("elevation_m", 0.0) / 0.3048 < origin.elev_ft + REPORTS_BY_FT:
+    if origin is not None and (raw.get("elevation_m") or 0.0) / 0.3048 < origin.elev_ft + REPORTS_BY_FT:
         return True
     flight.release_ends = None
     return False
@@ -375,7 +377,7 @@ def watch_release(engine: Engine, station: AnyStation, raw: SimState, callsign: 
     flight = engine.flight
     if flight.release_ends is None or flight.released_by != station.key:
         return None
-    if engine.now() < flight.release_ends or raw.get("groundspeed_ms", 0.0) > 15:
+    if engine.now() < flight.release_ends or (raw.get("groundspeed_ms") or 0.0) > 15:
         return None  # in time, or on its takeoff roll
     flight.release_ends = None
     return Reply(f"{callsign}, your release is void, hold for release, report ready for departure", event="release_void")
@@ -418,7 +420,7 @@ def air_suggestions(engine: Engine, station: AnyStation, issue: Issue | None, ra
     way, not only on the arrival: where it cannot be had yet (`cancel`), the controller says why."""
     flight = engine.flight
     if vfr.visual(flight, raw):
-        if station.kind != "tower" or (flight.plan and flight.plan.destination != station.airport.ident):
+        if is_centre(station) or station.kind != "tower" or (flight.plan and flight.plan.destination != station.airport.ident):
             clearance_call(engine, add)
         return
     if not flight.emergency:

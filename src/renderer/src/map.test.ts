@@ -258,11 +258,11 @@ describe('traffic map geometry', () => {
     ]
     const centre = { lat: 0, lon: 0 }
     const [final] = finalLines(runways, ['27'], centre)
-    expect(final.end).toBe('27')
-    expect(final.from[0]).toBeCloseTo(0.6 * M_PER_NM) // the 27 threshold, east of the middle
-    expect(final.to[0]).toBeCloseTo(10.6 * M_PER_NM) // and ten miles further east: landing 27 comes from the east
-    expect(final.to[1]).toBeCloseTo(0)
-    expect(finalLines(runways, ['9'], centre)[0].to[0]).toBeCloseTo(-10.6 * M_PER_NM)
+    expect(final!.end).toBe('27')
+    expect(final!.from[0]).toBeCloseTo(0.6 * M_PER_NM) // the 27 threshold, east of the middle
+    expect(final!.to[0]).toBeCloseTo(10.6 * M_PER_NM) // and ten miles further east: landing 27 comes from the east
+    expect(final!.to[1]).toBeCloseTo(0)
+    expect(finalLines(runways, ['9'], centre)[0]!.to[0]).toBeCloseTo(-10.6 * M_PER_NM)
     expect(finalLines(runways, ['7L', '27', '27'], centre).map((line) => line.end)).toEqual(['27', '07L'])
     expect(finalLines(runways, [], centre)).toEqual([])
     expect(sameRunwayEnd('RWY 07L', '7l')).toBe(true)
@@ -333,10 +333,10 @@ describe('traffic map geometry', () => {
     expect(trafficCaption(status())).toEqual([
       { text: 'Real traffic · 12 aircraft · 8s ago · not in the sim', tone: 'plain' }
     ])
-    expect(trafficCaption(status({ recorded: true, source: 'recording' }))[0].text).toBe(
+    expect(trafficCaption(status({ recorded: true, source: 'recording' }))[0]!.text).toBe(
       'Saved feed · 12 aircraft · 8s ago · not in the sim'
     )
-    expect(trafficCaption(status({ age_s: null, count: 0 }))[0].text).toBe(
+    expect(trafficCaption(status({ age_s: null, count: 0 }))[0]!.text).toBe(
       'Real traffic · waiting for the first answer'
     )
     expect(trafficCaption(status({ age_s: null, count: 0, error: 'ConnectTimeout' }))).toEqual([
@@ -359,7 +359,7 @@ describe('traffic map geometry', () => {
       'Holding your departure for real traffic, KTST 07L/25R: given anyway in 85 s',
       'Holding your runway crossing for real traffic, KTST 09/27: given anyway in 12 s'
     ])
-    expect(trafficCaption(status({ requests_left: 99 }))[1].text).toBe('99 requests left today')
+    expect(trafficCaption(status({ requests_left: 99 }))[1]!.text).toBe('99 requests left today')
     expect(
       trafficCaption(
         status({
@@ -387,7 +387,7 @@ describe('traffic map geometry', () => {
     expect(off).toEqual([{ text: TRAFFIC_OFF, tone: 'plain' }])
     expect(TRAFFIC_OFF).toContain('Real-world traffic is off')
     expect(TRAFFIC_OFF).toContain('Settings, Controllers')
-    expect(off[0].text).not.toContain('waiting for the first answer') // nothing was asked: nothing is awaited
+    expect(off[0]!.text).not.toContain('waiting for the first answer') // nothing was asked: nothing is awaited
   })
 })
 
@@ -480,8 +480,8 @@ describe('what the traffic map draws under the aircraft', () => {
     expect(ky).toBe(M_PER_DEGREE)
     // A point drawn through the path and the group lands where project() puts it.
     const [px, py] = screen(project({ lat: 53.75, lon: -1.25 }, centre))
-    expect(x + 0.75 * kx).toBeCloseTo(px, 3)
-    expect(y + -0.75 * ky).toBeCloseTo(py, 3)
+    expect(x! + 0.75 * kx!).toBeCloseTo(px, 3)
+    expect(y! + -0.75 * ky!).toBeCloseTo(py, 3)
   })
 
   it('writes lines and water as paths in degrees east and south of a corner', () => {
@@ -531,8 +531,8 @@ describe('what the traffic map draws under the aircraft', () => {
     )
     const places = parsePlaces(PLACES)
     expect(places.length).toBeGreaterThan(7000)
-    expect(places[0].name).toBe('Tokyo')
-    expect(places.every((place, index) => index === 0 || place.people <= places[index - 1].people)).toBe(true)
+    expect(places[0]!.name).toBe('Tokyo')
+    expect(places.every((place, index) => index === 0 || place.people <= places[index - 1]!.people)).toBe(true)
     expect(places.every((place) => Math.abs(place.lat) <= 90 && Math.abs(place.lon) <= 180 && place.name.trim())).toBe(
       true
     )
@@ -549,8 +549,8 @@ describe('what the traffic map draws under the aircraft', () => {
     const centre = { lat: 53.5, lon: -1.5 }
     const shown = placesShown(places, [53, -2, 54, -1], centre, 100)
     expect(shown.map((place) => place.name)).toEqual(['Bigtown', 'Northway', 'Westham'])
-    expect(shown[0].at).toEqual([0, -0])
-    expect(shown[1].at[1]).toBeCloseTo(-0.4 * M_PER_DEGREE, 3) // north is up
+    expect(shown[0]!.at).toEqual([0, -0])
+    expect(shown[1]!.at[1]).toBeCloseTo(-0.4 * M_PER_DEGREE, 3) // north is up
     expect(placesShown(places, [53, -2, 54, -1], centre, 100, 2).map((place) => place.name)).toEqual([
       'Bigtown',
       'Northway'
@@ -603,9 +603,9 @@ describe('the flight plan on the traffic map', () => {
     expect(flown).toHaveLength(2) // Westfield to Wmid
     expect(ahead).toHaveLength(3) // from Wmid on: the leg to Alfax is the one being flown
     expect(flown[1]).toEqual(ahead[0])
-    expect(ahead[0][0]).toBeCloseTo(0)
-    expect(flown[0][0]).toBeGreaterThan(0) // the airport is east of Wmid
-    expect(ahead[2][1]).toBeLessThan(0) // Bravo is to the north: up the screen
+    expect(ahead[0]![0]).toBeCloseTo(0)
+    expect(flown[0]![0]).toBeGreaterThan(0) // the airport is east of Wmid
+    expect(ahead[2]![1]).toBeLessThan(0) // Bravo is to the north: up the screen
     // All of it is ahead before the first waypoint, and with none named as next.
     for (const next of [0, 1, null]) expect(routeLines(near, next, centre)).toMatchObject({ flown: [] })
     expect(routeLines(near, null, centre).ahead).toHaveLength(4)
@@ -693,7 +693,7 @@ describe('the flight plan on the traffic map', () => {
     expect(city(20, -6)).toBe(false) // under the waypoint's name
     expect(city(60, 0)).toBe(true)
     expect(city(0, 30)).toBe(true)
-    expect(clearOfRoute([{ ...marks[0], named: false }], [0, 0], [-3, -7], [50, 7], unit)).toBe(true)
+    expect(clearOfRoute([{ ...marks[0]!, named: false }], [0, 0], [-3, -7], [50, 7], unit)).toBe(true)
     expect(clearOfRoute([], [0, 0], [-3, -7], [50, 7], unit)).toBe(true)
   })
 

@@ -127,6 +127,7 @@ def _chars(word: str) -> str:
     if low in SAID or low in TENS:
         return SAID.get(low) or TENS[low]
     joined = [SAID.get(part) or TENS.get(part) for part in low.split("-")]
-    if len(joined) > 1 and all(joined):
-        return "".join(joined)  # "twenty-three"
+    digits = [part for part in joined if part]
+    if len(joined) > 1 and len(digits) == len(joined):
+        return "".join(digits)  # "twenty-three"
     return word if word.isupper() and len(word) <= 2 and low not in ("a", "i") else ""

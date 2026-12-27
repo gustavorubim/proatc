@@ -32,7 +32,7 @@ export function chartGroups(airport: ChartAirport, filter = ''): [string, FaaCha
 /** What to say of the charts' cycle, when it is not the one everything else is on. */
 export function cycleNote(charts: Charts): string | null {
   if (charts.current === false)
-    return `The current charts could not be downloaded. These are of an earlier cycle, ${charts.cycle}.`
+    return `The current charts could not be downloaded. These are of an earlier cycle${charts.cycle ? `, ${charts.cycle}` : ''}.`
   if (charts.sim_cycle && charts.cycle && charts.sim_cycle !== charts.cycle)
     return `The charts are of cycle ${charts.cycle} and the sim's navigation data of ${charts.sim_cycle}: a procedure can differ between them.`
   return null

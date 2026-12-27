@@ -65,6 +65,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
 
+    from websockets.sync.server import Server, ServerConnection
+
     from .centers import AnyStation
     from .engine import Engine
     from .flightplan import FlightPlan
@@ -366,8 +368,8 @@ def traffic_view(session: Session, db: AirportDB, raw: SimState) -> dict | None:
         "own": {
             "lat": round(raw["lat"], 5),
             "lon": round(raw["lon"], 5),
-            "heading": round(raw.get("heading_true", raw.get("heading_mag", 0.0))) % 360,
-            "altitude_ft": round(raw.get("elevation_m", 0.0) / 0.3048 / 25) * 25,
+            "heading": round(raw.get("heading_true", raw.get("heading_mag")) or 0.0) % 360,
+            "altitude_ft": round((raw.get("elevation_m") or 0.0) / 0.3048 / 25) * 25,
             "on_ground": bool(raw.get("on_ground", True)),
         },
         "targets": shown[:TRAFFIC_SHOWN],
@@ -412,6 +414,7 @@ def plan_view(engine: Engine) -> dict:
     """The plan card: the plan as ATC has it, and the names of its briefing and of its charts when there are any to
     open."""
     plan, charts = engine.flight.plan, faacharts.key(engine)
+    assert plan is not None, "shown only when there is one"
     return {
         **plan.summary(),
         **({"briefing": plan.briefing["id"]} if plan.briefing else {}),
@@ -435,7 +438,7 @@ def connection(session: Session) -> dict | None:
     """The link to X-Plane as the window shows it: whether data comes in, how old it is, and why not (xpbridge)."""
     bridge = session.bridge if session.ready else None
     status = getattr(bridge, "status", None)
-    if status is None:
+    if bridge is None or status is None:
         return None
     found = dict(status())
     found["paused"] = bool(found["connected"] and bridge.snapshot().get("paused"))
@@ -450,7 +453,7 @@ def model_name(session: Session) -> str:
     return llm.local_model if llm.provider == "local" else llm.model
 
 
-def build_state(session: Session | None, db: AirportDB, failed: list | None = None) -> dict:
+def build_state(session: Session, db: AirportDB | None, failed: list | None = None) -> dict:
     """Everything the app shows that is not a one-off event."""
     config = session.config
     state: dict = {
@@ -492,7 +495,7 @@ def build_state(session: Session | None, db: AirportDB, failed: list | None = No
         state["settings"]["options"] = {**session.options, "joysticks": list(session.joystick.names)}
     if session.ready and session.engine.flight.plan:
         state["plan"] = _part(failed, "flight plan", lambda: plan_view(session.engine))
-    if not state["status"]["sim"]:
+    if not state["status"]["sim"] or db is None:  # none yet: the session became ready a moment ago
         return state
     raw = session.bridge.snapshot()
     khz, station = _part(failed, "aircraft and radio", lambda: _radio(state, session, db, raw), (None, None))
@@ -550,9 +553,9 @@ def _airport(state: dict, session: Session, db: AirportDB, raw: SimState, khz: i
     issue = None
     if airport:
         weather = observe(db, airport, raw)
-        issue = session.book.current(airport, weather, raw.get("zulu_seconds", 0.0)) if weather else None
+        issue = session.book.current(airport, weather, raw.get("zulu_seconds") or 0.0) if weather else None
         faa = uses_faa_style(airport.ident)
-        info = {
+        info: dict[str, Any] = {
             "ident": airport.ident,
             "name": airport.name,
             "frequencies": [
@@ -583,7 +586,7 @@ def _centre(state: dict, db: AirportDB, raw: SimState, khz: int) -> None:
     centre = getattr(db, "centers", None)
     if centre and "lat" in raw and not raw.get("on_ground", True):
         # The centre for where the aircraft is: the way back for a pilot left on a frequency nobody answers.
-        here = centre.at(raw["lat"], raw["lon"], raw.get("elevation_m", 0.0) / 0.3048)
+        here = centre.at(raw["lat"], raw["lon"], (raw.get("elevation_m") or 0.0) / 0.3048)
         if here and here.freqs_khz:
             working = next((f for f in here.freqs_khz if khz and abs(f - khz) <= 5), here.freqs_khz[0])
             state["centre"] = {
@@ -597,7 +600,7 @@ def _airspace(session: Session, raw: SimState) -> list:
     index = session.engine.airspace
     if not index or "lat" not in raw:
         return []
-    feet = raw.get("elevation_m", 0.0) / 0.3048
+    feet = (raw.get("elevation_m") or 0.0) / 0.3048
     inside = [space for space in index.at(raw["lat"], raw["lon"], feet) if space.kind in CONTROLLED or space.area <= 1.0]
     return [space.describe() for space in inside[:2]]
 
@@ -644,7 +647,7 @@ def _cut_off(connection: Any, reason: str) -> None:
     """Close a connection with a reason the page can show, without waiting for it here; dropped if it hangs."""
 
     def close() -> None:
-        closer = threading.Thread(target=_quietly, args=(lambda: connection.close(1008, reason),), daemon=True)
+        closer = threading.Thread(target=_quietly, args=(lambda: connection.close(1008, reason),), daemon=True, name="cut-off")
         closer.start()
         closer.join(CLOSE_WAIT_S)
         if closer.is_alive():
@@ -671,7 +674,7 @@ class AppServer:
         self.lock = threading.Lock()
         self._last_state = ""
         self._reported: set[str] = set()  # faults in the window's state already said, each said once
-        self.remote = None  # the listener for other devices, while it is switched on
+        self.remote: Server | None = None  # the listener for other devices, while it is switched on
         self.remote_clients: set = set()  # connections from paired devices
         self._bad_codes: dict[str, deque] = {}  # source address -> when its wrong codes came
         self._remote_slots = threading.BoundedSemaphore(MAX_REMOTE_CONNECTIONS)
@@ -688,8 +691,8 @@ class AppServer:
         self._expires: dict = {}  # paired connection -> when its device must pair again (time.time())
         self._outbox: dict = {}  # every connection -> what waits to be sent to it
         self._typing: set = set()  # the windows with the keyboard in a text field: letters there are not hotkeys
-        self._ptt_owner = None  # the connection that keyed the microphone, while it is keyed
-        self._last_remote_state = ""
+        self._ptt_owner: ServerConnection | None = None  # the connection that keyed the microphone, while it is keyed
+        self._last_remote_state: str | None = ""
         self._address = lan_address()
         if load_settings().get("remote_devices"):
             try:
@@ -770,6 +773,8 @@ class AppServer:
         while not stop.wait(0.7):
             failed: list = []
             shown: tuple = ([], None)
+            message: str | None
+            remote_message: str | None
             try:
                 if self.session.ready and db is None:
                     db = AirportDB()
@@ -912,7 +917,8 @@ class AppServer:
                 except ValueError as error:
                     self.emit({"type": "error", "text": str(error)})
                     continue
-                if isinstance(command, dict) and command.get("cmd") in SLOW_COMMANDS:
+                # mypy 1.18 does not see, inside a try with a finally, that the `continue` above skips this
+                if isinstance(command, dict) and command.get("cmd") in SLOW_COMMANDS:  # type: ignore[possibly-undefined]
                     if worker is None:
                         worker = threading.Thread(target=self._slowly, args=(slow, remote, connection), name="slow", daemon=True)
                         worker.start()
@@ -1025,7 +1031,7 @@ class AppServer:
             times.append(now)
         return True
 
-    def _send_charts(self, command: dict, connection: str) -> None:
+    def _send_charts(self, command: dict, connection: ServerConnection) -> None:
         """The FAA's charts for the flight, or one of them: to the window that asked, and why not when they cannot be had."""
         session = self.session
         try:
@@ -1038,11 +1044,13 @@ class AppServer:
             return self._no_chart(command, connection, str(error))
         self._to(connection, answer)
 
-    def _no_chart(self, command: dict, connection: str, why: str) -> None:
+    def _no_chart(self, command: dict, connection: ServerConnection | None, why: str) -> None:
         page = {"file": str(command.get("file", ""))[:80]} if command["cmd"] == "chart_page" else {}
         self._to(connection, {"type": command["cmd"], **page, "error": why})
 
-    def _command(self, command: dict, remote: bool = False, connection: str | None = None, slot_held: bool = False) -> None:
+    def _command(
+        self, command: dict, remote: bool = False, connection: ServerConnection | None = None, slot_held: bool = False
+    ) -> None:
         session, name = self.session, command.get("cmd")
         if remote and name in REMOTE_SLOW_COMMANDS and not slot_held:
             # A download or a chart for another device: one at a time, never queued behind another.
@@ -1171,9 +1179,9 @@ class AppServer:
             if connection is not None:
                 self._to(connection, route_map(session).message(session.engine, session.bridge.snapshot()))
         elif name == "briefing":
-            plan = session.engine.flight.plan
-            if connection is not None and plan is not None and plan.briefing:
-                self._to(connection, {"type": "briefing", **plan.briefing})
+            filed = session.engine.flight.plan
+            if connection is not None and filed is not None and filed.briefing:
+                self._to(connection, {"type": "briefing", **filed.briefing})
         elif name in CHART_COMMANDS:
             if connection is not None:
                 self._send_charts(command, connection)

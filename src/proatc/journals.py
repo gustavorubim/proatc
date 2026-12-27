@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .config import private_folder
+from .config import private_folder, write_whole
 from .replay import NOTHING, Result, load
 
 ACCEPTED = ".accepted.json"
@@ -115,7 +115,7 @@ def counts(result: Result) -> dict:
 
 def write_accepted(journal: Path, record: dict) -> None:
     # One key per line inside each entry: a diff of two accepted files then names the answers that changed.
-    accepted_path(journal).write_text(json.dumps(record, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_whole(accepted_path(journal), json.dumps(record, indent=1, ensure_ascii=False) + "\n")
 
 
 def read_accepted(journal: Path) -> dict | None:
@@ -146,10 +146,11 @@ def compare(accepted: list[dict], now: list[dict]) -> list[Change]:
     changes = []
     for index in sorted(before.keys() | after.keys()):
         old, new = before.get(index), after.get(index)
-        was = old["now"] if old else _absent(new)
-        is_now = new["now"] if new else _absent(old)
+        entry = new or old
+        assert entry is not None, "the index is of one of the two"
+        was = old["now"] if old else _absent(entry)
+        is_now = new["now"] if new else _absent(entry)
         if was != is_now:
-            entry = new or old
             changes.append(Change(index, entry.get("at", 0.0), entry.get("tuned"), entry.get("said", ""), was, is_now))
     return changes
 

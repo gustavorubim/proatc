@@ -259,6 +259,7 @@ class Terrain:
             return None  # a tile this cannot read: no picture there, and the map goes on without
         try:
             self.cache.mkdir(parents=True, exist_ok=True)
+            # allowed(write): one cut short is read as none, and made again
             kept.write_bytes(FORMAT + struct.pack("<H", len(stamp)) + stamp + zlib.compress(grid.tobytes(), 6))
             self._written += 1
             if self._written % 50 == 1:

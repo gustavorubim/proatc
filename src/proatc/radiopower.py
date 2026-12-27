@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
 
+    from .simstate import SimState
+
 log = logging.getLogger(__name__)
 LIVE_VOLTS = 5.0  # a bus below this feeds nothing: starting an engine takes a battery down to 8 or 9
 ON_FOR_S = 60.0  # on for this long without a break: the aircraft reports it, and a zero will mean off
@@ -44,14 +46,14 @@ def _volts(value: Any) -> float | None:
     return max(found) if found else None
 
 
-def _alive(state: dict) -> bool:
+def _alive(state: SimState) -> bool:
     """Moving, or with an engine running: an aircraft that is not powered down."""
     flow = state.get("fuel_flow_kg_s")
     burning = [_number(one) or 0.0 for one in (flow if isinstance(flow, list) else [flow])]
     return (_number(state.get("groundspeed_ms")) or 0.0) >= MOVING_MS or max(burning, default=0.0) > BURNING_KG_S
 
 
-def aircraft_of(state: dict) -> str:
+def aircraft_of(state: SimState) -> str:
     """The aircraft as the sim files it; two makers' A320 are not the same one."""
     return str(state.get("aircraft_file") or state.get("aircraft_type") or "").replace("\\", "/").strip()
 
@@ -70,15 +72,15 @@ class RadioPower:
         except (OSError, ValueError, AttributeError):
             log.warning("what is known of the aircraft's radios could not be read: it is learned again")
 
-    def off(self, state: dict) -> list[int]:
+    def off(self, state: SimState) -> list[int]:
         """The COM radios (1, 2) that have no power now."""
         aircraft = aircraft_of(state)
         if not self.enabled or not aircraft:
             return []
         now, volts = self._clock(), _volts(state.get("bus_volts"))
         on = {"volts": None if volts is None else volts >= LIVE_VOLTS}
-        for number in (1, 2):
-            switch = _number(state.get(f"com{number}_power"))
+        for number, power in ((1, state.get("com1_power")), (2, state.get("com2_power"))):
+            switch = _number(power)
             on[f"com{number}"] = None if switch is None else switch != 0
         with self._lock:
             if aircraft != self._aircraft:

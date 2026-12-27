@@ -29,6 +29,7 @@ from proatc.server import AppServer
 from proatc.taxi import parse_taxi
 from proatc.verify import BAD_TEXT
 from proatc.weather import Cloud, Weather
+from tests.invariants import OF_A_FLIGHT
 from tests.test_ifr import ATC
 from tests.test_procedures import FIXES, SID, STAR
 from tests.test_realism import CROSSING
@@ -180,6 +181,7 @@ def one_flight(make, stations, seed: int, steps: int = 40) -> int:
     return spoken
 
 
+@pytest.mark.breaks(*OF_A_FLIGHT)  # the aircraft is moved at random between calls
 @pytest.mark.parametrize("block", range(8))
 def test_random_calls_in_random_states_never_break_the_engine(world, block):
     _, stations, make = world
@@ -284,6 +286,7 @@ def test_whatever_the_language_model_returns_becomes_a_valid_intent():
         assert caught.type.__name__ in ("PlanError", "AttributeError", "TypeError")
 
 
+@pytest.mark.breaks(*OF_A_FLIGHT)  # and in several places at once
 def test_several_threads_use_the_engine_at_once_without_error_or_deadlock(world):
     _, stations, make = world
     engine = make(1)

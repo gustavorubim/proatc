@@ -14,14 +14,15 @@ from typing import TYPE_CHECKING
 from . import phraseology as say
 from . import vfr
 from .atis import split_runways, uses_faa_style
+from .centers import CenterStation, CentreApproach
 from .countries import in_us
 from .realtraffic import move
 
 if TYPE_CHECKING:
     from .atis import Issue
-    from .centers import AnyStation
+    from .centers import AirportStation, AnyStation
     from .engine import Engine
-    from .navdata import Airport, Station
+    from .navdata import Airport
 
 MODES = ("off", "some", "busy")
 # Average seconds between exchanges with chatter set to "some"; "busy" halves it.
@@ -103,7 +104,7 @@ def light_callsign(ident: str | None, rng: random.Random, avoid: str = "") -> st
 
 
 def _self_announced(
-    station: Station, issue: Issue, engine: Engine, rng: random.Random, own_callsign: str
+    station: AirportStation, issue: Issue | None, engine: Engine, rng: random.Random, own_callsign: str
 ) -> tuple[str, str, str] | None:
     """Another aircraft's blind call at an airfield with no controller. Nobody answers it."""
     airport, place = station.airport, station.place
@@ -130,7 +131,7 @@ def _self_announced(
 
 
 def _informed(
-    station: Station, issue: Issue | None, engine: Engine, rng: random.Random, own_callsign: str
+    station: AirportStation, issue: Issue | None, engine: Engine, rng: random.Random, own_callsign: str
 ) -> tuple[str, str, str] | None:
     """An exchange with an information officer: information, and what the pilot intends."""
     airport = station.airport
@@ -164,8 +165,10 @@ def exchange(
     airport = getattr(station, "airport", None)
     informing = vfr.service(station) if airport else None
     if informing in ("ctaf", "unicom"):
+        assert not isinstance(station, CenterStation | CentreApproach), "a centre informs nobody"
         return _self_announced(station, issue, engine, rng, own_callsign)
     if informing == "afis":
+        assert not isinstance(station, CenterStation | CentreApproach), "a centre informs nobody"
         return _informed(station, issue, engine, rng, own_callsign)
     ident = airport.ident if airport else getattr(getattr(station, "center", None), "facility", None)
     faa = uses_faa_style(ident or "")
@@ -275,8 +278,10 @@ def exchange(
     return callsign, f"{callsign}, {instruction}", f"{readback[0].upper()}{readback[1:]}, {callsign}"
 
 
-def _taxiways(engine: Engine, airport: Airport, rng: random.Random) -> list[str]:
+def _taxiways(engine: Engine, airport: Airport | None, rng: random.Random) -> list[str]:
     """One or two of the airport's real taxiway names."""
+    if airport is None:
+        return []
     try:
         network = engine.network(airport)
     except Exception:

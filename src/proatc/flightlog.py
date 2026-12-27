@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 from . import config
 
 if TYPE_CHECKING:
-    from typing import Any
+    from typing import Any, TextIO
 
 KEPT = 5000
 JOURNALS_KEPT = 40  # flights whose journal is kept
@@ -74,7 +74,8 @@ def has_flight(journal: Path) -> bool:
 def outdated(folder: Path) -> list[Path]:
     """The journals to delete when a new one begins. Runs with no flight in them are counted apart: they used to
     push the flights out."""
-    flights, empty = [], []
+    flights: list[Path] = []
+    empty: list[Path] = []
     for journal in sorted(folder.glob("session-*.jsonl"), reverse=True):
         (flights if has_flight(journal) else empty).append(journal)
     return flights[JOURNALS_KEPT - 1 :] + empty[EMPTY_KEPT:]
@@ -85,7 +86,7 @@ class FlightLog:
         self.records: deque = deque(maxlen=KEPT)
         self.started = datetime.now()
         self.journal: Path | None = None  # the file on disk, once `keep_journal` has been called
-        self._file = None
+        self._file: TextIO | None = None
         # Records come from the session's thread, the trace thread and the radio threads at once: one lock keeps
         # each line whole on disk, in the order it was kept in memory, and none lost.
         self._lock = threading.RLock()
@@ -124,7 +125,7 @@ class FlightLog:
         with self._lock:
             return list(self.records)
 
-    def _hidden(self, value: dict | str) -> dict | str:
+    def _hidden[T: (dict, str)](self, value: T) -> T:
         """`value` with every known secret in it replaced: in text, in keys, at any depth."""
         now = time.monotonic()
         if self._secrets_at is None or now - self._secrets_at >= SECRETS_RECHECK_S:
@@ -188,8 +189,10 @@ class FlightLog:
         stem = folder / f"flight-{datetime.now():%Y%m%d-%H%M%S}"
         extra = dict(extra or {})
         text = self._hidden(self.text() + extra.pop("debrief_text", ""))
+        # allowed(write): a new file each time, for the person who asked
         stem.with_suffix(".txt").write_text(text, encoding="utf-8")
         payload = self._hidden({"started": self.started.isoformat(timespec="seconds"), **extra, "events": self.entries()})
+        # allowed(write): the same
         stem.with_suffix(".json").write_text(json.dumps(payload, indent=1, default=str), encoding="utf-8")
         for suffix in (".txt", ".json"):
             config.private(stem.with_suffix(suffix))

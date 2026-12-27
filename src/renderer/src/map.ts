@@ -65,11 +65,14 @@ export function zoomBox(box: Box, factor: number, about: XY, least = MIN_SPAN_M,
   }
 }
 
+/** A number of a flat list the caller has measured. */
+const at = (flat: number[], index: number): number => flat[index] ?? 0
+
 /** An SVG path through points given as x, y, x, y… in engine coordinates; closed for a pavement ring. */
 export function ringPath(flat: number[], close: boolean): string {
   let d = ''
   for (let index = 0; index + 1 < flat.length; index += 2) {
-    d += `${index === 0 ? 'M' : 'L'}${flat[index]} ${-flat[index + 1]}`
+    d += `${index === 0 ? 'M' : 'L'}${at(flat, index)} ${-at(flat, index + 1)}`
   }
   return close && d ? `${d}Z` : d
 }
@@ -78,7 +81,7 @@ export function ringPath(flat: number[], close: boolean): string {
 export function segmentsPath(flat: number[]): string {
   let d = ''
   for (let index = 0; index + 3 < flat.length; index += 4) {
-    d += `M${flat[index]} ${-flat[index + 1]}L${flat[index + 2]} ${-flat[index + 3]}`
+    d += `M${at(flat, index)} ${-at(flat, index + 1)}L${at(flat, index + 2)} ${-at(flat, index + 3)}`
   }
   return d
 }
@@ -150,7 +153,7 @@ const RING_STEPS_NM = [0.5, 1, 2, 5, 10, 20, 50, 100]
 
 /** Nautical miles between range rings for a view this wide: a round number, two or three rings to each side. */
 export function ringStep(spanNm: number): number {
-  return RING_STEPS_NM.find((step) => step * 6 >= spanNm) ?? RING_STEPS_NM[RING_STEPS_NM.length - 1]
+  return RING_STEPS_NM.find((step) => step * 6 >= spanNm) ?? 100
 }
 
 /** The rings' radii in nautical miles: every `stepNm` beyond `fromNm` up to `toNm`, the part of them the view shows. */
@@ -190,7 +193,7 @@ export function finalLines(
   for (const runway of runways) {
     runway.forEach((end, index) => {
       if (!inUse.some((name) => sameRunwayEnd(name, end[0]))) return
-      const other = runway[1 - index]
+      const other = runway[index === 0 ? 1 : 0]
       const from = project({ lat: end[1], lon: end[2] }, centre)
       lines.push({ end: end[0], from, to: beyondEnd(from, project({ lat: other[1], lon: other[2] }, centre), length) })
     })
@@ -294,7 +297,7 @@ const HELD: Record<string, string> = {
 
 /** One thing a controller is holding back for real aircraft ("departure KLAX 07L/25R"), and for how much longer. */
 export function waitingText(what: string, seconds: number): string {
-  const [purpose, ...where] = what.trim().split(/\s+/)
+  const [purpose = '', ...where] = what.trim().split(/\s+/)
   const held = HELD[purpose]
   const place = (held ? where : [purpose, ...where]).join(' ')
   const left = Math.max(Math.round(seconds), 0)
@@ -332,7 +335,7 @@ export function trafficCaption(status: TrafficView['status']): CaptionLine[] {
   for (const [what, seconds] of Object.entries(status.waiting)) {
     lines.push({ text: waitingText(what, seconds), tone: 'hold' })
   }
-  for (const [airport, seen] of Object.entries(status.runways ?? {}).slice(0, 3)) {
+  for (const [airport, seen] of Object.entries(status.runways).slice(0, 3)) {
     lines.push({ text: seenRunwaysText(airport, seen), tone: 'plain' })
   }
   return lines
@@ -376,7 +379,7 @@ export function savedLayers(saved: string | null): Layers {
     // not ours, or cut short: as the map starts
   }
   const layers = {} as Layers
-  for (const { name, on } of LAYERS) layers[name] = typeof kept[name] === 'boolean' ? (kept[name] as boolean) : on
+  for (const { name, on } of LAYERS) layers[name] = typeof kept[name] === 'boolean' ? kept[name] : on
   return layers
 }
 
@@ -424,7 +427,7 @@ export const TILE_SIZES = [64, 128, 256, 512]
 /** Pixels along a side of a tile's picture for a map with `unit` metres to the pixel: what the screen shows, or a little under. */
 export function tileSize(unit: number): number {
   const shown = M_PER_DEGREE / unit
-  return TILE_SIZES.find((size) => size >= shown * 0.75) ?? TILE_SIZES[TILE_SIZES.length - 1]
+  return TILE_SIZES.find((size) => size >= shown * 0.75) ?? 512
 }
 
 /** Where a tile's picture goes: its north-west corner on the map, and its width and height in metres. */
@@ -446,8 +449,8 @@ export function degreesTransform(lat: number, lon: number, centre: LatLon): stri
 export function degreesPath(points: number[], lat: number, lon: number, close: boolean): string {
   let d = ''
   for (let index = 0; index + 1 < points.length; index += 2) {
-    const east = Math.round(turnEast(lon, points[index + 1]) * 1e5) / 1e5
-    const south = Math.round((lat - points[index]) * 1e5) / 1e5
+    const east = Math.round(turnEast(lon, at(points, index + 1)) * 1e5) / 1e5
+    const south = Math.round((lat - at(points, index)) * 1e5) / 1e5
     d += `${index === 0 ? 'M' : 'L'}${east} ${south}`
   }
   return close && d ? `${d}Z` : d
@@ -490,8 +493,9 @@ export function linesBox(bounds: Bounds): Bounds | null {
  */
 export function linesServe(have: number[] | undefined, bounds: Bounds): boolean {
   if (!have || have.length !== 4) return false
-  const inside = have[0] <= bounds[0] && have[1] <= bounds[1] && have[2] >= bounds[2] && have[3] >= bounds[3]
-  return inside && have[2] - have[0] <= 5 * (bounds[2] - bounds[0])
+  const [south = 0, west = 0, north = 0, east = 0] = have
+  const inside = south <= bounds[0] && west <= bounds[1] && north >= bounds[2] && east >= bounds[3]
+  return inside && north - south <= 5 * (bounds[2] - bounds[0])
 }
 
 export interface Place {
@@ -584,7 +588,10 @@ export function routeLines(points: RoutePoint[], next: number | null, centre: La
   const places = points.map(([, lat, lon]) => ({ lat, lon }))
   const line = (part: LatLon[]): XY[] =>
     part
-      .flatMap((place, index) => (index === 0 ? [place] : [...between(part[index - 1], place), place]))
+      .flatMap((place, index) => {
+        const before = part[index - 1]
+        return before ? [...between(before, place), place] : [place]
+      })
       .map((place) => screen(project(place, centre)))
   const from = Math.min(Math.max((next ?? 0) - 1, 0), Math.max(points.length - 1, 0))
   return { flown: from > 0 ? line(places.slice(0, from + 1)) : [], ahead: line(places.slice(from)) }

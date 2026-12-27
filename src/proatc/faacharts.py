@@ -34,10 +34,8 @@ from .countries import in_us
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from typing import Any
 
     from .engine import Engine
-    from .navdata import Airport
 
 log = logging.getLogger(__name__)
 
@@ -78,7 +76,10 @@ def parse(chunks: Iterable[bytes]) -> dict[str, dict]:
     airports: dict[str, dict] = {}
     for chunk in chunks:
         parser.feed(chunk)
-        for _, element in parser.read_events():
+        for event in parser.read_events():
+            element = event[-1]
+            if not isinstance(element, ElementTree.Element):
+                continue
             if element.tag == "airport_name":
                 ident = (element.get("icao_ident") or element.get("apt_ident") or "").strip().upper()
                 charts = _charts(element)
@@ -89,7 +90,7 @@ def parse(chunks: Iterable[bytes]) -> dict[str, dict]:
     return airports
 
 
-def _charts(airport: Airport) -> list[dict]:
+def _charts(airport: ElementTree.Element) -> list[dict]:
     charts: dict[tuple[str, str], dict] = {}
     for record in airport.iter("record"):
         kind = KINDS.get(_text(record, "chart_code"))
@@ -106,7 +107,7 @@ def _charts(airport: Airport) -> list[dict]:
     return sorted(charts.values(), key=lambda chart: ORDER.index(chart["kind"]))
 
 
-def _text(record: Any, tag: str) -> str:
+def _text(record: ElementTree.Element, tag: str) -> str:
     return (record.findtext(tag) or "").strip()
 
 

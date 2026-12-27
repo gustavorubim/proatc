@@ -1,4 +1,4 @@
-import { type FormEvent, type UIEvent, useEffect, useRef, useState } from 'react'
+import { type SubmitEvent, type UIEvent, useEffect, useRef, useState } from 'react'
 import type { Command, Debrief, EngineState, Suggestion, UpdateState } from '../../shared/protocol'
 import { ReviewDialog } from './ReviewDialog'
 import { AirportMap } from './AirportMap'
@@ -551,23 +551,22 @@ function FlightCard({ engine, send, brief }: CardProps & { brief?: boolean }) {
 }
 
 function CentreCard({ engine, send }: CardProps) {
-  const canTune = Boolean(engine?.status.can_tune && engine?.status.sim)
-  if (!engine?.centre) return null
+  const canTune = Boolean(engine?.status.can_tune && engine.status.sim)
+  const centre = engine?.centre
+  if (!centre) return null
   return (
     <section className="card">
       <div className="eyebrow">En-route centre here</div>
       <ul className="freqs">
         <li
-          className={engine.centre.tuned ? 'on' : ''}
+          className={centre.tuned ? 'on' : ''}
           title={canTune ? 'Click to tune this frequency on your COM radio' : 'Click to copy'}
           onClick={() =>
-            canTune
-              ? send({ cmd: 'tune', mhz: engine.centre!.mhz })
-              : void navigator.clipboard.writeText(engine.centre!.mhz)
+            canTune ? send({ cmd: 'tune', mhz: centre.mhz }) : void navigator.clipboard.writeText(centre.mhz)
           }
         >
-          <span className="mono">{engine.centre.mhz}</span>
-          <span className="name">{engine.centre.callsign}</span>
+          <span className="mono">{centre.mhz}</span>
+          <span className="name">{centre.callsign}</span>
         </li>
       </ul>
     </section>
@@ -577,7 +576,7 @@ function CentreCard({ engine, send }: CardProps) {
 function AirportCard({ engine, send }: CardProps) {
   const radio = engine?.radio
   const airport = engine?.airport
-  const canTune = Boolean(engine?.status.can_tune && engine?.status.sim)
+  const canTune = Boolean(engine?.status.can_tune && engine.status.sim)
   const [reading, setReading] = useState(false)
   if (!airport) return null
   return (
@@ -787,7 +786,7 @@ export function App() {
   // The conversation follows new lines only while it is scrolled to its end: someone reading back up is not pulled
   // down, and is told that lines have come instead. The last line's id, not the count: the count stops changing
   // once the oldest lines are let go (MAX_LINES).
-  const lastId = store.log.length ? store.log[store.log.length - 1].id : 0
+  const lastId = store.log.at(-1)?.id ?? 0
   const [unread, setUnread] = useState(0)
   const atEnd = useRef(true)
   const seenId = useRef(lastId)
@@ -845,14 +844,15 @@ export function App() {
     }
     send({ cmd: 'click', text: suggestion.text, intent: suggestion.intent, label: suggestion.label })
   }
-  const submitDestination = (event: FormEvent): void => {
+  const nextFrequency = engine?.flight?.next_frequency
+  const submitDestination = (event: SubmitEvent): void => {
     event.preventDefault()
     if (!asking || !destination.trim()) return
     send({ cmd: 'click', ...filled(asking, destination), label: asking.label })
     setAsking(null)
     setDestination('')
   }
-  const submitDraft = (event: FormEvent): void => {
+  const submitDraft = (event: SubmitEvent): void => {
     event.preventDefault()
     if (!draft.trim()) return
     if (worded?.intent && draft.trim() === worded.text) send({ cmd: 'click', text: worded.text, intent: worded.intent })
@@ -1081,13 +1081,13 @@ export function App() {
                   What do I say?
                   {keyFor(engine?.hotkeys, 'what_next') && <kbd>{keyFor(engine?.hotkeys, 'what_next')}</kbd>}
                 </button>
-                {engine?.flight?.next_frequency && engine.status.can_tune && (
+                {nextFrequency && engine.status.can_tune && (
                   <button
                     className="call tune"
                     title="Tune the frequency you were just given on your COM radio"
-                    onClick={() => send({ cmd: 'tune', mhz: engine.flight!.next_frequency! })}
+                    onClick={() => send({ cmd: 'tune', mhz: nextFrequency })}
                   >
-                    Tune {engine.flight.next_frequency}
+                    Tune {nextFrequency}
                     {keyFor(engine.hotkeys, 'tune') && <kbd>{keyFor(engine.hotkeys, 'tune')}</kbd>}
                   </button>
                 )}
@@ -1103,7 +1103,7 @@ export function App() {
                     {suggestion.hotkey && <kbd>{shortKey(suggestion.hotkey)}</kbd>}
                   </button>
                 ))}
-                {ready && engine?.status.sim && (engine?.suggestions.length ?? 0) === 0 && (
+                {ready && engine?.status.sim && engine.suggestions.length === 0 && (
                   <span className="muted">Tune a controller's frequency to see the calls you can make.</span>
                 )}
               </div>

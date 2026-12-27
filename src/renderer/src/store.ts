@@ -90,6 +90,7 @@ export type Activity = 'idle' | 'listening' | 'transcribing' | 'understanding' |
 /** The stage a call reaches with this message from the engine. Anything that ends a call (an answer, a silence, an
  * error, a note such as "too short") ends the indicator too. */
 export function activityAfter(activity: Activity, message: EngineMessage): Activity {
+  // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check -- a message about anything else leaves the call as it is
   switch (message.type) {
     case 'tx':
       return message.on ? 'listening' : 'transcribing'
@@ -199,14 +200,8 @@ function push(store: Store, kind: LineKind, who: string, text: string, meta?: st
 
 /** Attach a small annotation to the most recent line of a kind. */
 function annotate(store: Store, kind: LineKind, meta: string): Store {
-  for (let index = store.log.length - 1; index >= 0; index--) {
-    if (store.log[index].kind === kind) {
-      const log = store.log.slice()
-      log[index] = { ...log[index], meta }
-      return { ...store, log }
-    }
-  }
-  return store
+  const found = store.log.findLastIndex((line) => line.kind === kind)
+  return { ...store, log: store.log.map((line, index) => (index === found ? { ...line, meta } : line)) }
 }
 
 const SOURCE_LABEL = {

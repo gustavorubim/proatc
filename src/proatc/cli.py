@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import sys
 import time
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
 
     from .config import Config
     from .navdata import AirportDB
+    from .simstate import SimState
 
 
 def cmd_check(config: Config) -> int:
@@ -45,12 +47,11 @@ def cmd_check(config: Config) -> int:
             db = AirportDB.open(config.sim.xplane_path)
             khz, station = current_station(db, raw)
             tuned = f"{khz / 1000:.3f}" if khz else "none"
-            print(
-                f"Tuned {tuned}:",
-                f"{station.callsign} ({station.airport.ident}, {station.distance_nm:.0f} NM)"
-                if station
-                else "no station in range",
-            )
+            answers = "no station in range"
+            if station:
+                place = f" ({station.airport.ident}, {station.distance_nm:.0f} NM)" if station.airport else ""
+                answers = f"{station.callsign}{place}"
+            print(f"Tuned {tuned}:", answers)
             for dist, airport in db.nearest(raw["lat"], raw["lon"], 40, 3):
                 print(f"  nearby: {airport.ident} {airport.name}, {dist:.0f} NM")
             print("Weather:", from_snapshot(raw, describe(raw).get("altitude_ft", 0) - describe(raw).get("height_agl_ft", 0)))
@@ -86,7 +87,7 @@ def cmd_say(config: Config, text: str) -> int:
     return 0
 
 
-def _live_state(config: Config) -> dict:
+def _live_state(config: Config) -> SimState:
     """Raw sim values, or {} when the sim is not running."""
     from .xpbridge import SimUnavailable, XPBridge
 
@@ -129,12 +130,12 @@ def cmd_atis(config: Config, ident: str, speak: bool) -> int:
         weather = SAMPLE
     else:
         print("(weather read from the sim at the aircraft's position)")
-    zulu = state.get("zulu_seconds", 12 * 3600)
+    zulu = state.get("zulu_seconds")
     from .navdata import Station
 
     atis_freq = next((f for f in airport.freqs if f.kind == "atis"), None)
     name = Station(airport, "atis", atis_freq.khz, atis_freq.label, 0).place if atis_freq else None
-    _, text = AtisBook().text(airport, weather, zulu, magnetic_variation(state), name)
+    _, text = AtisBook().text(airport, weather, 12 * 3600 if zulu is None else zulu, magnetic_variation(state), name)
     print(text)
     if speak:
         from .audio_io import play
@@ -258,7 +259,9 @@ def cmd_journals(config: Config, args: Any) -> int:
             print(f"No journal to keep: {source or journals.journal_folder()}")
             return 1
         target = journals.keep(source, folder, _journal_runner(config), _settings(config))
-        counts = journals.read_accepted(target)["counts"]
+        accepted = journals.read_accepted(target)
+        assert accepted is not None, "written by `keep`, just now"
+        counts = accepted["counts"]
         print(f"Kept {source.name} as {target.stem} in {folder}")
         print("Accepted as it replays now:", ", ".join(f"{value} {key.replace('_', ' ')}" for key, value in counts.items()))
         return 0
@@ -397,6 +400,12 @@ def _say_now(line: str) -> None:
     print(line, flush=True)
 
 
+def _any_letters() -> None:
+    """Station names come in any language, to a console that may not have their letters."""
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")
+
+
 def cmd_bench_real(
     config: Config,
     path: str,
@@ -411,7 +420,7 @@ def cmd_bench_real(
     from .flights import default_workers, shared_data
     from .navdata import AirportDB
 
-    sys.stdout.reconfigure(errors="replace")
+    _any_letters()
     db = AirportDB.open(config.sim.xplane_path)
     source, cases = realcheck.load_cases(path)
     if show:
@@ -452,7 +461,7 @@ def cmd_verify_battery(config: Config, out: str, against: str | None, workers: i
     from .flights import default_workers
     from .navdata import AirportDB
 
-    sys.stdout.reconfigure(errors="replace")  # station names in any language, to a console that may not have them
+    _any_letters()
     db = AirportDB.open(config.sim.xplane_path)
     return battery.run(db, out, against, default_workers() if workers is None else workers, only, say=_say_now)
 
@@ -499,7 +508,7 @@ def cmd_verify_flights(
 
 
 def _verify_full(
-    db: AirportDB, count: int, show: str | None, mistakes: int | None = None, unusual: int | None = None, alone: int | None = None, seed: int = 1, asks: bool = False, stream: int = 0,
+    db: AirportDB, count: int | None, show: str | None, mistakes: int | None = None, unusual: int | None = None, alone: int | None = None, seed: int = 1, asks: bool = False, stream: int = 0,
     stars: bool = False, aircraft: str = "A20N", dump: str | None = None, against: str | None = None, workers: int = 1,
 ) -> int:  # fmt: skip
     """Gate to gate: clearance, taxi, takeoff, the climb, the cruise, the approach, landing and taxi to a stand.
@@ -520,16 +529,15 @@ def _verify_full(
     from .mistakes import fly_mistaken, mistakes_summary
     from .unusual import fly_unusual, unusual_summary
 
-    sys.stdout.reconfigure(errors="replace")  # station names in any language, to a console that may not have them
-    fly = (
-        partial(fly_alone, seed=alone)
-        if alone is not None
-        else partial(fly_recorded, seed=seed, asks=asks, stream=stream, stars=stars, aircraft=aircraft)
-        if mistakes is None and unusual is None
-        else partial(fly_mistaken, seed=mistakes)
-        if mistakes is not None
-        else partial(fly_unusual, seed=unusual)
-    )
+    _any_letters()
+    if alone is not None:
+        fly = partial(fly_alone, seed=alone)
+    elif mistakes is not None:
+        fly = partial(fly_mistaken, seed=mistakes)
+    elif unusual is not None:
+        fly = partial(fly_unusual, seed=unusual)
+    else:
+        fly = partial(fly_recorded, seed=seed, asks=asks, stream=stream, stars=stars, aircraft=aircraft)
     if show:
         problems, said, *record = fly(db, shared_data(db), *show.upper().split("-")[:2])
         print("\n".join(said))
@@ -598,7 +606,7 @@ def cmd_traffic(config: Config, args: Any) -> int:
     feed = realtraffic.RealTraffic(radius_nm=recording.header.get("radius_nm", realtraffic.RADIUS_NM), clock=lambda: now[0],
                                    recording=recording)  # fmt: skip
     fit = fitting.Fit(lambda: now[0])
-    own = {"lat": airport.lat, "lon": airport.lon, "on_ground": True, "elevation_m": airport.elev_ft * 0.3048}
+    own: SimState = {"lat": airport.lat, "lon": airport.lon, "on_ground": True, "elevation_m": airport.elev_ft * 0.3048}
     ends = [end for runway in airport.runways for end, _ in runway.ends()]
     busiest: dict[str, int] = dict.fromkeys(ends, 0)
     steps = int(recording.length_s / recording.interval_s)
@@ -626,7 +634,7 @@ def cmd_traffic(config: Config, args: Any) -> int:
             + "; ".join(parts)
         )
         now[0] += recording.interval_s
-    runway = max(busiest, key=busiest.get) if any(busiest.values()) else None
+    runway = max(busiest, key=lambda end: busiest[end]) if any(busiest.values()) else None
     if runway:
         # A departure of the user's holding short of the busiest runway from the start: when would it go?
         now[0] = 0.0

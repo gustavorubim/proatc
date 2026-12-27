@@ -7,9 +7,13 @@ The map never decides anything: it shows the taxi route the engine already gave.
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 from .navdata import Airport, latlon
 from .taxi import TaxiNetwork
+
+if TYPE_CHECKING:
+    from typing import Any
 
 HOLD_BACK_M = 75  # the hold-short mark is drawn this far before the runway's centreline
 OFF_ROUTE_M = 250  # further than this from the highlighted route, it is worked out again
@@ -95,7 +99,7 @@ def build_chart(airport: Airport, lines: list[str], net: TaxiNetwork) -> dict:
                 break
     runways = _runways(lines, origin)
     pavement = _pavement(lines, origin)
-    stands = [{"name": p.name, "at": list(project(origin, p.lat, p.lon))} for p in net.parking]
+    stands: list[dict[str, Any]] = [{"name": p.name, "at": list(project(origin, p.lat, p.lon))} for p in net.parking]
     xs: list[float] = []
     ys: list[float] = []
     for runway in runways:
@@ -148,7 +152,7 @@ def split_route(path: list[Point], position: Point, hold_index: int | None) -> t
     if hold_index is None or hold_index < ahead:
         return rest, [], None
     k = hold_index - ahead + 1  # the runway's point, in `rest`
-    need = HOLD_BACK_M
+    need: float = HOLD_BACK_M
     while k > 0:
         a, b = rest[k - 1], rest[k]
         length = math.dist(a, b)

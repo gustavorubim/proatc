@@ -44,9 +44,12 @@ from .resolver import HARMLESS
 from .xpbridge import magnetic_variation
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from pathlib import Path
+    from typing import Any
 
+    from .atis import Issue
+    from .centers import AnyStation
     from .engine import Engine, Reply
     from .navdata import Airport, AirportDB
     from .simstate import SimState
@@ -70,8 +73,9 @@ NOTHING = "(nothing)"
 BUILT_READBACK = ("copilot", "clicked")  # sources whose readback the app writes from the pending instruction
 
 
-def snapshot(raw: SimState) -> dict:
+def snapshot(state: SimState) -> dict:
     """The part of a sim snapshot that goes into the log."""
+    raw: Mapping[str, Any] = state
     kept = {key: raw[key] for key in RAW_KEYS if key in raw}
     if isinstance(kept.get("real_traffic"), list):
         kept["real_traffic"] = [
@@ -117,7 +121,7 @@ class Result:
         return "\n".join(lines)
 
 
-def load(path: Path) -> dict:
+def load(path: Path | str) -> dict:
     """A log from disk: "Save log"'s .json file, or a journal (.jsonl), in the shape `replay` takes."""
     import json
     from pathlib import Path
@@ -248,7 +252,8 @@ class _Replay:
         self.clock = _Clock()
         self.engine.now = self.clock
         self.book = AtisBook()
-        self.result = Result(differences=[])
+        self.differences: list[Difference] = []
+        self.result = Result(differences=self.differences)
         self.start = next((e["t"] for _, e in self.order if isinstance(e.get("t"), int | float)), 0.0)
         self.pilot: dict = {}
         self.early: set[int] = set()  # logged unprompted calls already made now, a little earlier
@@ -279,12 +284,13 @@ class _Replay:
 
     # ---- helpers ------------------------------------------------------------
 
-    def station_and_issue(self, raw: SimState) -> tuple:
+    def station_and_issue(self, raw: SimState) -> tuple[AnyStation | None, Issue | None]:
         _, station = current_station(self.db, raw)
         if station is None or station.kind == "atis":
             return None, None
-        weather = observe(self.db, station.airport, raw) if station.airport else None
-        issue = self.book.current(station.airport, weather, raw.get("zulu_seconds", 0.0)) if weather else None
+        airport = station.airport
+        weather = observe(self.db, airport, raw) if airport else None
+        issue = self.book.current(airport, weather, raw.get("zulu_seconds") or 0.0) if airport and weather else None
         return station, issue
 
     def entry(self, index: int, event: dict, said: str, logged: str, now: str, kind: str) -> Difference:
@@ -296,7 +302,7 @@ class _Replay:
         return answer
 
     def differ(self, answer: Difference) -> None:
-        self.result.differences.append(answer)
+        self.differences.append(answer)
 
     # ---- the three kinds of moment ------------------------------------------
 
@@ -379,7 +385,7 @@ class _Replay:
         answer = self.entry(index, event, "(unprompted)", NOTHING, now, "new")
         late = self.missed.pop(now, None)
         if late is not None and answer.at - late.at <= SHIFT_S:
-            self.result.differences.remove(late)
+            self.differences.remove(late)
             self.result.shifted += 1
             return
         coming = self.logged_soon(index, now, answer.at)

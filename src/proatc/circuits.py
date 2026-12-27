@@ -20,9 +20,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from .atis import Issue
+    from .centers import AirportStation
     from .engine import Engine, Reply
     from .intents import Intent
-    from .navdata import Airport, Station
+    from .navdata import Airport
     from .simstate import SimState
 
 CALLS = ("request_circuits", "request_extend_downwind", "request_orbit", "request_short_approach", "request_full_stop")
@@ -62,8 +63,8 @@ def _away(side: str) -> str:
 def handle(
     engine: Engine,
     intent: Intent,
-    station: Station,
-    issue: Issue,
+    station: AirportStation,
+    issue: Issue | None,
     raw: SimState,
     callsign: str,
     hello: str,
@@ -130,7 +131,7 @@ def handle(
 
 
 def spaced(
-    engine: Engine, intent: Intent, station: Station, raw: SimState, callsign: str, hello: str, faa: bool, runway: str
+    engine: Engine, intent: Intent, station: AirportStation, raw: SimState, callsign: str, hello: str, faa: bool, runway: str
 ) -> Reply | None:
     """What the tower does about traffic on final when a visual flight reports downwind or base: the downwind leg goes
     on, or an orbit. None where it can simply follow, or there is nobody."""
@@ -155,7 +156,7 @@ def spaced(
     return None
 
 
-def watch(engine: Engine, station: Station, raw: SimState, callsign: str) -> Reply | None:
+def watch(engine: Engine, station: AirportStation, raw: SimState, callsign: str) -> Reply | None:
     """The base turn the tower said it would call: once the traffic is past, or the leg is as long as it gets."""
     from .engine import Reply
 
@@ -176,7 +177,14 @@ def watch(engine: Engine, station: Station, raw: SimState, callsign: str) -> Rep
 
 
 def taxi_back(
-    engine: Engine, station: Station, issue: Issue | None, raw: SimState, callsign: str, hello: str, faa: bool, pressure_tail: str
+    engine: Engine,
+    station: AirportStation,
+    issue: Issue | None,
+    raw: SimState,
+    callsign: str,
+    hello: str,
+    faa: bool,
+    pressure_tail: str,
 ) -> Reply | None:
     """'Request taxi back': landed, and off again. A new departure, with the code and the circuits it had."""
     from .engine import Flight, Reply
@@ -193,7 +201,7 @@ def taxi_back(
     return engine._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
 
 
-def suggestions(engine: Engine, station: Station, raw: SimState, add: Callable[..., None]) -> None:
+def suggestions(engine: Engine, station: AirportStation, raw: SimState, add: Callable[..., None]) -> None:
     """The calls of a visual flight on a tower's frequency, in the air."""
     flight = engine.flight
     if flight.rules == "IFR" or flight.arrival or "lat" not in raw:

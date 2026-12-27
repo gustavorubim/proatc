@@ -16,6 +16,7 @@ import re
 from typing import TYPE_CHECKING
 
 from . import phraseology as say
+from .centers import is_centre, oceanic
 from .navdata import bearing
 
 if TYPE_CHECKING:
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
     from typing import Any
 
     from .atis import Issue
-    from .centers import AnyStation, CenterStation
+    from .centers import AnyStation
     from .engine import Engine, Flight, Reply
     from .intents import Intent
     from .navdata import Airport
@@ -153,7 +154,13 @@ def duration(minutes: int) -> str:
 def fuel_left_min(raw: SimState) -> int | None:
     """How long the fuel on board lasts at what the engines burn now, from the sim; None where it does not say."""
     total, flow = raw.get("fuel_kg"), raw.get("fuel_flow_kg_s")
-    burn = sum(value for value in flow if isinstance(value, (int, float)) and value > 0) if isinstance(flow, list) else flow
+    burn = (
+        sum(value for value in flow if isinstance(value, (int, float)) and value > 0)
+        if isinstance(flow, list)
+        else flow
+        if isinstance(flow, (int, float))
+        else None
+    )
     if not isinstance(total, (int, float)) or not burn or burn <= 0 or total <= 0:
         return None
     return int(min(total / burn / 60, 24 * 60))
@@ -171,7 +178,7 @@ def particulars(engine: Engine, raw: SimState) -> str:
 # ---- where to go ------------------------------------------------------------------------------------------------
 
 
-def suitable(engine: Engine, raw: SimState) -> tuple | None:
+def suitable(engine: Engine, raw: SimState) -> tuple[float, Airport] | None:
     """(miles, airport) of the nearest airport this aircraft can land at: a hard runway long enough for its kind,
     weather it can get in with. One with a controller and an approach is worth a few miles more. None over an ocean."""
     from . import answers, ifr
@@ -181,7 +188,7 @@ def suitable(engine: Engine, raw: SimState) -> tuple | None:
         return None
     category = aircraft_category(raw.get("aircraft_type"), engine._airline() is not None)
     need, alone = LANDING_NEEDS_M[category], NO_CONTROLLER_NM.get(category, NO_CONTROLLER_LIGHT_NM)
-    height = raw.get("elevation_m", 0.0) / 0.3048
+    height = (raw.get("elevation_m") or 0.0) / 0.3048
     for radius in LOOK_NM:
         ranked = []
         for miles, airport in engine.db.with_runway(raw["lat"], raw["lon"], radius, need):
@@ -204,7 +211,9 @@ def suitable(engine: Engine, raw: SimState) -> tuple | None:
 
 def _where(raw: SimState, airport: Airport, miles: float, faa: bool) -> str:
     """'Westfield, at your two o'clock, two five miles, longest runway seven thousand feet'."""
-    clock = round(((bearing(raw["lat"], raw["lon"], airport.lat, airport.lon) - raw.get("heading_true", 0.0)) % 360) / 30) or 12
+    clock = (
+        round(((bearing(raw["lat"], raw["lon"], airport.lat, airport.lon) - (raw.get("heading_true") or 0.0)) % 360) / 30) or 12
+    )
     longest = max(runway.length_m for runway in airport.runways)
     length = (
         f"{say.altitude(int(longest / 0.3048 / 100) * 100)} feet" if faa else f"{say.altitude(int(longest / 100) * 100)} metres"
@@ -243,7 +252,7 @@ def declare(
     note(flight, intent, engine.now())
     nature = f", {NATURES[flight.nature][0]}" if flight.nature in NATURES else ""
     lead = f"roger {flight.emergency}{nature}, squawk seven seven zero zero, "
-    radar = station.kind in ifr.RADAR_KINDS and not (station.kind == "center" and station.center.oceanic)
+    radar = station.kind in ifr.RADAR_KINDS and not (oceanic(station))
     if airborne and radar and flight.nature in CABIN:
         return _cabin(engine, station, raw, callsign, f"{hello}{lead}")
     if airborne and radar and intent.destination and engine._destination_airport(" ".join(intent.destination.split())):
@@ -262,13 +271,13 @@ def _offer(engine: Engine, station: AnyStation, raw: SimState) -> str:
     if found is None:
         return ""
     miles, airport = found
-    if station.kind == "tower" and station.airport.ident == airport.ident:
+    if not is_centre(station) and station.kind == "tower" and station.airport.ident == airport.ident:
         return ""  # its own tower: there is nothing to tell it
     flight.offered = airport.ident
     return f"nearest suitable airport {_where(raw, airport, miles, ifr._faa(station))}, "
 
 
-def _cabin(engine: Engine, station: CenterStation, raw: SimState, callsign: str, lead: str) -> Reply:
+def _cabin(engine: Engine, station: AnyStation, raw: SimState, callsign: str, lead: str) -> Reply:
     """An emergency descent is under way, not asked for: the controller gives the lowest level that is safe, the
     pressure if it is an altitude, and where to go. None of it is read back by a crew on oxygen."""
     from . import ifr
@@ -318,7 +327,7 @@ def minimum_fuel(
 
         return holding.leave(engine, station, raw, callsign, f"{hello}roger minimum fuel, ")
     arrival = flight.arrival
-    if arrival and arrival.hold and station.airport and arrival.airport == station.airport.ident:
+    if arrival and arrival.hold and not is_centre(station) and arrival.airport == station.airport.ident:
         return ifr._leave_hold(engine, station, issue, raw, variation, callsign, f"{hello}roger minimum fuel, ")
     return ifr._reply(engine, f"{callsign}, {hello}roger minimum fuel, no delay expected")
 
@@ -366,14 +375,15 @@ def hurried(flight: Flight) -> bool:
 # ---- what its transponder says ----------------------------------------------------------------------------------
 
 
-def watch(engine: Engine, station: AnyStation, raw: SimState, callsign: str) -> None:
+def watch(engine: Engine, station: AnyStation, raw: SimState, callsign: str) -> Reply | None:
     """A code for trouble set without a word: 7700 is asked about; 7600 is an aircraft that cannot be heard."""
     from . import ifr
 
     flight = engine.flight
-    if "squawk" not in raw or bool(raw.get("on_ground", True)):
+    squawk = raw.get("squawk")
+    if squawk is None or bool(raw.get("on_ground", True)):
         return None
-    code = f"{int(raw['squawk']):04d}"
+    code = f"{int(squawk):04d}"
     if code != flight.code_asked and flight.code_asked:
         flight.code_asked = None  # set back: should it come again, it is asked about again
     if code not in ("7600", "7700"):
@@ -423,7 +433,7 @@ def blind(engine: Engine, station: AnyStation, issue: Issue | None, raw: SimStat
     return False, None
 
 
-def heard_again(engine: Engine, intent: Intent, reply: Reply, callsign: str) -> Reply:
+def heard_again(engine: Engine, intent: Intent, reply: Reply | None, callsign: str) -> Reply | None:
     """A call from a flight taken for one without a radio: it is heard, and gets its code back."""
     from .engine import Reply
 

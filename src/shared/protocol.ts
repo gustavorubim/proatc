@@ -47,9 +47,15 @@ export interface Hotkeys {
   note: string
 }
 
+/** What a station does (navdata.py), or the en-route centre. */
+export type StationKind = 'atis' | 'delivery' | 'ground' | 'tower' | 'departure' | 'approach' | 'unicom' | 'center'
+
+/** Where the language model runs. */
+export type Provider = 'openrouter' | 'local' | 'builtin'
+
 export interface Frequency {
   mhz: string
-  kind: string
+  kind: StationKind
   label: string
   tuned: boolean
 }
@@ -58,7 +64,7 @@ export interface Frequency {
 export interface Chart {
   ident: string
   name: string
-  runways: { name: string; width: number; ends: [string, number, number][] }[]
+  runways: { name: string; width: number; ends: [RunwayEnd, RunwayEnd] }[]
   /** Polygons of rings of x, y, x, y…; a polygon's first ring is its outline, the rest are holes. */
   pavement: number[][][]
   /** Centrelines, as x1, y1, x2, y2… per taxiway. */
@@ -188,7 +194,7 @@ export interface TrafficView {
     name: string
     lat: number
     lon: number
-    runways: [[string, number, number], [string, number, number]][]
+    runways: [RunwayEnd, RunwayEnd][]
   }[]
   /**
    * What the map can draw besides the aircraft, and offers a switch for: from this X-Plane's own files
@@ -359,20 +365,20 @@ export interface EngineState {
     ptt_key?: string
     stt_device: string | null
     can_tune?: boolean
-    provider?: string
-    /** 'off', 'readbacks' or 'full': what the copilot does on the radio. */
-    copilot?: string
+    provider?: Provider
+    /** What the copilot does on the radio. */
+    copilot?: 'off' | 'readbacks' | 'full'
     /** The link to X-Plane (xpbridge.status): null before the engine is ready. */
     xplane?: XPlaneLink | null
   }
   aircraft: { callsign?: string; aircraft_type?: string; on_ground?: boolean; altitude_ft?: number } | null
   radio: {
     mhz: string | null
-    station: { callsign: string; kind: string; airport: string | null; distance_nm: number } | null
+    station: { callsign: string; kind: StationKind; airport: string | null; distance_nm: number } | null
     /** The radio selected for transmitting (1 or 2) while it is off or has no power. */
     off?: number | null
     /** The COM radio that is not transmitted on: heard when the aircraft's audio panel has it on. */
-    second?: { radio: number; mhz: string; listening: boolean; station: string | null; kind: string | null }
+    second?: { radio: number; mhz: string; listening: boolean; station: string | null; kind: StationKind | null }
   } | null
   airport: {
     ident: string
@@ -452,7 +458,12 @@ export interface EngineState {
   callsign_set?: string
   settings: {
     values: {
-      audio: { input_name: string | null; output_name: string | null }
+      audio: {
+        input_name: string | null
+        output_name: string | null
+        input_device: number | null
+        output_device: number | null
+      }
       ptt: { key: string; joystick: string | null; joystick_button: number | null }
       tts: {
         engine: 'kokoro' | 'phonon'
@@ -468,7 +479,7 @@ export interface EngineState {
       }
       llm: {
         model: string
-        provider: string
+        provider: Provider
         local_url: string
         local_model: string
         builtin_model: string
@@ -476,18 +487,20 @@ export interface EngineState {
       }
       radio: { enabled: boolean }
       atc: {
-        holding: string
-        copilot: string
+        holding: 'never' | 'sometimes' | 'always'
+        copilot: 'off' | 'readbacks' | 'full'
         traffic: boolean
-        chatter: string
+        chatter: 'off' | 'some' | 'busy'
         second_radio: boolean
         radio_power: boolean
         real_atis: boolean
         real_traffic: boolean
         datalink: boolean
       }
-      sim: { allow_tuning: boolean; auto_tune: boolean }
+      sim: { allow_tuning: boolean; auto_tune: boolean; xplane_path: string | null }
       remote: { enabled: boolean }
+      /** As they are kept; `hotkeys` of the state is what is shown. */
+      hotkeys: unknown
     }
     options: {
       inputs: { id: number; name: string }[]
@@ -734,6 +747,9 @@ export type EngineEvent =
   | ChartPage
   | SoundCheckEvent
   | { type: 'report_saved'; path: string; issue: string }
+
+/** The name of one end of a runway, and where it is. */
+export type RunwayEnd = [name: string, lat: number, lon: number]
 
 export type EngineMessage = EngineState | EngineEvent
 

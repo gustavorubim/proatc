@@ -18,9 +18,6 @@ from .config import private
 if TYPE_CHECKING:
     from typing import Any
 
-    from .airways import Airways
-    from .navfix import NavFix
-
 
 class _OnlyThese(pickle.Unpickler):
     def __init__(self, data: bytes, allowed: tuple[type, ...]) -> None:
@@ -34,9 +31,9 @@ class _OnlyThese(pickle.Unpickler):
         return kind
 
 
-def load(path: Path, stamp: str, *allowed: type) -> NavFix | None:
+def load(path: Path, stamp: str, *allowed: type) -> Any:
     """What was saved under `stamp`, or None: no cache, another stamp (the source file changed), or a file that
-    holds anything but `allowed` classes and plain data."""
+    holds anything but `allowed` classes and plain data. The caller names its type: it is what the caller saved."""
     try:
         saved_stamp, value = _OnlyThese(path.read_bytes(), allowed).load()
     except Exception:
@@ -44,7 +41,7 @@ def load(path: Path, stamp: str, *allowed: type) -> NavFix | None:
     return value if saved_stamp == stamp else None
 
 
-def save(path: Path, stamp: str, value: Airways | NavFix) -> None:
+def save(path: Path, stamp: str, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(pickle.dumps((stamp, value)))
+    path.write_bytes(pickle.dumps((stamp, value)))  # allowed(write): `load` makes a damaged one again
     private(path)

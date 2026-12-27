@@ -378,8 +378,8 @@ def decoded(airport: Airport, weather: Weather, letter: str, zulu_seconds: float
         wind = "Calm"
     else:
         direction = round(((weather.wind_dir_true + variation) % 360) / 10) * 10 or 360
-        gusting = weather.gust_kt and weather.gust_kt >= weather.wind_kt + 5
-        wind = f"{direction:03d}° / {round(weather.wind_kt)} kt" + (f", gusting {round(weather.gust_kt)}" if gusting else "")
+        gust = weather.gust_kt if weather.gust_kt and weather.gust_kt >= weather.wind_kt + 5 else None
+        wind = f"{direction:03d}° / {round(weather.wind_kt)} kt" + (f", gusting {round(gust)}" if gust else "")
     rows.append({"label": "Wind", "value": wind})
     if faa:
         miles = weather.visibility_sm

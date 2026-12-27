@@ -28,6 +28,7 @@ from .atis import (
     uses_faa_style,
     wind_on_runway,
 )
+from .centers import is_centre
 from .intents import Intent
 from .navdata import distance_nm
 from .procedures import choose_approach, given_approach
@@ -35,10 +36,10 @@ from .weather import from_snapshot
 
 if TYPE_CHECKING:
     from .atis import Issue
-    from .centers import AnyStation, CenterStation
+    from .centers import AirportStation, AnyStation, CenterStation
     from .engine import Engine, Reply
     from .ifr import Arrival
-    from .navdata import Airport, Station
+    from .navdata import Airport
     from .simstate import SimState
     from .weather import Weather
 
@@ -148,7 +149,7 @@ def information(
         "altitude": _altitude, "heading": _heading, "speed": _speed, "squawk": _squawk, "runway": _runway,
         "frequency": _frequency, "qnh": _pressure, "clearance": _clearance, "route": _route, "approach": _approach,
         "atis": _atis, "distance": _distance, "wind": _wind, "transition": _transition,
-    }.get(item)  # fmt: skip
+    }.get(item or "")  # fmt: skip
     if answer is None:
         # "Confirm?" with nothing named is about the last instruction.
         previous = engine.flight.last_said.get(station.key)
@@ -314,7 +315,7 @@ def _route(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | N
     return f"taxi to {engine._goal_words(faa)}{via}{limit}"
 
 
-def landing_runway(engine: Engine, airport: Airport, active: list[str], weather: Weather) -> str:
+def landing_runway(engine: Engine, airport: Airport, active: list[str], weather: Weather | None) -> str:
     """The runway the flight will be told to expect, as approach chooses it: the one asked for and granted; else the
     plan's when it is one of those landing; else the first landing. Found at Miami: the real ATIS landed 27 and 30,
     the plan said 30, and the centre said to expect 27, the first in the list, while approach would clear 30."""
@@ -428,7 +429,7 @@ def _atis(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | No
         return f"information {say.letter(issue.letter)} is current"
     airport = destination(engine)
     target = engine.db.station_of(airport, "atis") if airport else None
-    if target is None:
+    if airport is None or target is None:
         return "no A T I S available"
     return f"{airport.spoken_name} information on {say.frequency(target.khz)}"
 
@@ -458,7 +459,7 @@ def _wind(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | No
         return engine._wind(issue, variation, faa_for(station))
     airport = destination(engine)
     weather = weather_at(engine, airport, raw) if airport else None
-    if weather is None:
+    if airport is None or weather is None:
         return ""
     from .atis import Issue
 
@@ -554,8 +555,8 @@ def unable(
     else:
         text, expect = pending.text, pending.expect
         flight.pending = None
-    tower = station.kind == "tower" and station.airport is not None
-    rolling = raw.get("groundspeed_ms", 0.0) >= CANCEL_BELOW_MS
+    tower = station.airport if station.kind == "tower" else None
+    rolling = (raw.get("groundspeed_ms") or 0.0) >= CANCEL_BELOW_MS
     if not _airborne(raw) and flight.phase == Phase.TAKEOFF_CLEARED and tower:
         if rolling:
             return _reply(engine, f"{callsign}, {hello}roger")  # on the takeoff roll: the pilot's call to stop
@@ -596,7 +597,7 @@ def unable(
         relief = ifr.speed_request(engine, Intent("request_speed"), station, raw, callsign, hello, unable=True)
         if relief:
             return relief
-    landing_here = tower and flight.runway and flight.runway in {e for rw in station.airport.runways for e, _ in rw.ends()}
+    landing_here = tower and flight.runway and flight.runway in {e for rw in tower.runways for e, _ in rw.ends()}
     if flight.phase == Phase.LANDING_CLEARED and _airborne(raw) and landing_here and "runway" in expect:
         flight.landing_over()
         return _reply(engine, f"{callsign}, {hello}roger, landing clearance cancelled, say intentions")
@@ -685,9 +686,10 @@ def _radar_for(engine: Engine, raw: SimState) -> tuple[str, str, str] | None:
         found = engine._handoff(landing, "approach")
         if found:
             return found
-    center = engine.centers.at(raw["lat"], raw["lon"], ifr._feet(raw)) if engine.centers and "lat" in raw else None
-    if center:
-        target = engine.centers.station_for(center)
+    centers = engine.centers
+    center = centers.at(raw["lat"], raw["lon"], ifr._feet(raw)) if centers and "lat" in raw else None
+    if centers and center:
+        target = centers.station_for(center)
         return target.callsign, say.frequency(target.khz), f"{target.khz / 1000:.3f}"
     return None
 
@@ -723,7 +725,7 @@ DECLARING = {"mayday": "you are declaring a mayday", "pan_pan": "you are declari
              "report_leaving": "you request to leave the frequency"}  # fmt: skip
 
 
-def confirm_words(engine: Engine, intent: Intent, station: Station, raw: SimState) -> str:
+def confirm_words(engine: Engine, intent: Intent, station: AnyStation, raw: SimState) -> str:
     """What the controller asks the pilot to confirm, in its own words: "you request descent to flight level two
     zero zero". Only values the call carries are said. Empty when the call cannot be put as a request."""
     name = intent.intent
@@ -784,7 +786,7 @@ def way_out(engine: Engine, intent: Intent, station: AnyStation, raw: SimState, 
 def afis_runway(
     engine: Engine,
     intent: Intent,
-    station: Station,
+    station: AirportStation,
     issue: Issue | None,
     raw: SimState,
     variation: float,
@@ -835,7 +837,7 @@ def runway_request(
         if late or flight.phase == Phase.LANDING_CLEARED:
             return _reply(engine, f"{callsign}, {hello}unable runway {spoken}, continue {arrival.words()}")
         flight.requested_runway = (airport.ident, wanted, "arrival")
-        if station.kind == "approach" and here:
+        if station.kind == "approach" and not is_centre(station):
             new = ifr.replan(engine, station, issue, raw)
             if new:
                 return _reply(engine, f"{callsign}, {hello}roger, expect {new.words()}", {"runway": new.runway})
@@ -845,7 +847,7 @@ def runway_request(
         return _reply(engine, f"{callsign}, {hello}unable runway {spoken}, you are {cleared} runway {say.runway(flight.runway)}")
     flight.requested_runway = (airport.ident, wanted, "arrival" if airborne or flight.has_been_airborne else "departure")
     if airborne:
-        if station.kind == "tower" and here and (intent.flight_rules or flight.rules) != "IFR":
+        if station.kind == "tower" and not is_centre(station) and (intent.flight_rules or flight.rules) != "IFR":
             from . import vfr
 
             flight.runway = wanted
@@ -858,7 +860,7 @@ def runway_request(
     flight.runway = wanted
     # Held at the other runway for traffic: that wait is over, the flight now taxis to the new one.
     flight.waiting_takeoff = False
-    if flight.taxi_goal and flight.phase == Phase.TAXI_OUT and station.kind in ("ground", "tower"):
+    if flight.taxi_goal and flight.phase == Phase.TAXI_OUT and not is_centre(station) and station.kind in ("ground", "tower"):
         return engine._taxi_out(station, issue, raw, callsign, hello, faa, "")  # a new route to the new runway
     recleared, expect = ifr.reclear(engine, airport, wanted, faa)  # and a departure that leaves from it
     return _reply(

@@ -11,12 +11,17 @@ from pynput import keyboard
 from .config import NO_KEY
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Any
+
+    from .hotkeys import Hotkeys
+
+    type Key = keyboard.Key | keyboard.KeyCode
 
 log = logging.getLogger(__name__)
 
 
-def _parse_key(name: str) -> None:
+def _parse_key(name: str) -> Key | None:
     """The key of this name; None for no key at all."""
     if name == NO_KEY:
         return None
@@ -41,7 +46,13 @@ def _same_key(one: Any, other: Any) -> bool:
 
 
 class PushToTalk:
-    def __init__(self, key_name: str, on_down: Any = None, on_up: Any = None, hotkeys: Any = None) -> None:
+    def __init__(
+        self,
+        key_name: str,
+        on_down: Callable[[], Any] | None = None,
+        on_up: Callable[[], Any] | None = None,
+        hotkeys: Hotkeys | None = None,
+    ) -> None:
         self.key = _parse_key(key_name)
         self.hotkeys = hotkeys  # hears the same keys (hotkeys.py): one listener for both
         self.on_down = on_down  # called once each time transmission starts
@@ -53,7 +64,7 @@ class PushToTalk:
         # followed by the microphone opening for it.
         self.lock = threading.RLock()
         self.presses = 0  # which press this is: a job for an earlier one does not open the microphone
-        self._held = None  # the key as it was reported when it went down
+        self._held: Key | None = None  # the key as it was reported when it went down
         self._listener = keyboard.Listener(on_press=self._on_press, on_release=self._on_release)
 
     def set_key(self, key_name: str) -> None:

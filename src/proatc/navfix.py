@@ -16,10 +16,14 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import cache as cached
 from .config import PROJECT_DIR
 from .navdata import bearing, distance_nm
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 FOLDERS = ("Custom Data", "Resources/default data")
 UNKNOWN_FT = 60000  # the data writes 99,900 ft for a sector altitude it does not have (Pyongyang)
@@ -75,7 +79,7 @@ class NavFix:
             return None
 
         def rank(hold: Hold) -> tuple:
-            fits = level_ft is None or hold.min_ft <= level_ft <= (hold.max_ft or 99999)
+            fits = level_ft is None or hold.min_ft <= level_ft <= (hold.max_ft or 99999)  # allowed(zero): 0 is no upper limit
             return (hold.area != airport, not fits, hold.min_ft)
 
         return min(options, key=rank)
@@ -86,7 +90,12 @@ class NavFix:
         return feet if feet is not None and feet < UNKNOWN_FT else None
 
     def sector_safe_ft(
-        self, airport: str, centre: tuple[float, float], points: list, variation: float = 0.0, margin: bool = True
+        self,
+        airport: str,
+        centre: tuple[float, float],
+        points: Iterable[tuple[float, float]],
+        variation: float = 0.0,
+        margin: bool = True,
     ) -> int | None:
         """The minimum sector altitude that holds at every one of these positions: the highest of the sectors they
         are in. `centre` is the airport, `variation` magnetic minus true where the aircraft is. With a margin, a
@@ -256,7 +265,7 @@ def parse_mora(lines: list) -> dict[tuple[int, int], int]:
                 continue
             for offset, value in enumerate(t[2:32]):
                 if value.isdigit():
-                    mora[(lat, lon + offset)] = int(value) * 100
+                    mora[(lat, lon + offset)] = int(value) * 100  # allowed(longitude): cells of one row
         except (ValueError, IndexError, KeyError, OverflowError):
             continue  # a malformed row is skipped, not fatal
     return mora

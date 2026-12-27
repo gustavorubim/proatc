@@ -32,9 +32,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from .atis import Issue
-    from .centers import AnyStation
+    from .centers import AirportStation, AnyStation
     from .engine import Engine, Flight, Reply
-    from .navdata import Station
     from .simstate import SimState
 
 COMPASS = ["north", "north east", "east", "south east", "south", "south west", "west", "north west"]
@@ -48,7 +47,7 @@ SPECIAL_MAX_AREA = 1.0  # square degrees: larger restricted and danger areas are
 SPECIAL_VFR_MIN_SM = 1.0  # about 1500 metres
 
 
-def service(station: Station) -> str | None:
+def service(station: AnyStation) -> str | None:
     """'ctaf' (nobody there), 'unicom' (an operator who gives advisories), 'afis' (information only), or None."""
     kind, label = station.kind, getattr(station, "label", "") or ""
     if kind == "tower":
@@ -69,7 +68,7 @@ def visual(flight: Flight, raw: SimState) -> bool:
     if flight.rules or flight.said_rules:
         return (flight.rules or flight.said_rules) == "VFR"
     unplanned = not (flight.plan and flight.plan.destination) and flight.cleared_ft is None
-    return unplanned and raw.get("elevation_m", 0.0) / 0.3048 < CLASS_A_FT
+    return unplanned and (raw.get("elevation_m") or 0.0) / 0.3048 < CLASS_A_FT
 
 
 def compass(degrees: float) -> str:
@@ -147,7 +146,7 @@ def _not_above(space: Airspace | None, airport: Airport, feet: float) -> int:
 def ctaf(
     engine: Engine,
     intent: Intent,
-    station: Station,
+    station: AirportStation,
     issue: Issue | None,
     raw: SimState,
     variation: float,
@@ -185,7 +184,7 @@ def ctaf(
     return Reply("", note=f"No controller at {place}: your call went out to other traffic on the frequency.")
 
 
-def _clearance_elsewhere(engine: Engine, station: Station, raw: SimState) -> Reply:
+def _clearance_elsewhere(engine: Engine, station: AirportStation, raw: SimState) -> Reply:
     """Nobody on this frequency gives an I F R clearance: the app says who does."""
     from . import notower
     from .engine import Reply
@@ -197,7 +196,7 @@ def _clearance_elsewhere(engine: Engine, station: Station, raw: SimState) -> Rep
     return Reply("", note=f"No controller at {station.place}: call {target[0]} on {target[2]} for the I F R clearance.")
 
 
-def _cancelled_elsewhere(engine: Engine, station: Station, raw: SimState) -> Reply:
+def _cancelled_elsewhere(engine: Engine, station: AirportStation, raw: SimState) -> Reply:
     """Nobody on this frequency closes an I F R flight plan: the app says who does. In some countries the frequency is the
     centre's as well, and the centre hears it."""
     from . import notower
@@ -216,7 +215,7 @@ def _cancelled_elsewhere(engine: Engine, station: Station, raw: SimState) -> Rep
 
 
 def ctaf_suggestions(
-    engine: Engine, station: Station, issue: Issue | None, raw: SimState, callsign: str, kind: str
+    engine: Engine, station: AirportStation, issue: Issue | None, raw: SimState, callsign: str, kind: str
 ) -> list[dict]:
     """Self-announce calls for the app's buttons, built from where the aircraft is."""
     airport, flight = station.airport, engine.flight
@@ -224,7 +223,7 @@ def ctaf_suggestions(
     active = engine.active_runways(airport, issue)
     arrival = flight.arrival
     if arrival and arrival.airport == airport.ident:
-        runway = arrival.runway
+        runway: str | None = arrival.runway
     else:
         runway = flight.runway if flight.runway in active else (active[0] if active else None)
     spoken = f" runway {say.runway(runway)}" if runway else ""
@@ -275,7 +274,7 @@ def ctaf_suggestions(
 def afis(
     engine: Engine,
     intent: Intent,
-    station: Station,
+    station: AirportStation,
     issue: Issue | None,
     raw: SimState,
     variation: float,
@@ -309,7 +308,9 @@ def afis(
         if name == "runway_vacated" or (name == "request_taxi" and arrived):
             flight.phase = Phase.TAXI_IN
             return Reply(f"{callsign}, {hello}roger, taxi to parking at your discretion")
-        runway = flight.runway or engine._departure_runway(airport, issue, raw)
+        here = {end for each in airport.runways for end in (each.end1, each.end2)}
+        # The one it had, unless that was at another airport.
+        runway = flight.runway if flight.runway in here else engine._departure_runway(airport, issue, raw)
         if not runway:
             return None
         flight.runway = runway
@@ -354,7 +355,9 @@ def afis(
     return None
 
 
-def afis_suggestions(engine: Engine, station: Station, issue: Issue | None, raw: SimState, add: Callable[..., None]) -> None:
+def afis_suggestions(
+    engine: Engine, station: AirportStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     flight = engine.flight
     on_ground = bool(raw.get("on_ground", True))
     runway = f" runway {say.runway(flight.runway)}" if flight.runway else ""
@@ -379,7 +382,7 @@ def afis_suggestions(engine: Engine, station: Station, issue: Issue | None, raw:
 def below_minima(
     engine: Engine,
     intent: Intent,
-    station: Station,
+    station: AirportStation,
     issue: Issue | None,
     raw: SimState,
     callsign: str,
@@ -391,7 +394,7 @@ def below_minima(
     Returns None when the weather is fine and the ordinary reply applies."""
     from .engine import Reply
 
-    if vmc(issue, faa):
+    if issue is None or vmc(issue, faa):
         return None
     flight, airport = engine.flight, station.airport
     space = zone(engine, airport)
@@ -416,7 +419,7 @@ def below_minima(
 def departure(
     engine: Engine,
     intent: Intent,
-    station: Station,
+    station: AirportStation,
     issue: Issue | None,
     raw: SimState,
     callsign: str,
@@ -478,8 +481,8 @@ def join(engine: Engine, airport: Airport, runway: str, raw: SimState, faa: bool
 def inbound(
     engine: Engine,
     intent: Intent,
-    station: Station,
-    issue: Issue,
+    station: AirportStation,
+    issue: Issue | None,
     raw: SimState,
     callsign: str,
     hello: str,
@@ -504,26 +507,34 @@ def inbound(
 def _into_zone(engine: Engine, airport: Airport, raw: SimState, faa: bool) -> str:
     """The clearance into the airport's control zone, for a flight outside it: '' where none is needed."""
     space = zone(engine, airport)
-    outside = space is not None and "lat" in raw and not space.covers(raw["lat"], raw["lon"])
-    if outside and faa and space.kind == "B":
+    if space is None or "lat" not in raw or space.covers(raw["lat"], raw["lon"]):
+        return ""
+    if faa and space.kind == "B":
         return "cleared into the class Bravo airspace, "  # the one American airspace a VFR flight needs a clearance for
-    return "cleared to enter the control zone, " if outside and not faa else ""
+    return "" if faa else "cleared to enter the control zone, "
 
 
 def transit(
-    engine: Engine, intent: Intent, station: Station, issue: Issue | None, raw: SimState, callsign: str, hello: str, faa: bool
-) -> Reply:
+    engine: Engine,
+    intent: Intent,
+    station: AirportStation,
+    issue: Issue | None,
+    raw: SimState,
+    callsign: str,
+    hello: str,
+    faa: bool,
+) -> Reply | None:
     """Crossing a control zone (or class B, C or D airspace) without landing."""
     from .engine import Reply, _squawk
 
     flight, airport = engine.flight, station.airport
     space = zone(engine, airport)
-    feet = raw.get("elevation_m", 0.0) / 0.3048
+    feet, track = (raw.get("elevation_m") or 0.0) / 0.3048, raw.get("heading_true")
     tracked = station.kind == "tower"
-    if not tracked and engine.airspace and "lat" in raw and "heading_true" in raw:
+    if not tracked and engine.airspace and "lat" in raw and track is not None:
         # A radar controller clears you through whatever controlled airspace lies ahead, not only its own airport's.
         inside = [s for s in engine.airspace.at(raw["lat"], raw["lon"], feet) if s.kind in CONTROLLED]
-        ahead = engine.airspace.ahead(raw["lat"], raw["lon"], raw["heading_true"], feet, 15, CONTROLLED)[0]
+        ahead = engine.airspace.ahead(raw["lat"], raw["lon"], track, feet, 15, CONTROLLED)[0]
         space = ahead or (inside[0] if inside else space)
     if space is None or "lat" not in raw:
         return None
@@ -552,7 +563,9 @@ def transit(
     return Reply(f"{callsign}, {hello}{text}", expect)
 
 
-def leaving(engine: Engine, station: Station, raw: SimState, callsign: str, faa: bool, asked: bool = False) -> Reply | None:
+def leaving(
+    engine: Engine, station: AirportStation, raw: SimState, callsign: str, faa: bool, asked: bool = False
+) -> Reply | None:
     """'Frequency change approved' for a VFR flight that has left the zone, or says it is leaving."""
     from .engine import Reply
 
@@ -569,7 +582,7 @@ def leaving(engine: Engine, station: Station, raw: SimState, callsign: str, faa:
     return Reply(f"{callsign}, {'roger, ' if asked else 'leaving the control zone, '}frequency change approved{code}")
 
 
-def tick_tower(engine: Engine, station: Station, raw: SimState, callsign: str, faa: bool) -> Reply | None:
+def tick_tower(engine: Engine, station: AirportStation, raw: SimState, callsign: str, faa: bool) -> Reply | None:
     """Unprompted, from the tower: the frequency change once a VFR departure or a transit is clear of the zone."""
     flight, airport = engine.flight, station.airport
     if "lat" not in raw or bool(raw.get("on_ground", True)) or flight.told_leaving:
@@ -577,7 +590,7 @@ def tick_tower(engine: Engine, station: Station, raw: SimState, callsign: str, f
     space = zone(engine, airport)
     if space is None:
         return None
-    feet = raw.get("elevation_m", 0.0) / 0.3048
+    feet = (raw.get("elevation_m") or 0.0) / 0.3048
     inside = space.covers(raw["lat"], raw["lon"]) and feet <= space.ceiling_ft
     if flight.transit == airport.ident:
         if inside:
@@ -631,7 +644,7 @@ def radar_service(
 def to_the_field(
     engine: Engine,
     intent: Intent,
-    station: Station,
+    station: AirportStation,
     issue: Issue | None,
     raw: SimState,
     callsign: str,
@@ -678,7 +691,9 @@ def to_the_field(
     return Reply(f"{lead}{enter}{joining}, contact {target[0]} {target[1]}", {"runway": runway, "frequency": target[2]})
 
 
-def tick_radar(engine: Engine, station: Station, issue: Issue | None, raw: SimState, callsign: str, faa: bool) -> Reply | None:
+def tick_radar(
+    engine: Engine, station: AirportStation, issue: Issue | None, raw: SimState, callsign: str, faa: bool
+) -> Reply | None:
     """Unprompted, from the radar controller of the airport a visual flight is going to: the tower, once it is near."""
     if engine.flight.visual_to != station.airport.ident:
         return None
@@ -691,7 +706,7 @@ def tick_radar(engine: Engine, station: Station, issue: Issue | None, raw: SimSt
 def on_radar(
     engine: Engine,
     intent: Intent,
-    station: Station,
+    station: AirportStation,
     issue: Issue | None,
     raw: SimState,
     callsign: str,
@@ -737,12 +752,14 @@ def airspace_watch(engine: Engine, station: AnyStation, raw: SimState, callsign:
     from .engine import Reply
 
     flight, index = engine.flight, engine.airspace
-    if not index or not flight.following or "lat" not in raw or "heading_true" not in raw:
+    track = raw.get("heading_true")
+    if not index or not flight.following or "lat" not in raw or track is None:
         return None
-    feet = raw.get("elevation_m", 0.0) / 0.3048
-    lat, lon, track = raw["lat"], raw["lon"], raw["heading_true"]
-    space, miles = index.ahead(lat, lon, track, feet, AHEAD_NM, CONTROLLED, flight.airspace_called)
-    if space is not None:
+    feet = (raw.get("elevation_m") or 0.0) / 0.3048
+    lat, lon = raw["lat"], raw["lon"]
+    found = index.ahead(lat, lon, track, feet, AHEAD_NM, CONTROLLED, flight.airspace_called)
+    if found[0] is not None:
+        space, miles = found
         flight.airspace_called.add(space.name)
         middle = ((space.box[0] + space.box[1]) / 2, (space.box[2] + space.box[3]) / 2)
         # The tower to call is the one whose own zone this is; class B is entered through the radar controller.
@@ -762,14 +779,17 @@ def airspace_watch(engine: Engine, station: AnyStation, raw: SimState, callsign:
         return Reply(
             f"{callsign}, {what} {distance}, remain outside {'class ' + CLASS_WORD[space.kind] if faa and space.kind in CLASS_WORD else 'controlled airspace'}"
         )
-    space, miles = index.ahead(lat, lon, track, feet, AHEAD_NM, tuple(SPECIAL), flight.airspace_called)
-    if space is not None and space.area <= SPECIAL_MAX_AREA:
+    found = index.ahead(lat, lon, track, feet, AHEAD_NM, tuple(SPECIAL), flight.airspace_called)
+    if found[0] is not None and found[0].area <= SPECIAL_MAX_AREA:
+        space, miles = found
         flight.airspace_called.add(space.name)
         return Reply(f"{callsign}, caution, {SPECIAL[space.kind]} {say.miles(miles)} ahead on your present track")
     return None
 
 
-def tower_suggestions(engine: Engine, station: Station, issue: Issue | None, raw: SimState, add: Callable[..., None]) -> None:
+def tower_suggestions(
+    engine: Engine, station: AirportStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     """Extra calls for a VFR flight on a tower frequency."""
     flight = engine.flight
     airport = station.airport

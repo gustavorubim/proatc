@@ -50,9 +50,11 @@ export function DeviceChoice({
 const VOICE_REGION: Record<string, string> = { a: 'American', b: 'British' }
 
 function voiceName(voice: string): string {
-  const [code, name] = voice.split('_')
+  const [code = '', name] = voice.split('_')
+  if (!name) return voice // named some other way
   const who = code[1] === 'f' ? 'woman' : 'man'
-  return `${name[0].toUpperCase()}${name.slice(1)} (${VOICE_REGION[code[0]] ?? code[0]} ${who})`
+  const region = code.charAt(0)
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} (${VOICE_REGION[region] ?? region} ${who})`
 }
 
 const MARK = { ok: '✓', bad: '✗', unknown: '?' } as const
@@ -119,7 +121,7 @@ function SoundCheckPanel({
   return (
     <div className="sound-check" aria-live="polite">
       <div className="eyebrow">
-        {check.step ? `Step ${check.step} of ${check.total} · ` : ''}
+        {check.step && check.total ? `Step ${check.step} of ${check.total} · ` : ''}
         {check.title}
       </div>
       <p>{check.text}</p>

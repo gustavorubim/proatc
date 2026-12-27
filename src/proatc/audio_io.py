@@ -12,8 +12,8 @@ import numpy as np
 import sounddevice as sd
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from typing import Any
+    from collections.abc import Iterable, Iterator
+    from typing import Any, Literal
 
 MIC_RATE = 16000  # what speech-to-text models expect
 
@@ -25,7 +25,9 @@ STUCK_S = 5.0  # a tenth of a second of sound that takes this long to hand over:
 _card = threading.RLock()
 _in_use = 0
 _looked_at = float("-inf")
-on_look = None  # called after the devices were listed again (the session's choices for the settings window)
+on_look: Callable[[], None] | None = (
+    None  # called after the devices were listed again (the session's choices for the settings window)
+)
 
 
 class _stream_open:
@@ -36,7 +38,7 @@ class _stream_open:
         with _card:
             _in_use += 1
 
-    def __exit__(self, *error: Any) -> bool:
+    def __exit__(self, *error: Any) -> Literal[False]:
         global _in_use
         with _card:
             _in_use -= 1
@@ -306,7 +308,7 @@ class Player(Chosen):
             return
         self._now("all", failed)
 
-    def play_stream(self, pieces: list, sample_rate: int) -> int:
+    def play_stream(self, pieces: Iterable, sample_rate: int) -> int:
         """Play sound that is still being made: each piece as it arrives. Returns a ticket for `wait`."""
         with self._lock:
             self._generation += 1
@@ -318,7 +320,7 @@ class Player(Chosen):
         threading.Thread(target=self._feed, args=(ticket, pieces, sample_rate), name="speech", daemon=True).start()
         return ticket
 
-    def _feed(self, ticket: int, pieces: list, sample_rate: int) -> None:
+    def _feed(self, ticket: int, pieces: Iterable, sample_rate: int) -> None:
         blocks = self._blocks(pieces, max(int(sample_rate * STREAM_STEP_S), 1))
         places = [(self.device, "")] if self.meter is not None else self._places()
         failed: object = "there is no device"
@@ -374,12 +376,12 @@ class Player(Chosen):
                     self._ends_at, self._writing_since = time.monotonic(), None
 
     @staticmethod
-    def _blocks(pieces: list, step: int) -> Iterator:
+    def _blocks(pieces: Iterable, step: int) -> Iterator:
         """The sound in short steps, so a cut-off is heard at once."""
-        pieces = iter(pieces)
+        coming = iter(pieces)
         while True:
             try:
-                piece = next(pieces)
+                piece = next(coming)
             except StopIteration:
                 return
             except Exception as error:

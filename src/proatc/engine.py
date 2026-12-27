@@ -36,14 +36,15 @@ from .atis import (
     uses_faa_style,
     wind_on_runway,
 )
+from .centers import is_centre
 from .countries import in_us
 from .intents import Intent
 from .navdata import (
     GROUND_SIDE,
     Airport,
     AirportDB,
-    Station,
     bearing,
+    between,
     distance_nm,
     expect_station,
     forget_stations,
@@ -69,17 +70,20 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
 
-    from .airspace import AirspaceIndex
+    from .airspace import Airspace, AirspaceIndex
     from .airways import Airways
-    from .centers import AnyStation, CenterIndex
+    from .centers import AirportStation, AnyStation, CenterIndex
     from .datis import RealAtis
     from .flightplan import FlightPlan
     from .holding import HoldState
     from .ifr import Arrival
+    from .metar import MetarStore
     from .navdata import Runway
     from .navfix import NavFix
     from .procedures import NavaidNames, Procedure, Procedures
     from .questions import Question
+    from .realrunways import RunwayWatch
+    from .restrictions import Constraint
     from .simstate import SimState
     from .taxi import Parking, Route
     from .weather import Weather
@@ -212,12 +216,14 @@ class Flight:
     told_approach: bool = False
     told_sector: str | None = None  # last centre the flight was sent to
     approach_told_by: str | None = None  # the station that last said "contact approach"
-    left_sector: tuple | None = None  # (centre, lat, lon, its kHz): the centre that handed the flight on, and where
+    left_sector: tuple[str, float, float, int | None] | None = (
+        None  # (centre, lat, lon, its kHz): the centre that handed the flight on, and where
+    )
     sector_ahead: str | None = None  # the centre the flight was sent to before reaching its boundary
     direct_to: str | None = None
     next_frequency: str | None = None  # the frequency of the last hand-off, until a call is made on it
     handoffs: int = 0  # how many hand-offs have been given: the same frequency given twice is two hand-offs
-    next_contact: tuple[str, str] | None = None  # (station, "Eastfield Tower one one niner decimal one"): that hand-off
+    next_contact: tuple[str | None, str] | None = None  # (station, "Eastfield Tower one one niner decimal one"): that hand-off
     # (airport, runway, "departure" or "arrival"): asked for and granted, for that purpose only. It is checked
     # against the wind again every time it is used, and dropped once used or once the wind rules it out.
     requested_runway: tuple[str, str, str] | None = None
@@ -231,7 +237,7 @@ class Flight:
     requested_approach: str | None = None  # the approach family asked for before reaching approach ("RNAV")
     requested_variant: str | None = None  # and its letter, when the pilot named one: "Z" for the R NAV Z
     star_procedure: Procedure | None = None
-    constraints: list | None = None  # restrictions.Constraint along the STAR; None until looked up
+    constraints: list[Constraint] | None = None  # along the STAR; None until looked up
     deviating: bool = False  # off track around weather
     low_altitude_called: bool = False
     emergency: str | None = None  # "mayday" or "pan pan"
@@ -254,7 +260,7 @@ class Flight:
     backtrack: bool = False  # the taxi route ends where the runway is entered: the tower clears a backtrack first
     backtracking: bool = False  # cleared to backtrack and line up: the takeoff clearance comes at the threshold
     clearance_runway: str | None = None  # the runway the clearance's departure (SID) was chosen for
-    sid_constraints: list | None = None  # restrictions.Constraint: the SID's 'at or above' crossings
+    sid_constraints: list[Constraint] | None = None  # the SID's 'at or above' crossings
     atis_seen: dict[str, str] = field(default_factory=dict)  # airport -> information letter last heard
     # The landing: changed only by `clear_to_land`, `continue_approach`, `landing_over` and `go_around` below.
     awaiting_landing: bool = False  # told to continue approach; landing clearance still to come
@@ -301,18 +307,20 @@ class Flight:
     last_note: str = ""  # why the last call got no answer, for the app
     last_event: str = ""  # the kind of the last controller transmission, for the flight log
     seen_at: tuple | None = None  # (lat, lon, on the ground) at the last look at the aircraft
-    sid_path: list = field(default_factory=list)  # the SID's track over the ground, for route watching
-    star_path: list = field(default_factory=list)
+    sid_path: list[tuple[float, float]] = field(default_factory=list)  # the SID's track over the ground, for route watching
+    star_path: list[tuple[float, float]] = field(default_factory=list)
     star_runway: str | None = None  # the runway the arrival's track was last laid out to, once approach has given one
-    sid_fixes: list = field(default_factory=list)  # the SID's waypoints as (name, lat, lon): the way back to it
-    star_fixes: list = field(default_factory=list)
+    sid_fixes: list[tuple[str, float, float]] = field(
+        default_factory=list
+    )  # the SID's waypoints as (name, lat, lon): the way back to it
+    star_fixes: list[tuple[str, float, float]] = field(default_factory=list)
     question: Question | None = None  # what a controller asked and the pilot has not answered
     off_route_since: float | None = None
     off_route_called: set[str] = field(default_factory=set)
     shortcut_decided: bool = False  # whether a centre has looked, once, at giving this flight a shorter way
     on_track: set[str] = field(default_factory=set)  # the SID, STAR or route the aircraft has been on: only those are watched
     qnh_told: bool = False  # the destination's pressure was given with a descent to an altitude
-    route_points: list | None = None  # the filed route, waypoint by waypoint; None until worked out
+    route_points: list[tuple[str, float, float]] | None = None  # the filed route, waypoint by waypoint; None until worked out
 
     def clear_to_land(self, runway: str, behind: bool = False) -> None:
         self.runway, self.phase, self.cleared_behind = runway, Phase.LANDING_CLEARED, behind
@@ -393,9 +401,7 @@ def _taxiway_near(network: TaxiNetwork, taxi: set[int], runway: Runway) -> bool:
 def _runway_nm(airport: Airport, lat: float, lon: float) -> float:
     """Distance to the airport's nearest runway: to its ends and its middle."""
     points = [
-        point
-        for r in airport.runways
-        for point in ((r.lat1, r.lon1), (r.lat2, r.lon2), ((r.lat1 + r.lat2) / 2, (r.lon1 + r.lon2) / 2))
+        point for r in airport.runways for point in ((r.lat1, r.lon1), (r.lat2, r.lon2), between(r.lat1, r.lon1, r.lat2, r.lon2))
     ]
     return min((distance_nm(lat, lon, *point) for point in points), default=99.0)
 
@@ -409,9 +415,10 @@ def _squawk(rng: random.Random) -> str:
 
 class Engine:
     def __init__(
-        self, db: AirportDB, seed: int | None = None, procedures: Callable | None=None, centers: CenterIndex | None=None, navaids: NavaidNames | None=None, clock: Any=None,
-        navfix: NavFix | None=None, metars: Any=None, holding: str = "never", traffic: bool = True, airspace: AirspaceIndex | None=None, airways: Airways | None=None,
-        real_atis: RealAtis | None=None,
+        self, db: AirportDB, seed: int | None = None, procedures: Callable[[str], Procedures] | None = None,
+        centers: CenterIndex | None = None, navaids: NavaidNames | None = None, clock: Callable[[], float] | None = None,
+        navfix: NavFix | None = None, metars: MetarStore | None = None, holding: str = "never", traffic: bool = True,
+        airspace: AirspaceIndex | None = None, airways: Airways | None = None, real_atis: RealAtis | None = None,
     ) -> None:  # fmt: skip
         self.db = db
         # datis.RealAtis: the runways airports are really using, from their real digital ATIS. Used on real weather
@@ -420,11 +427,11 @@ class Engine:
         self._real_weather = False  # whether the sim was last seen on real weather
         # realrunways.RunwayWatch: the runways real aircraft are seen landing on and leaving, wherever the real
         # traffic feed reaches. Set by the session while real-world traffic and real-world runways are both on.
-        self.runway_watch = None
+        self.runway_watch: RunwayWatch | None = None
         self.airways = airways  # airways.Airways: the waypoints along each airway
         self.airspace = airspace  # airspace.AirspaceIndex: control zones, class B/C/D, restricted areas
-        self._zones: dict = {}  # airport -> its control zone
-        self._patterns: dict = {}  # airport -> {runway: "left" | "right"}
+        self._zones: dict[str, Airspace | None] = {}  # airport -> its control zone
+        self._patterns: dict[str, dict[str, str]] = {}  # airport -> {runway: "left" | "right"}
         self.traffic_enabled = traffic  # traffic calls and runway sequencing against the sim's other aircraft
         self._traffic_seen: dict[int, float] = {}  # target -> when it was last called
         # How real aircraft, when the feed is on, are fitted around: they never give way (fitting.py).
@@ -433,8 +440,9 @@ class Engine:
         self.metars = metars  # metar.MetarStore: reported weather at any airport
         self.holding = holding  # "never", "sometimes" or "always": holds before the approach
         self.now = clock or time.monotonic  # seconds; tests pass their own
+        self.clock: Callable[[], float]  # set by the session: `now`, which the radio stops while the sim is paused
         self._load_procedures = procedures  # ident -> procedures.Procedures; default reads X-Plane's CIFP
-        self._procedures: dict = {}
+        self._procedures: dict[str, Procedures] = {}
         self.centers = centers  # centers.CenterIndex or None
         self.navaids = navaids  # procedures.NavaidNames or None
         self.flight = Flight()
@@ -443,7 +451,7 @@ class Engine:
         self.voiced = False
         self._unheard: Unheard | None = None  # with `flight.unsaid`: what was decided with it
         forget_runways()  # a new session: no plan yet, and nothing known of any airport's taxiways
-        self.last_raw: dict = {}  # the latest sim snapshot the engine was shown
+        self.last_raw: SimState = {}  # the latest sim snapshot the engine was shown
         self.lock = threading.RLock()
         self._networks: dict[str, TaxiNetwork] = {}
         self._closed: dict[str, set[str]] = {}  # airport -> runway ends no taxiway reaches
@@ -454,7 +462,9 @@ class Engine:
         # squawk codes, stands and delays.
         self.seed = seed if seed is not None else random.SystemRandom().randrange(2**31)
         self._rng = random.Random(self.seed)
-        self.on_new_flight = None  # called once a new flight begins (`reset`): the app clears what it showed of the last
+        self.on_new_flight: Callable[[], None] | None = (
+            None  # called once a new flight begins (`reset`): the app clears what it showed of the last
+        )
 
     # ---- helpers ------------------------------------------------------------
 
@@ -479,7 +489,7 @@ class Engine:
         out (at a holding point, in a queue) has started: its clearance and contacts are kept."""
         with self.lock:
             flight = self.flight
-            stopped = bool(self.last_raw.get("on_ground", True)) and self.last_raw.get("groundspeed_ms", 0.0) < 1
+            stopped = bool(self.last_raw.get("on_ground", True)) and (self.last_raw.get("groundspeed_ms") or 0.0) < 1
             on_its_way = not flight.has_been_airborne and flight.phase not in (Phase.PARKED, Phase.TAXI_IN)
             if stopped and not on_its_way and (flight.has_been_airborne or flight.squawk or flight.contacted):
                 self.reset()
@@ -610,7 +620,8 @@ class Engine:
         apt.dat has no mark for a closed runway: a runway closed for good is taken out of the scenery or drawn
         without the taxiways that joined it, which is what is looked for here."""
         if airport.ident not in self._closed:
-            network, closed = self.network(airport), set()
+            network = self.network(airport)
+            closed: set[str] = set()
             if network.usable:
                 taxi = network.taxi_nodes()
                 joined = {
@@ -667,8 +678,9 @@ class Engine:
         filed = say.filed_callsign(self.filed_callsign(raw))
         if filed:
             return filed
-        if raw.get("tail_number"):
-            return say.spoken_callsign(raw["tail_number"])
+        registration = raw.get("tail_number")
+        if registration:
+            return say.spoken_callsign(registration)
         return intent.callsign if intent and intent.callsign else "Station calling"
 
     @staticmethod
@@ -681,10 +693,10 @@ class Engine:
         direction = round(((weather.wind_dir_true + variation) % 360) / 10) * 10 or 360
         spoken = say.digits(f"{direction:03d}")
         knots = say.digits(round(weather.wind_kt))
-        gusting = weather.gust_kt and weather.gust_kt >= weather.wind_kt + 5
+        gust = weather.gust_kt if weather.gust_kt and weather.gust_kt >= weather.wind_kt + 5 else None
         if faa:
-            return f"wind {spoken} at {knots}" + (f" gust {say.digits(round(weather.gust_kt))}" if gusting else "")
-        return f"wind {spoken} degrees {knots}" + (f" gusting {say.digits(round(weather.gust_kt))}" if gusting else "") + " knots"
+            return f"wind {spoken} at {knots}" + (f" gust {say.digits(round(gust))}" if gust else "")
+        return f"wind {spoken} degrees {knots}" + (f" gusting {say.digits(round(gust))}" if gust else "") + " knots"
 
     @staticmethod
     def _pressure(issue: Issue | None, faa: bool) -> tuple[str, float | None]:
@@ -716,7 +728,7 @@ class Engine:
                 return known
         return self.db.named(said) if said else None
 
-    def _plan_from_clearance(self, origin: str, destination: str) -> None:
+    def _plan_from_clearance(self, origin: str | None, destination: str) -> None:
         from .flightplan import FlightPlan
 
         self.flight.plan = FlightPlan(origin=origin, destination=destination, source="clearance")
@@ -784,7 +796,8 @@ class Engine:
         the flight is being sent there: on that frequency it is this station that answers."""
         bearing_from = None
         if raw and "lat" in raw:
-            variation = raw.get("heading_mag", 0.0) - raw.get("heading_true", 0.0) if "heading_true" in raw else 0.0
+            true = raw.get("heading_true")
+            variation = (raw.get("heading_mag") or 0.0) - true if true is not None else 0.0
             bearing_from = (bearing(airport.lat, airport.lon, raw["lat"], raw["lon"]) + variation) % 360
         station = self.db.station_of(airport, kind, bearing_from)
         if not station:
@@ -795,7 +808,7 @@ class Engine:
             expect_station(station.khz, station.key)
         return station.callsign, say.frequency(station.khz), f"{station.khz / 1000:.3f}"
 
-    def _greeting(self, station: Station) -> str:
+    def _greeting(self, station: AnyStation) -> str:
         """The station names itself on the pilot's first call only."""
         key = station.key
         if key in self.flight.contacted:
@@ -909,7 +922,7 @@ class Engine:
     # ---- main entry ---------------------------------------------------------
 
     def handle(
-        self, intent: Intent, station: Station, issue: Issue | None, raw: SimState, variation: float = 0.0
+        self, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float = 0.0
     ) -> Reply | None:
         """The answer to a pilot's call. An instruction decided and not heard yet is put aside while it is worked out,
         and stands again after it, unless the call brought another or changed what the first was about."""
@@ -918,7 +931,7 @@ class Engine:
             reply = self._answer(intent, station, issue, raw, variation)
             return emergency.heard_again(self, intent, reply, self._callsign(raw, intent)) if cut_off else reply
 
-    def _answer(self, intent: Intent, station: Station, issue: Issue | None, raw: SimState, variation: float) -> Reply | None:
+    def _answer(self, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> Reply | None:
         with self.lock:
             flight, unheard = self.flight, self._unheard
             if unheard is None or flight.unsaid is None:
@@ -929,7 +942,7 @@ class Engine:
                 self._unheard = None
             return reply
 
-    def _handle(self, intent: Intent, station: Station, issue: Issue | None, raw: SimState, variation: float) -> Reply | None:
+    def _handle(self, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> Reply | None:
         with self.lock:
             self._observe(raw)
             key = station.key
@@ -995,7 +1008,7 @@ class Engine:
             questions.settle(self, intent, station)
             return self._said(reply, key)
 
-    def confirm_request(self, intent: Intent, station: Station, raw: SimState) -> Reply | None:
+    def confirm_request(self, intent: Intent, station: AnyStation, raw: SimState) -> Reply | None:
         """'Confirm you request descent to flight level two zero zero': asked when a call was understood only on a
         second reading (resolver.py). None when the call cannot be put as a question; the caller then answers
         as it would have without it."""
@@ -1010,7 +1023,7 @@ class Engine:
             reply.asks = {"intent": {key: value for key, value in said.items() if value != ""}}
             return self._said(reply, station.key)
 
-    def _runway_as_written(self, intent: Intent, station: Station) -> Intent:
+    def _runway_as_written(self, intent: Intent, station: AnyStation) -> Intent:
         """A runway the pilot said, written the way the airport writes it. The language model writes '04R' and '09';
         an airport in the United States calls them '4R' and '9'. Compared as they came, a correct readback of
         "runway four right" was refused and a request for it was not found."""
@@ -1038,11 +1051,11 @@ class Engine:
             questions.record(self, key, reply)
         return reply
 
-    def _greeting_if(self, station: Station) -> str:
+    def _greeting_if(self, station: AnyStation) -> str:
         """The station's name when this is the first call to it, without counting the call as made yet."""
         return "" if station.key in self.flight.contacted else f"{station.callsign}, "
 
-    def _meaning(self, intent: Intent, station: Station, raw: SimState) -> Intent:
+    def _meaning(self, intent: Intent, station: AnyStation, raw: SimState) -> Intent:
         """Calls that mean another call where the aircraft is: 'request delay' in the air is a hold,
         'request return' in the air a diversion back, a check-in on the ground a first call."""
         name, airborne = intent.intent, not bool(raw.get("on_ground", True))
@@ -1064,7 +1077,7 @@ class Engine:
         return intent
 
     def _common(
-        self, intent: Intent, station: Station, issue: Issue | None, raw: SimState, variation: float, callsign: str
+        self, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float, callsign: str
     ) -> Reply | None:
         """Calls every controller answers alike: a radio check, a question, 'unable', a runway, 'not ready yet'."""
         name, on_ground = intent.intent, bool(raw.get("on_ground", True))
@@ -1075,13 +1088,13 @@ class Engine:
         informing = vfr.service(station) if station.airport else None
         if informing == "afis" and name not in ("radio_check", "request_information", "request_runway"):
             return None  # an information service gives no instructions: its own rules, or a plain "roger"
-        if informing == "afis" and name == "request_runway":
+        if informing == "afis" and name == "request_runway" and not is_centre(station):
             return answers.afis_runway(self, intent, station, issue, raw, variation, callsign, self._greeting(station))
         if name in ("request_delay", "report_leaving", "request_return") and not on_ground:
             return None
         if name == "request_return":
             kinds = {freq.kind for freq in station.airport.freqs} if station.airport else set()
-            if not station.airport or station.kind != "ground" and (station.kind != "tower" or "ground" in kinds):
+            if is_centre(station) or station.kind != "ground" and (station.kind != "tower" or "ground" in kinds):
                 return None  # another controller's: the way out sends the pilot there
             if self.flight.phase == Phase.PARKED and not self.flight.has_been_airborne:
                 return Reply(f"{callsign}, {self._greeting(station)}roger")  # at the stand already
@@ -1114,10 +1127,12 @@ class Engine:
                 return True
         return False
 
-    def _gives_clearance(self, station: Station, kinds: set[str], raw: SimState) -> bool:
+    def _gives_clearance(self, station: AnyStation, kinds: set[str], raw: SimState) -> bool:
         """Delivery gives clearances; without one, ground does; without either, tower. A flight that
         starts on the runway (as X-Plane likes to place them) gets it from tower rather than being
         sent back to delivery."""
+        if is_centre(station):
+            return False
         if station.kind == "delivery":
             return True
         if station.kind == "ground":
@@ -1147,7 +1162,7 @@ class Engine:
         near = lambda lat, lon: distance_nm(raw["lat"], raw["lon"], lat, lon) < ON_STAND_NM  # noqa: E731
         return stand is not None and near(stand.lat, stand.lon) and near(*flight.origin) and not self.on_runway(airport, raw)
 
-    def waiting_on(self, station: Station, raw: SimState) -> bool:
+    def waiting_on(self, station: AnyStation, raw: SimState) -> bool:
         """Whether the controller on frequency is the one waiting for a readback: the station that gave the
         instruction, or whoever answers on the frequency it was given on (where a centre and an airport share
         one, which of them answers can change while the pilot has not touched the radio)."""
@@ -1161,7 +1176,7 @@ class Engine:
         khz = tuned_khz(raw)
         return flight.pending_khz is not None and khz is not None and abs(khz - flight.pending_khz) <= 5
 
-    def _reached(self, station: Station, raw: SimState) -> None:
+    def _reached(self, station: AnyStation, raw: SimState) -> None:
         """A call on the frequency the flight was handed to completes the hand-off: there is no frequency left
         to follow, and a hand-off not yet read back to the controller who gave it has been obeyed instead."""
         flight, khz = self.flight, getattr(station, "khz", None)
@@ -1173,7 +1188,7 @@ class Engine:
         if handed and not self.waiting_on(station, raw) and abs(float(handed) * 1000 - khz) <= 5:
             flight.pending = None
 
-    def _not_for(self, station: Station, raw: SimState) -> str:
+    def _not_for(self, station: AnyStation, raw: SimState) -> str:
         """Why a readback got no answer: the instruction it reads back was another controller's."""
         if self.flight.pending is None or self.flight.pending is self.flight.linked or self.waiting_on(station, raw):
             return ""
@@ -1196,7 +1211,7 @@ class Engine:
         flight.pending_khz = tuned_khz(self.last_raw)
 
     def _decide(
-        self, intent: Intent, station: Station, issue: Issue | None, raw: SimState, variation: float, callsign: str
+        self, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float, callsign: str
     ) -> Reply | None:
         self.flight.said_rules = intent.flight_rules or self.flight.said_rules
         redirected = self._wrong_airport(intent, station, raw, callsign)
@@ -1213,7 +1228,7 @@ class Engine:
             if released is not None:
                 self.flight.contacted.add(station.key)
                 return released
-        if station.kind == "center":
+        if is_centre(station):
             return None
         airport, flight = station.airport, self.flight
         faa = uses_faa_style(airport.ident)
@@ -1251,7 +1266,8 @@ class Engine:
             early = intent.intent in ("request_pushback", "request_taxi") and not gives_clearance
             if intent.intent == "ready_for_departure" or (early and self._at_stand(airport, raw)):
                 intent = replace(intent, intent="request_clearance", flight_rules="IFR")
-        if intent.intent == "request_clearance" and on_ground and flight.has_been_airborne and raw.get("groundspeed_ms", 0.0) < 1:
+        stopped = (raw.get("groundspeed_ms") or 0.0) < 1
+        if intent.intent == "request_clearance" and on_ground and flight.has_been_airborne and stopped:
             # Landed, parked, and asking for a clearance: this is the next leg.
             self.reset()
             flight = self.flight
@@ -1263,6 +1279,7 @@ class Engine:
                 target = self._handoff(airport, "delivery", to_aircraft=True) or self._handoff(
                     airport, "ground", to_aircraft=True
                 )
+                assert target is not None, "the tower or the ground gives it where the airport has nobody below them"
                 return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]} for clearance", {"frequency": target[2]})
             if gives_clearance:
                 flight.runway = self._departure_runway(airport, issue, raw)
@@ -1276,6 +1293,7 @@ class Engine:
                 target = self._handoff(airport, "delivery", to_aircraft=True) or self._handoff(
                     airport, "ground", to_aircraft=True
                 )
+                assert target is not None, "the tower or the ground gives it where the airport has nobody below them"
                 return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]} for clearance", {"frequency": target[2]})
             if not gives_clearance:
                 return None
@@ -1308,7 +1326,7 @@ class Engine:
                     handing,
                 )  # fmt: skip
             if has_plan:
-                return _then(ifr.clearance(self, station, issue, raw, callsign, hello, faa, atis_part, on_correct), handing)
+                return _then(ifr.clearance(self, airport, issue, raw, callsign, hello, faa, atis_part, on_correct), handing)
             asked = self._spoken_destination(intent.destination)
             if not asked and not flight.destination:
                 return Reply(f"{callsign}, {hello}say destination")
@@ -1317,7 +1335,7 @@ class Engine:
                 # No plan was loaded, but the destination is an airport: the plan is the two airports and no route,
                 # so that the flight is cleared, climbed and brought down to it as one with a plan filed is.
                 self._plan_from_clearance(airport.ident, going.ident)
-                return _then(ifr.clearance(self, station, issue, raw, callsign, hello, faa, atis_part, on_correct), handing)
+                return _then(ifr.clearance(self, airport, issue, raw, callsign, hello, faa, atis_part, on_correct), handing)
             flight.rules, flight.destination = "IFR", asked or flight.destination
             flight.squawk = flight.squawk if flight.squawk and flight.squawk not in ("1200", "7000") else _squawk(self._rng)
             flight.cleared_ft = ifr.standard_initial_ft(airport, faa)
@@ -1349,7 +1367,14 @@ class Engine:
     # ---- ground -------------------------------------------------------------
 
     def _taxi_out(
-        self, station: Station, issue: Issue | None, raw: SimState, callsign: str, hello: str, faa: bool, pressure_tail: str
+        self,
+        station: AirportStation,
+        issue: Issue | None,
+        raw: SimState,
+        callsign: str,
+        hello: str,
+        faa: bool,
+        pressure_tail: str,
     ) -> Reply | None:
         airport, flight = station.airport, self.flight
         better = self._better_runway(airport, issue, raw)
@@ -1368,7 +1393,8 @@ class Engine:
         via = self._route_words(route)
         crossings = list(route.crossings) if route else []
         over = None
-        if crossings and (self._offset_nm(airport, crossings[0], raw) or 1.0) < ON_RUNWAY_NM:
+        off = self._offset_nm(airport, crossings[0], raw) if crossings else None
+        if off is not None and off < ON_RUNWAY_NM:
             over = crossings.pop(0)  # on that runway now, sent to another one: there is nothing to hold short of
         flight.taxi_goal, flight.crossings = ("runway", runway), crossings
         flight.taxi_route, flight.taxi_airport = route, airport.ident
@@ -1420,7 +1446,7 @@ class Engine:
         flight.crossings = [name for name in flight.crossings if route and name in route.crossings]
         return bool(flight.crossings)
 
-    def _taxi_in(self, station: Station, raw: SimState, callsign: str, hello: str, faa: bool) -> Reply:
+    def _taxi_in(self, station: AirportStation, raw: SimState, callsign: str, hello: str, faa: bool) -> Reply:
         airport, flight = station.airport, self.flight
         flight.phase = Phase.TAXI_IN
         network = self.network(airport)
@@ -1444,8 +1470,8 @@ class Engine:
                 stand, route = self._reachable_stand(network, raw, stand, category) or (stand, None)
             self._airport_names(airport, route, start=(raw["lat"], raw["lon"]))
         flight.taxi_route, flight.taxi_airport = route, airport.ident
-        named = stand and stand.name and len(stand.name) <= 12
-        destination = f"{'gate' if faa else 'stand'} {say.stand(stand.name)}" if named else "parking"
+        named = stand.name if stand and stand.name and len(stand.name) <= 12 else None
+        destination = f"{'gate' if faa else 'stand'} {say.stand(named)}" if named else "parking"
         flight.stand = stand
         flight.crossings = list(route.crossings) if route else []
         flight.taxi_goal = ("stand", stand.lat, stand.lon, destination) if stand else None
@@ -1471,7 +1497,7 @@ class Engine:
         return goal[3]
 
     @staticmethod
-    def _runway_named(airport: Airport, name: str) -> Runway:
+    def _runway_named(airport: Airport, name: str) -> Runway | None:
         ends = {end_key(end) for end in name.split("/")}  # the network's '04R/22L' is the airport's '4R'
         return next((r for r in airport.runways if end_key(r.end1) in ends or end_key(r.end2) in ends), None)
 
@@ -1487,7 +1513,9 @@ class Engine:
             return None
         return position.cross_nm
 
-    def _crossing(self, station: Station, raw: SimState, callsign: str, hello: str, faa: bool, asked: bool) -> Reply | None:
+    def _crossing(
+        self, station: AirportStation, raw: SimState, callsign: str, hello: str, faa: bool, asked: bool
+    ) -> Reply | None:
         """Clearance to cross the next runway on the taxi route, unless traffic is using it."""
         flight, airport = self.flight, station.airport
         if not flight.crossings:
@@ -1510,7 +1538,7 @@ class Engine:
         expect = {"hold_short": flight.crossings[0]} if flight.crossings else {"crossing": name}
         return Reply(f"{callsign}, {hello}cross runway {spoken}{tail}", expect)
 
-    def _crossing_watch(self, station: Station, raw: SimState, callsign: str, faa: bool) -> Reply | None:
+    def _crossing_watch(self, station: AirportStation, raw: SimState, callsign: str, faa: bool) -> Reply | None:
         """Unprompted: the crossing clearance for an aircraft stopped at the runway, and a word to one that did not stop."""
         flight = self.flight
         offset = self._offset_nm(station.airport, flight.crossings[0], raw)
@@ -1522,7 +1550,8 @@ class Engine:
             flight.pending = None
             return Reply(f"{callsign}, you were to hold short of runway {spoken}, expedite crossing", event="runway_incursion")
         refused = flight.crossing_refused == flight.crossings[0]
-        if offset < HOLDING_SHORT_NM and raw.get("groundspeed_ms", 99.0) < 1.0 and flight.pending is None and not refused:
+        speed = raw.get("groundspeed_ms")
+        if offset < HOLDING_SHORT_NM and speed is not None and speed < 1.0 and flight.pending is None and not refused:
             return self._crossing(station, raw, callsign, "", faa, asked=False)
         return None
 
@@ -1554,11 +1583,11 @@ class Engine:
                 index = self._passes_over(runway, points)
                 if index is not None:
                     route.crossing_index[name] = max(index - 1, 0) if start else index
-        route.crossings = sorted(route.crossing_index, key=route.crossing_index.get)
+        route.crossings = sorted(route.crossing_index, key=route.crossing_index.__getitem__)
         return route
 
     @staticmethod
-    def _passes_over(runway: Runway, points: list) -> int | None:
+    def _passes_over(runway: Runway, points: list[tuple[float, float]]) -> int | None:
         """Where a route first goes onto or across a runway (not counting where it starts or ends), or None."""
         heading, length = runway.ends()[0][1], runway.length_m / 1852
         first = locate(*points[0], (runway.lat2, runway.lon2), heading) if points else None
@@ -1573,7 +1602,9 @@ class Engine:
             before = position.side if abeam else None
         return None
 
-    def _reachable_stand(self, network: TaxiNetwork, raw: SimState, given: Parking, category: str) -> tuple | None:
+    def _reachable_stand(
+        self, network: TaxiNetwork, raw: SimState, given: Parking, category: str
+    ) -> tuple[Parking, Route] | None:
         """(stand, route) for the nearest stand of the same kind, that takes this aircraft, that a route reaches."""
         alike = [p for p in network.parking if p.name and p.kind == given.kind and category in p.categories]
         alike.sort(key=lambda p: distance_nm(raw["lat"], raw["lon"], p.lat, p.lon))
@@ -1584,7 +1615,7 @@ class Engine:
         return None
 
     @staticmethod
-    def _route_to_stand(network: TaxiNetwork, raw: SimState, stand: tuple[float, float]) -> Route:
+    def _route_to_stand(network: TaxiNetwork, raw: SimState, stand: tuple[float, float]) -> Route | None:
         route = route_to_point(network, raw["lat"], raw["lon"], stand)
         if route:
             route.points.append(stand)  # the last few metres, off the taxiway, are shown on the map too
@@ -1593,6 +1624,7 @@ class Engine:
     def _route_from(self, airport: Airport, raw: SimState) -> Route | None:
         """The route to the flight's taxi goal from where the aircraft is now."""
         goal = self.flight.taxi_goal
+        assert goal is not None, "asked for only while taxiing somewhere"
         network = self.network(airport)
         if goal[0] == "runway":
             route = route_to_runway(network, raw["lat"], raw["lon"], goal[1], self._threshold(airport, goal[1]))
@@ -1600,7 +1632,7 @@ class Engine:
             route = self._route_to_stand(network, raw, (goal[1], goal[2]))
         return self._airport_names(airport, route, exclude=goal[1] if goal[0] == "runway" else None)
 
-    def _progressive(self, station: Station, raw: SimState, callsign: str, hello: str, faa: bool) -> Reply | None:
+    def _progressive(self, station: AirportStation, raw: SimState, callsign: str, hello: str, faa: bool) -> Reply | None:
         """The next part of the taxi route, from where the aircraft is now."""
         flight, airport = self.flight, station.airport
         goal = flight.taxi_goal
@@ -1622,7 +1654,7 @@ class Engine:
     def _ground(
         self,
         intent: Intent,
-        station: Station,
+        station: AirportStation,
         issue: Issue | None,
         raw: SimState,
         callsign: str,
@@ -1685,7 +1717,7 @@ class Engine:
         # `along` is measured out from the threshold as on final: past it, down the runway, it falls below zero.
         if not exits or any(along < here - EXIT_AHEAD_NM for along in exits.values()):
             return None
-        last = min(exits, key=exits.get)  # the nearest behind
+        last = min(exits, key=exits.__getitem__)  # the nearest behind
         return next((edge.name for edge in network.both_ways.get(last, []) if not edge.runway and edge.name), "")
 
     def _backtrack_blocked(self, airport: Airport, runway: str, raw: SimState) -> str:
@@ -1727,13 +1759,14 @@ class Engine:
         if course is None:
             return False
         position = locate(raw["lat"], raw["lon"], self._threshold(airport, runway), course)
-        heading = raw.get("heading_true", course)
+        true = raw.get("heading_true")
+        heading = true if true is not None else course
         on_it = position.along_nm < LINED_UP_NM if anywhere else abs(position.along_nm) < LINED_UP_NM
         return (
             on_it
             and position.cross_nm < ON_RUNWAY_NM
             and abs((heading - course + 180) % 360 - 180) < LINED_UP_DEG
-            and raw.get("groundspeed_ms", 0.0) < 3.0
+            and (raw.get("groundspeed_ms") or 0.0) < 3.0
         )
 
     def _standing_on(self, airport: Airport, raw: SimState) -> str | None:
@@ -1760,7 +1793,7 @@ class Engine:
     def _tower(
         self,
         intent: Intent,
-        station: Station,
+        station: AirportStation,
         issue: Issue | None,
         raw: SimState,
         variation: float,
@@ -1788,6 +1821,7 @@ class Engine:
                 return self._taxi_in(station, raw, callsign, hello, faa)
             if intent.intent in ("request_pushback", "request_taxi") and "ground" in kinds:
                 target = self._handoff(airport, "ground", to_aircraft=True)
+                assert target is not None, "the airport lists a ground controller"
                 return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]}", {"frequency": target[2]})
             if intent.intent in ("request_pushback", "request_taxi") and not arrived and self._standing_on(airport, raw):
                 return Reply(f"{callsign}, {hello}report ready for departure")  # on the runway already
@@ -1860,9 +1894,9 @@ class Engine:
                     return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]}", {"frequency": target[2]})
             return answers.leave_frequency(self, station, raw, callsign, hello, faa)
         if intent.intent == "check_in" and flight.rules == "IFR" and not flight.emergency:
-            elsewhere = self._not_this_towers(station, raw, callsign, hello)
-            if elsewhere is not None:
-                return elsewhere
+            sent_on = self._not_this_towers(station, raw, callsign, hello)
+            if sent_on is not None:
+                return sent_on
         runway = self._landing_runway(airport, issue, raw, intent)
         if not runway:
             return None
@@ -1933,24 +1967,24 @@ class Engine:
                 else None
             )
             far = miles > CONTINUE_BEYOND_NM and (flight.rules == "IFR" or flight.arrival) and not flight.touch_and_go
-            behind = miles <= CLEAR_TO_LAND_NM and not far and self._anticipates(airport, miles, ahead)
-            if not behind and ((far and not flight.emergency and not cleared) or occupied or ahead is not None):
+            behind = ahead if miles <= CLEAR_TO_LAND_NM and not far and self._anticipates(airport, miles, ahead) else None
+            if behind is None and ((far and not flight.emergency and not cleared) or occupied or ahead is not None):
                 flight.continue_approach(runway)
                 number = "number two, " if ahead is not None else ""
                 reason = ", traffic on the runway" if occupied else wind_tail
                 return Reply(f"{callsign}, {hello}{number}continue approach runway {spoken}{reason}", {"runway": runway})
-            flight.clear_to_land(runway, behind)
-            cleared = "cleared touch and go" if flight.touch_and_go else "cleared to land"
-            follow = f"number two, follow the traffic on {traffic.mile_final(ahead)}, " if behind else ""
+            flight.clear_to_land(runway, behind is not None)
+            to_do = "cleared touch and go" if flight.touch_and_go else "cleared to land"
+            follow = f"number two, follow the traffic on {traffic.mile_final(behind)}, " if behind is not None else ""
             if flight.low_approach:
-                cleared, flight.low_approach, flight.phase = "cleared low approach", False, Phase.AIRBORNE
+                to_do, flight.low_approach, flight.phase = "cleared low approach", False, Phase.AIRBORNE
             services = ""
             if flight.emergency and not flight.services_told:
                 flight.services_told, services = True, ", emergency services standing by"
-            return Reply(f"{callsign}, {hello}{follow}runway {spoken}, {cleared}{wind_tail}{services}", {"runway": runway})
+            return Reply(f"{callsign}, {hello}{follow}runway {spoken}, {to_do}{wind_tail}{services}", {"runway": runway})
         return None
 
-    def _not_this_towers(self, station: Station, raw: SimState, callsign: str, hello: str) -> Reply | None:
+    def _not_this_towers(self, station: AirportStation, raw: SimState, callsign: str, hello: str) -> Reply | None:
         """An instrument flight on its way somewhere else that checks in with a tower instead of the controller it was
         sent to, or with the tower it took off from, is sent on: checking in is not asking to land there."""
         from .radio import who_answers
@@ -1979,11 +2013,12 @@ class Engine:
 
     def _on_final(self, airport: Airport, raw: SimState) -> bool:
         """On the extended centreline of one of the airport's runways or turning onto it, and not climbing away."""
-        if "lat" not in raw or raw.get("vs_fpm", 0.0) > CLIMBING_FPM:
+        if "lat" not in raw or (raw.get("vs_fpm") or 0.0) > CLIMBING_FPM:
             return False
+        true = raw.get("heading_true")
         for runway in airport.runways:
             for ident, course in runway.ends():
-                off = abs((raw.get("heading_true", course) - course + 180) % 360 - 180)
+                off = abs(((true if true is not None else course) - course + 180) % 360 - 180)
                 if off <= 90 and established(locate(raw["lat"], raw["lon"], self._threshold(airport, ident), course)):
                     return True
         return False
@@ -1991,10 +2026,11 @@ class Engine:
     @staticmethod
     def _flying_out(airport: Airport, raw: SimState) -> bool:
         """Climbing, or flying away from the airport: not coming back to it."""
-        if "lat" not in raw or "heading_true" not in raw or raw.get("vs_fpm", 0.0) > CLIMBING_FPM:
+        true = raw.get("heading_true")
+        if "lat" not in raw or true is None or (raw.get("vs_fpm") or 0.0) > CLIMBING_FPM:
             return True
         back = bearing(raw["lat"], raw["lon"], airport.lat, airport.lon)
-        return abs((raw["heading_true"] - back + 180) % 360 - 180) > 90
+        return abs((true - back + 180) % 360 - 180) > 90
 
     def expected_by_atis(self, airport: Airport, landing: list[str], raw: SimState | None = None) -> str | None:
         """The runway the airport's real ATIS tells arrivals to expect, when it is one of those landing: "TURBOJET
@@ -2059,7 +2095,7 @@ class Engine:
         if "on_ground" not in raw:
             return
         on_ground = bool(raw["on_ground"])
-        speed = raw.get("groundspeed_ms", 0.0)
+        speed, height_m = raw.get("groundspeed_ms") or 0.0, raw.get("agl_m") or 0.0
         if "lat" in raw:
             # On the ground in one look and somewhere else on the ground (or far away in the air) in the next:
             # the pilot moved the aircraft in the sim. That is a new flight.
@@ -2075,9 +2111,9 @@ class Engine:
         if flight.touch_and_go and on_ground and flight.has_been_airborne:
             # Rolling, it is a touch and go; slowed right down, the pilot has landed after all.
             flight.touched, flight.touch_and_go = speed >= STOPPING_MS, speed >= STOPPING_MS
-        elif flight.touched and not on_ground and raw.get("agl_m", 0.0) > 15:
+        elif flight.touched and not on_ground and height_m > 15:
             flight.landing_over()  # off again: the next circuit is a new one, to be cleared as it is asked for
-        if not on_ground and raw.get("agl_m", 0.0) > 15:
+        if not on_ground and height_m > 15:
             if flight.phase != Phase.LANDING_CLEARED and flight.phase != Phase.AIRBORNE:
                 # New airborne segment: the departure runway no longer applies.
                 flight.phase, flight.runway, flight.pending = Phase.AIRBORNE, None, None
@@ -2096,7 +2132,7 @@ class Engine:
                 if flight.requested_runway and flight.requested_runway[2] == "arrival":
                     flight.requested_runway = None  # used
 
-    def tick(self, station: Station, issue: Issue | None, raw: SimState) -> Reply | None:
+    def tick(self, station: AnyStation, issue: Issue | None, raw: SimState) -> Reply | None:
         """Calls the controller makes without being asked. Call about once a second."""
         with self.lock:
             self._observe(raw)
@@ -2118,7 +2154,7 @@ class Engine:
             flight = self.flight
             if flight.pending is reply:
                 flight.pending_at = self.now()
-                if flight.unsaid is reply and not reply.correction:
+                if flight.unsaid is reply and not reply.correction and flight.pending_key is not None:
                     questions.record(self, flight.pending_key, reply)
             if flight.unsaid is reply:
                 flight.unsaid = self._unheard = None
@@ -2129,7 +2165,7 @@ class Engine:
         flight = self.flight
         return flight.pending is not None and flight.pending is flight.unsaid
 
-    def _tick(self, station: Station, issue: Issue | None, raw: SimState) -> Reply | None:
+    def _tick(self, station: AnyStation, issue: Issue | None, raw: SimState) -> Reply | None:
         with self.lock:
             flight, airport = self.flight, station.airport
             if not raw.get("tail_number") and not raw.get("callsign"):
@@ -2176,6 +2212,7 @@ class Engine:
             waiting = self.waiting_on(station, raw)
             if waiting and not flight.reminded and self.now() - flight.pending_at > READBACK_WAIT_S:
                 flight.reminded, flight.pending_at = True, self.now()  # and the pilot has as long again to answer
+                assert flight.pending is not None, "it is waited for"
                 body = self.instruction_body(flight.pending.text, station.callsign)
                 return Reply(
                     f"{callsign}, {station.callsign}, I say again, {body}", flight.pending.expect, correction=True,
@@ -2203,6 +2240,9 @@ class Engine:
                         self._await_readback(reply, key)
                 return reply
             airborne = not bool(raw.get("on_ground", True))
+            if is_centre(station):
+                return None
+            airport = station.airport
             if station.kind in ("ground", "tower") and flight.crossings and not airborne and key in flight.contacted:
                 reply = self._crossing_watch(station, raw, callsign, uses_faa_style(airport.ident))
                 if reply:
@@ -2220,10 +2260,10 @@ class Engine:
             wind = self._wind(issue, magnetic_variation(raw), uses_faa_style(airport.ident))
             wind_tail = f", {wind}" if wind else ""
             if vfr.service(station) is None and key in flight.contacted:
-                gone = vfr.tick_tower(self, station, raw, callsign, uses_faa_style(airport.ident))
-                if gone:
-                    flight.last_said[key] = gone.text
-                    return gone
+                left = vfr.tick_tower(self, station, raw, callsign, uses_faa_style(airport.ident))
+                if left:
+                    flight.last_said[key] = left.text
+                    return left
                 turned = circuits.watch(self, station, raw, callsign)
                 if turned:
                     flight.last_said[key] = turned.text
@@ -2235,6 +2275,7 @@ class Engine:
                 and flight.runway is not None
                 and self.fit.occupied(raw, airport, flight.runway, fitting.WATCH)
             )
+            speed = raw.get("groundspeed_ms")
             if (
                 flight.phase == Phase.LANDING_CLEARED
                 and airborne
@@ -2244,14 +2285,14 @@ class Engine:
             ):
                 # Cleared to land, and now something is on the runway: the clearance does not stand.
                 reply = self._send_around(station, callsign)
-            elif flight.phase == Phase.TAKEOFF_CLEARED and not airborne and occupied and raw.get("groundspeed_ms", 0.0) < 15:
+            elif flight.phase == Phase.TAKEOFF_CLEARED and not airborne and occupied and (speed or 0.0) < 15:
                 flight.phase, flight.waiting_takeoff, flight.pending = Phase.TAXI_OUT, True, None
                 reply = Reply(
                     f"{callsign}, hold position, cancel takeoff clearance, I say again, cancel takeoff clearance, "
                     "traffic on the runway",
                     event="takeoff_cancelled",
                 )
-            elif flight.awaiting_landing and airborne and miles is not None and miles <= CLEAR_TO_LAND_NM:
+            elif flight.awaiting_landing and airborne and flight.runway and miles is not None and miles <= CLEAR_TO_LAND_NM:
                 ahead = (
                     self.fit.final(raw, airport, flight.runway, max(miles - 0.5, 0.0), fitting.LANDING, miles)
                     if self.traffic_enabled
@@ -2260,10 +2301,10 @@ class Engine:
                 blocked = self.traffic_enabled and (
                     self.fit.occupied(raw, airport, flight.runway, fitting.LANDING, miles) or ahead is not None
                 )
-                behind = blocked and self._anticipates(airport, miles, ahead)
-                if not blocked or behind:
-                    flight.clear_to_land(flight.runway, behind)
-                    follow = f"number two, follow the traffic on {traffic.mile_final(ahead)}, " if behind else ""
+                behind = ahead if blocked and self._anticipates(airport, miles, ahead) else None
+                if not blocked or behind is not None:
+                    flight.clear_to_land(flight.runway, behind is not None)
+                    follow = f"number two, follow the traffic on {traffic.mile_final(behind)}, " if behind is not None else ""
                     reply = Reply(
                         f"{callsign}, {follow}runway {say.runway(flight.runway)}, cleared to land{wind_tail}",
                         {"runway": flight.runway},
@@ -2299,7 +2340,7 @@ class Engine:
                 and flight.rules == "IFR"
                 and not flight.told_departure
                 and airport.ident == flight.origin_ident  # a departure: not an arrival at another tower
-                and raw.get("agl_m", 0.0) > 300
+                and (raw.get("agl_m") or 0.0) > 300
                 and distance_nm(raw["lat"], raw["lon"], airport.lat, airport.lon) < RELEASE_DEPARTURE_NM
             ):
                 # Where no centre covers the airport itself, the tower keeps looking as the flight climbs out, and
@@ -2308,18 +2349,18 @@ class Engine:
                 if target:
                     flight.told_departure = True
                     reply = Reply(f"{callsign}, contact {target[0]} {target[1]}", {"frequency": target[2]})
-            elif flight.phase == Phase.LANDED and not flight.told_vacate and raw.get("groundspeed_ms", 99.0) < 20:
+            elif flight.phase == Phase.LANDED and not flight.told_vacate and speed is not None and speed < 20:
                 flight.told_vacate = True
                 target = self._handoff(airport, "ground", to_aircraft=True)
                 tail = f", when vacated contact {target[0]} {target[1]}" if target else " and taxi to parking"
-                behind = self._exit_behind(airport, raw)
+                way_off = self._exit_behind(airport, raw)
                 expect = {"frequency": target[2]} if target else {}
-                if behind is None:
+                if way_off is None or not flight.runway:
                     vacate = "vacate at the next available exit"
                 else:
                     # No way off the runway ahead: back along it to the last taxiway passed, read back.
                     spoken, faa = say.runway(flight.runway), uses_faa_style(airport.ident)
-                    where = f"via {say.taxiway(behind)}" if behind else "at the first taxiway"
+                    where = f"via {say.taxiway(way_off)}" if way_off else "at the first taxiway"
                     vacate = f"back-taxi runway {spoken}, exit {where}" if faa else f"backtrack runway {spoken}, vacate {where}"
                     expect["runway"] = flight.runway
                     final = (
@@ -2343,7 +2384,7 @@ class Engine:
         lands. Not with nobody ahead: what is on the runway may be a departure still to roll, or one going nowhere."""
         return ahead is not None and miles - ahead >= ANTICIPATE_GAP_NM and anticipates_separation(airport.ident)
 
-    def _send_around(self, station: Station, callsign: str) -> Reply:
+    def _send_around(self, station: AirportStation, callsign: str) -> Reply:
         """The tower sends an arrival around, and says with it where to go: the missed approach and whom to call, or back
         into the circuit. An order to go around with nothing after it left an instrument flight with no level, no
         heading and nobody to call."""
@@ -2351,19 +2392,20 @@ class Engine:
         if flight.rules == "IFR" or flight.arrival:
             reply = ifr.go_around(self, station, callsign, order=order)
         else:
+            assert flight.runway is not None, "it was cleared to land on it, or told to continue to it"
             flight.go_around()
             back = f"rejoin the circuit runway {say.runway(flight.runway)}, report downwind"
             reply = Reply(f"{callsign}, {order}, {back}", {"runway": flight.runway})
         reply.event = "go_around"
         return reply
 
-    def opening(self, station: Station, raw: SimState) -> str:
+    def opening(self, station: AnyStation, raw: SimState) -> str:
         """How a call to this station begins: its name on first contact, then the callsign alone."""
         with self.lock:
             callsign = self._callsign(raw)
             return f"{callsign}, " if station.key in self.flight.contacted else f"{station.callsign}, {callsign}, "
 
-    def suggestions(self, station: Station, issue: Issue | None, raw: SimState) -> list[dict]:
+    def suggestions(self, station: AnyStation, issue: Issue | None, raw: SimState) -> list[dict]:
         """Calls the pilot could make right now, for the app's click-to-transmit buttons.
 
         Each has a short label, the full transmission, and the intent it stands for, so a
@@ -2376,7 +2418,7 @@ class Engine:
             items = self._suggestions(station, issue, raw)
             return questions.arrange(self, station, issue, raw, items, self.opening(station, raw))
 
-    def _suggestions(self, station: Station, issue: Issue | None, raw: SimState) -> list[dict]:
+    def _suggestions(self, station: AnyStation, issue: Issue | None, raw: SimState) -> list[dict]:
         with self.lock:
             flight, airport = self.flight, station.airport
             callsign = self._callsign(raw)
@@ -2387,7 +2429,7 @@ class Engine:
             information = f"information {say.letter(issue.letter)}, " if issue else ""
             items: list[dict] = []
             informing = vfr.service(station) if airport else None
-            if informing in ("ctaf", "unicom"):
+            if informing in ("ctaf", "unicom") and not is_centre(station):
                 return vfr.ctaf_suggestions(self, station, issue, raw, callsign, informing)
 
             def add(label: str, body: str, intent: str, **fields: Any) -> None:
@@ -2398,6 +2440,7 @@ class Engine:
                 items.append(item)
 
             if self.waiting_on(station, raw):  # read back to the controller who gave it
+                assert flight.pending is not None, "it is waited for"
                 said = self.instruction_body(flight.pending.text, station.callsign)
                 said = re.sub(r", information [\w-]+ is current", "", said)  # the pilot does not read that back
                 items.append(
@@ -2409,12 +2452,12 @@ class Engine:
                     }
                 )
 
-            if informing == "afis":
+            if informing == "afis" and not is_centre(station):
                 vfr.afis_suggestions(self, station, issue, raw, add)
                 add("Wind and pressure", "request the wind and Q N H", "request_weather")
                 add("Radio check", "radio check", "radio_check")
                 return items
-            if station.kind in ifr.RADAR_KINDS:
+            if is_centre(station) or station.kind in ifr.RADAR_KINDS:
                 ifr.suggestions(self, station, raw, add, callsign)
                 if not on_ground:
                     emergency.suggestions(self, raw, add)
@@ -2424,6 +2467,7 @@ class Engine:
                     add("Say again", "say again", "say_again")
                 add("Radio check", "radio check", "radio_check")
                 return items
+            airport = station.airport
             arrived = flight.has_been_airborne and on_ground
             if on_ground and not arrived:
                 # Offered on every ground-side frequency: the right station gives the clearance,
@@ -2455,6 +2499,7 @@ class Engine:
                         add("Ready for departure", f"lined up runway {say.runway(standing)}, ready for departure",
                             "ready_for_departure")  # fmt: skip
                     elif flight.backtracking and station.kind == "tower":
+                        assert flight.runway is not None, "it is backtracking along it"
                         add("Lined up", f"lined up runway {say.runway(flight.runway)}", "ready_for_departure")
                     else:
                         add("Ready for departure", f"{holding}ready for departure", "ready_for_departure")
@@ -2535,12 +2580,13 @@ class Engine:
             return tuned
         with self.lock:
             airport = self._airport_under(raw["lat"], raw["lon"])
-        near = airport is not None and _runway_nm(airport, raw["lat"], raw["lon"]) <= AT_AIRPORT_NM
-        return airport if near and airport.freqs else None
+        if airport is None or _runway_nm(airport, raw["lat"], raw["lon"]) > AT_AIRPORT_NM:
+            return None
+        return airport if airport.freqs else None
 
-    def _wrong_airport(self, intent: Intent, station: Station, raw: SimState, callsign: str) -> Reply | None:
+    def _wrong_airport(self, intent: Intent, station: AnyStation, raw: SimState, callsign: str) -> Reply | None:
         """Another airport's delivery, ground or tower gives an aircraft on the ground nothing: it says who to call."""
-        if station.kind not in GROUND_SIDE or intent.intent in ANSWERED_ANYWHERE:
+        if is_centre(station) or station.kind not in GROUND_SIDE or intent.intent in ANSWERED_ANYWHERE:
             return None
         here = self.standing_at(raw, station.airport)
         if here is None or here.ident == station.airport.ident:
@@ -2561,7 +2607,8 @@ class Engine:
         cached = self._map_airport
         if cached and distance_nm(lat, lon, cached[0], cached[1]) < 0.3:
             return cached[2]
-        best, best_nm = None, 99.0
+        best: Airport | None = None
+        best_nm = 99.0
         for _, airport in self.db.nearest(lat, lon, 5, 6):
             gap = _runway_nm(airport, lat, lon)
             if gap < best_nm:
@@ -2580,10 +2627,10 @@ class Engine:
                 return None
             origin = (airport.lat, airport.lon)
             here = chart.project(origin, raw["lat"], raw["lon"])
-            view: dict = {"ident": airport.ident, "position": list(here), "heading": round(raw.get("heading_true", 0.0)) % 360}
+            view: dict = {"ident": airport.ident, "position": list(here), "heading": round(raw.get("heading_true") or 0.0) % 360}
             flight = self.flight
-            taxiing = flight.phase in (Phase.TAXI_OUT, Phase.TAXI_IN) and flight.taxi_goal
-            if not taxiing or flight.taxi_airport != airport.ident:
+            taxiing, goal = flight.phase in (Phase.TAXI_OUT, Phase.TAXI_IN), flight.taxi_goal
+            if not taxiing or not goal or flight.taxi_airport != airport.ident:
                 return view
             route = flight.taxi_route
             path = [chart.project(origin, *point) for point in route.points] if route else []
@@ -2591,15 +2638,15 @@ class Engine:
             if moved and (not path or chart.next_point(path, here)[1] > chart.OFF_ROUTE_M):
                 # Off the route that was given (a wrong turn, or pushed back somewhere else): show the way from here.
                 self._rerouted_at = (raw["lat"], raw["lon"])
-                route = self._route_from(airport, raw)
-                if route:
-                    flight.taxi_route = route
+                # None where the taxiways lead there no more from here: the route that was given stays on the map.
+                found = self._route_from(airport, raw)
+                if found:
+                    route = flight.taxi_route = found
                     path = [chart.project(origin, *point) for point in route.points]
-            if not path:
+            if route is None or not path:
                 return view
             hold = route.crossing_index.get(flight.crossings[0]) if flight.crossings else None
             cleared, beyond, stop = chart.split_route(path, here, hold)
-            goal = flight.taxi_goal
             if goal[0] == "runway":
                 label = f"Holding point {goal[1]}"
             else:
