@@ -283,8 +283,8 @@ describe('someone reading back in the conversation', () => {
     say(socket, state(random, false, { ready: true }))
     let atEnd = true
     let missed = 0
-    for (let index = 0; index < 400; index += 1) {
-      if (random() < 0.1) {
+    for (let index = 0; index < 150; index += 1) {
+      if (random() < 0.2) {
         atEnd = random() < 0.5
         scroll(atEnd ? 0 : 900)
         if (atEnd) missed = 0

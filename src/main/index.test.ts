@@ -6,7 +6,7 @@ type Handler = (...given: unknown[]) => unknown
 
 const electron = {
   handlers: new Map<string, Handler>(),
-  windows: [] as { options: Record<string, unknown>; opens?: Handler; navigates?: Handler }[],
+  windows: [] as { options: Record<string, unknown>; opens?: Handler; navigates?: Handler; shows?: string }[],
   outside: [] as string[],
   permission: { request: undefined as Handler | undefined, check: undefined as Handler | undefined },
   events: new Map<string, Handler>(),
@@ -38,14 +38,16 @@ vi.mock('electron', async () => {
             ? (target as unknown as Record<string | symbol, unknown>)[name]
             : name === 'getBounds'
               ? () => ({ x: 0, y: 0, width: 400, height: 100 })
-              : () => false
+              : name === 'loadURL' || name === 'loadFile'
+                ? (page: string) => Promise.resolve((this.known.shows = page))
+                : () => false
       })
     }
   }
   const folder = mkdtempSync(path.join(os.tmpdir(), 'proatc-main-'))
   return {
     app: {
-      isPackaged: false,
+      isPackaged: true, // as people have it
       setPath: () => undefined,
       getPath: () => folder,
       getAppPath: () => folder,
@@ -95,6 +97,8 @@ vi.mock('./engine', async (original) => ({
 }))
 
 beforeAll(async () => {
+  vi.stubEnv('ELECTRON_RENDERER_URL', 'https://example.com/') // what a developer's copy loads its page from
+  Object.assign(process, { resourcesPath: 'resources' })
   await import('./index')
   await vi.waitFor(() => expect(electron.permission.check).toBeDefined())
   await electron.handlers.get('view')?.({}, 'bar') // both windows
@@ -126,7 +130,8 @@ describe('the page', () => {
 
   it('runs apart from the computer in every window, and stays in it', () => {
     expect(electron.windows).toHaveLength(2)
-    for (const { options, opens, navigates } of electron.windows) {
+    for (const { options, opens, navigates, shows } of electron.windows) {
+      expect(shows).toMatch(/[\\/]renderer[\\/]index\.html$/)
       expect(options.webPreferences).toMatchObject({ contextIsolation: true, nodeIntegration: false, sandbox: true })
       expect(opens?.({ url: 'https://example.com/' })).toEqual({ action: 'deny' })
       const event = { preventDefault: vi.fn() }

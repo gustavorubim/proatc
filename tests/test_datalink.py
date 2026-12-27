@@ -325,7 +325,7 @@ def test_the_datalink_answers_while_it_is_on_and_listens_for_the_toliss_when_it_
         assert certificate.authority(tmp_path) is None and led_ports(service) == []
         with pytest.raises(OSError):
             ask(f"127.0.0.1:{plain}", asked)
-        with socket.create_server(("127.0.0.1", 0)) as taken:
+        with socket.create_server(("127.0.0.1", 0)) as taken:  # allowed(port): kept open, as another program would
             monkeypatch.setattr(datalink, "PORT", taken.getsockname()[1])
             other = Service(link, None, link.said.append, tmp_path)
             assert not other.use(True) and "in use" in link.said[-1]["text"]

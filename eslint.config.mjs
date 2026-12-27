@@ -63,6 +63,13 @@ export default tseslint.config(
         setTimeout: 'readonly',
         clearTimeout: 'readonly'
       }
+    },
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        { name: 'fetch', message: 'Use download() of scripts/download.mjs: it asks again.' }
+      ]
     }
-  }
+  },
+  { files: ['scripts/download.mjs'], rules: { 'no-restricted-globals': 'off' } }
 )

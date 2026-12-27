@@ -142,7 +142,9 @@ def without_time_limit(tree: ast.AST) -> Iterator[int]:
 def swallowed(tree: ast.AST) -> Iterator[int]:
     """`except Exception:` and nothing done about it: the line has to have a word on why."""
     for node in ast.walk(tree):
-        if isinstance(node, ast.ExceptHandler) and (node.type is None or ast.unparse(node.type) in ("Exception", "BaseException")):
+        if isinstance(node, ast.ExceptHandler) and (
+            node.type is None or ast.unparse(node.type) in ("Exception", "BaseException")
+        ):
             if len(node.body) == 1 and isinstance(node.body[0], (ast.Pass, ast.Continue)):
                 yield node.body[0].lineno
 
@@ -172,13 +174,12 @@ def shutdowns(tree: ast.AST) -> Iterator[int]:
 
 
 def ports_chosen_beforehand(tree: ast.AST) -> Iterator[int]:
-    """A function that opens port 0, closes it and gives its number to something that opens it later."""
-    for function in ast.walk(tree):
-        if not isinstance(function, ast.FunctionDef):
-            continue
-        source = ast.unparse(function)
-        if "getsockname()" in source and re.search(r"return .*getsockname\(\)\[1\]", source) and "bind(" in source:
-            yield function.lineno
+    """A socket of the test's own opened on port 0: its number is for something that opens it later."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and called(node).endswith((".bind", "create_server")) and node.args:
+            address = node.args[0]
+            if isinstance(address, ast.Tuple) and ast.unparse(address.elts[-1]) == "0":
+                yield node.lineno
 
 
 CONTROLLERS = tuple(
