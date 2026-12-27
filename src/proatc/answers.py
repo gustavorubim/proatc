@@ -30,7 +30,7 @@ from .atis import (
 )
 from .centers import is_centre
 from .intents import Intent
-from .navdata import distance_nm
+from .navdata import RANGE_NM, distance_nm
 from .procedures import choose_approach, given_approach
 from .weather import from_snapshot
 
@@ -714,6 +714,9 @@ def _owner(
     # Where the airport has no such controller, the next one up does its work.
     instead = {"clearance": ("delivery", "ground", "tower"), "ground": ("ground", "tower")}.get(wanted, (wanted,))
     found = next((target for kind in instead if (target := engine._handoff(airport, kind))), None)
+    if found and wanted == "tower" and _airborne(raw) and "lat" in raw:
+        if distance_nm(raw["lat"], raw["lon"], airport.lat, airport.lon) > RANGE_NM["tower"]:
+            return None  # nobody there would hear the call
     this_one = (station.callsign, f"{station.khz / 1000:.3f}")  # an approach frequency may be called "Tower" too
     return found if found and (found[0], found[2]) != this_one else None
 

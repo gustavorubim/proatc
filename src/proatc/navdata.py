@@ -229,7 +229,10 @@ class Station:
 def clean_name(name: str) -> str:
     name = re.sub(r"\[.*?\]|\(.*?\)|[-/]", " ", name)
     name = re.sub(
-        r"\b(Intl|International|Airport|Airfield|Regional|Rgnl|Regl|Rgl|Municipal|Muni|Field|Fld)\b\.?", " ", name, flags=re.I
+        r"\b(Intl|International|Airport|Airfield|Regional|Rgnl|Regl|Rgl|Municipal|Muni|Field|Fld|Arpt|Aprt)\b\.?",
+        " ",
+        name,
+        flags=re.I,
     )
     return " ".join(name.split()) or name.strip()
 

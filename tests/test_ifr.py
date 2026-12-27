@@ -384,7 +384,7 @@ def test_vectors_to_the_ils_and_handoff_to_tower(world):
         f"{CALLSIGN}, turn right heading two four zero, one five miles from touchdown, cleared I L S approach runway two seven, "
         "speed one eight zero knots until ten miles, report established"
     )
-    assert final.expect == {"heading": 240, "runway": "27"}
+    assert final.expect == {"heading": 240, "speed": 180, "runway": "27"}
     assert engine.summary()["approach"] == "I L S runway 27"
     # "Report established" is asked: its answer comes next to the readback, which stays the call to make first.
     offered = engine.suggestions(approach, ISSUE, at(51.03, 5.72, feet=2500, heading=240))

@@ -126,6 +126,7 @@ AT_AIRPORT_NM = 2.0  # on the ground this close to an airport's nearest runway i
 ANSWERED_ANYWHERE = ("radio_check", "request_information", "request_weather", "unable", "report_leaving")
 REPOSITION_NM = 2.0  # on the ground, then on the ground this far away at the next look: the aircraft was moved
 REPOSITION_AIRBORNE_NM = 10.0  # on the ground, then airborne this far away
+REPOSITION_NM_PER_S = 0.3  # flying, then parked: further away than this for each second in between (over 1,000 knots)
 ON_RUNWAY_NM = 0.022  # this close to a runway's centreline is on it
 # A runway the taxi network never names counts as reached when a taxiway comes this near its centreline. Further than
 # a holding point (up to 90 m out), so a network that stops at the holding points is not taken for a closed runway.
@@ -133,6 +134,7 @@ REACHED_WITHIN_M = 150
 RUNWAY_END_NM = 0.008  # 15 m: a taxiway passing further beyond a runway's end does not cross it
 HOLDING_SHORT_NM = 0.075  # stopped this close to a runway to be crossed: holding short of it
 CROSSING_FINAL_NM = 3.0  # an aircraft on final this close in keeps a crossing waiting
+HOLDING_NM = 0.15  # no further than this from the centreline (280 m) is at the holding point of a runway
 ON_STAND_NM = 0.03  # this close to a stand (55 m) is on it
 REACHABLE_TRIES = 12  # stands tried for one the taxiways reach
 CLIMBING_FPM = 300  # faster up than this is climbing: not on final, nor coming back to land
@@ -306,7 +308,7 @@ class Flight:
     airspace_called: set[str] = field(default_factory=set)  # airspaces already warned about
     last_note: str = ""  # why the last call got no answer, for the app
     last_event: str = ""  # the kind of the last controller transmission, for the flight log
-    seen_at: tuple | None = None  # (lat, lon, on the ground) at the last look at the aircraft
+    seen_at: tuple | None = None  # (lat, lon, on the ground, when) at the last look at the aircraft
     sid_path: list[tuple[float, float]] = field(default_factory=list)  # the SID's track over the ground, for route watching
     star_path: list[tuple[float, float]] = field(default_factory=list)
     star_runway: str | None = None  # the runway the arrival's track was last laid out to, once approach has given one
@@ -712,7 +714,7 @@ class Engine:
         else must read as a place's name (letters, at most three words), because it is spoken as it was heard:
         what the language model returned is never put into a clearance as it is. None: ask for it again."""
         said = " ".join((said or "").split())
-        known = self.db.airport(said.upper()) if 3 <= len(said) <= 4 and said.isalnum() else None
+        known = self.db.airport(said.upper()) if 3 <= len(said) <= 8 and said.isalnum() else None
         if known is not None:
             return known.spoken_name
         if re.fullmatch(r"[A-Za-z][A-Za-z'-]*(?: [A-Za-z][A-Za-z'-]*){0,2}", said) and len(said) <= 32:
@@ -1154,9 +1156,14 @@ class Engine:
         return self.flight.phase == Phase.TAXI_OUT and self.flight.taxi_airport == airport.ident
 
     def _at_stand(self, airport: Airport, raw: SimState) -> bool:
-        """On the stand where it was first seen parked, with no taxi clearance yet."""
+        """On the stand where it was first seen parked, whatever it has been given since."""
         flight = self.flight
-        if flight.phase != Phase.PARKED or flight.has_been_airborne or flight.origin is None or "lat" not in raw:
+        if (
+            flight.phase not in (Phase.PARKED, Phase.TAXI_OUT)
+            or flight.has_been_airborne
+            or flight.origin is None
+            or "lat" not in raw
+        ):
             return False
         stand = nearest_parking(self.network(airport), raw["lat"], raw["lon"])
         near = lambda lat, lon: distance_nm(raw["lat"], raw["lon"], lat, lon) < ON_STAND_NM  # noqa: E731
@@ -1831,20 +1838,26 @@ class Engine:
             if intent.intent == "request_taxi":
                 return self._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
             if intent.intent == "ready_for_departure":
-                if self._at_stand(airport, raw):
-                    # Ready on the stand: the taxi comes first.
+                parked = self._at_stand(airport, raw)
+                if parked or (arrived and "lat" in raw and not self.on_runway(airport, raw)):
+                    # Ready on the stand, or off the runway after landing: the taxi comes first.
                     target = self._handoff(airport, "ground", to_aircraft=True)
+                    if target and flight.taxi_goal and not arrived:
+                        return Reply(f"{callsign}, {hello}report ready at the holding point")  # its taxi is given already
                     if target:
                         return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]} for taxi", {"frequency": target[2]})
+                    if arrived:
+                        return circuits.taxi_back(self, station, issue, raw, callsign, hello, faa, pressure_tail)
                     return self._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
                 runway = flight.runway or self._departure_runway(airport, issue, raw)
                 if not runway:
                     return None
                 on = self._standing_on(airport, raw)
                 elsewhere = on is not None and self._runway_named(airport, on) is not self._runway_named(airport, runway)
-                if elsewhere and not flight.taxi_goal:
-                    # Began the flight on one runway and asked for another: sent there, not cleared to go from here.
-                    # Not after a taxi: a holding point where two runways cross can lie on the other one.
+                off = self._offset_nm(airport, runway, raw)
+                if elsewhere and (not flight.taxi_goal or off is None or off > HOLDING_NM):
+                    # On one runway and going from another: sent there, not cleared to go from here. Not after a taxi
+                    # that has brought it to its runway: a holding point where two runways cross can lie on the other.
                     return self._taxi_out(station, issue, raw, callsign, f"{hello}runway change, ", faa, pressure_tail)
                 if not flight.backtracking and self._better_runway(airport, issue, raw):
                     return self._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
@@ -1858,7 +1871,8 @@ class Engine:
                     if why:
                         flight.waiting_takeoff = True
                         return Reply(f"{callsign}, {hello}hold position, {why}")
-                elif flight.backtrack:
+                elif flight.backtrack or (on is not None and on == self._other_end(airport, runway)):
+                    # Lined up the wrong way round counts too: it is at the far end of the runway it is to go from.
                     near = distance_nm(raw["lat"], raw["lon"], *self._threshold(airport, runway)) * 1852 if "lat" in raw else 1e9
                     if near > FULL_LENGTH_M:
                         return self._backtrack(airport, runway, raw, callsign, hello, faa)
@@ -1893,7 +1907,8 @@ class Engine:
                     flight.told_departure = True
                     return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]}", {"frequency": target[2]})
             return answers.leave_frequency(self, station, raw, callsign, hello, faa)
-        if intent.intent == "check_in" and flight.rules == "IFR" and not flight.emergency:
+        says_where = intent.intent == "position_report" and not intent.position
+        if (intent.intent == "check_in" or says_where) and flight.rules == "IFR" and not flight.emergency:
             sent_on = self._not_this_towers(station, raw, callsign, hello)
             if sent_on is not None:
                 return sent_on
@@ -1933,7 +1948,7 @@ class Engine:
         # "With you", or "request touch and go", from a visual flight still well out: it is told how to join, as one
         # that says "inbound" is, and not cleared to land from twelve miles.
         joining = (
-            (intent.intent == "check_in" and rules == "VFR")
+            ((intent.intent == "check_in" or says_where) and rules == "VFR")
             or (intent.intent in ("request_touch_and_go", "request_low_approach") and rules != "IFR" and not flight.arrival)
         ) and ("lat" in raw and distance_nm(raw["lat"], raw["lon"], *self._threshold(airport, runway)) > JOINING_BEYOND_NM)
         calling_in = intent.intent == "inbound" or joining
@@ -2097,15 +2112,20 @@ class Engine:
         on_ground = bool(raw["on_ground"])
         speed, height_m = raw.get("groundspeed_ms") or 0.0, raw.get("agl_m") or 0.0
         if "lat" in raw:
-            # On the ground in one look and somewhere else on the ground (or far away in the air) in the next:
-            # the pilot moved the aircraft in the sim. That is a new flight.
-            before, flight.seen_at = flight.seen_at, (raw["lat"], raw["lon"], on_ground)
-            if before and before[2]:
+            # On the ground in one look and somewhere else on the ground (or far away in the air) in the next, or flying
+            # and then parked further off than it can have flown: the pilot moved the aircraft in the sim. That is a
+            # new flight.
+            before, flight.seen_at = flight.seen_at, (raw["lat"], raw["lon"], on_ground, self.now())
+            if before and (before[2] or (on_ground and speed < 1)):
                 moved = distance_nm(before[0], before[1], raw["lat"], raw["lon"])
-                if moved > (REPOSITION_NM if on_ground else REPOSITION_AIRBORNE_NM):
+                allowed = REPOSITION_NM if on_ground else REPOSITION_AIRBORNE_NM
+                if not before[2]:
+                    allowed = REPOSITION_AIRBORNE_NM + max(self.now() - before[3], 0.0) * REPOSITION_NM_PER_S
+                if moved > allowed:
+                    seen = flight.seen_at
                     self.reset()
                     flight = self.flight
-                    flight.seen_at = (raw["lat"], raw["lon"], on_ground)
+                    flight.seen_at = seen
         if on_ground and flight.origin is None and speed < 1 and "lat" in raw and not flight.has_been_airborne:
             flight.origin = (raw["lat"], raw["lon"])
         if flight.touch_and_go and on_ground and flight.has_been_airborne:

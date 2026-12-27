@@ -114,7 +114,7 @@ def test_a_descent_on_the_leg_being_flown_leaves_the_heading_as_it_was_given(wor
     engine.flight.pending = None
     # Flight level 90 given at the check-in already (the level due nine miles on): the turn has no level to add.
     slanting = engine.tick(approach, ISSUE, at(51.23, 6.07, feet=11000, heading=270))
-    assert slanting.expect == {"heading": 225} and engine.flight.arrival.stage == "base"
+    assert slanting.expect == {"heading": 225, "speed": 210} and engine.flight.arrival.stage == "base"
     engine.flight.pending = None
     # Along it, the next level down, and nothing else. The leg is worked out afresh at every look, and for an
     # aircraft already on a base leg it is one square to final: said with the descent, that turned the aircraft away

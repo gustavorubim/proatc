@@ -267,6 +267,7 @@ def test_golden_vfr_day(tmp_path):
     flight.call(quiet, at(51.87, 1.0, feet=2000, heading=0, ias=100), "traffic_call")
     flight.call(quiet, at(51.87, 1.0, feet=2000, heading=0, ias=100), "request_weather")
     information = flight.station("ESXX", "tower")
+    flight.clock += 7200  # flown there, not moved there in the sim
     flight.call(information, at(60.0, 15.0, ground=True), "request_taxi")
     flight.call(information, at(60.0, 15.0, ground=True), "ready_for_departure")
     flight.call(information, at(60.05, 15.0, feet=1500, heading=180, ias=100), "inbound")

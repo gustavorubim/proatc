@@ -539,6 +539,8 @@ def role(engine: Engine, station: AnyStation, intent: Intent | None = None) -> s
     plan = flight.plan
     if plan and plan.destination == ident and flight.origin_ident != ident:
         return "arrival"
+    if flight.diverting and plan and plan.destination == ident:
+        return "arrival"  # sent back to where it took off
     if flight.origin_ident == ident or flight.released_by == station.key:
         return "departure"  # from here, or released by it from a field nearby that has no controller
     if plan and plan.destination and plan.destination != ident and not flight.diverting and flight.rules != "VFR":
@@ -1891,6 +1893,8 @@ def _vector(
         expect["altitude"] = held
     to_run = on_star if on_star is not None else miles_to_run(position, arrival.final_nm, vector.stage)
     speed = _speed(arrival, vector.stage, raw, faa, to_run, feet - airport.elev_ft)
+    if speed:
+        expect["speed"] = arrival.speed_kt  # read back as one given alone is (`_only_speed`)
     if vector.stage == "intercept":
         parts.append(f"{say.miles(position.distance_nm)} from touchdown")
         parts.append(f"cleared {arrival.words()}")
