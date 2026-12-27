@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import phraseology as say
-from .navdata import wrap_lon
+from .navdata import end_key, wrap_lon
 
 CIFP_DIRS = ("Custom Data/CIFP", "Resources/default data/CIFP")
 NAV_FILES = ("Custom Data/earth_nav.dat", "Resources/default data/earth_nav.dat")
@@ -114,10 +114,10 @@ class Procedure:
         """
         runway_parts, common, enroute = [], [], []
         # The procedure data writes "RW01R", the airport data "1R", a flight plan either: compared without the zero.
-        wanted_runway = runway.strip().upper().lstrip("0") if runway else None
+        wanted_runway = end_key(runway) if runway else None
         for name, legs in self.transitions.items():
             if name.startswith("RW"):
-                ident = name[2:].lstrip("0")
+                ident = end_key(name[2:])
                 ends = {ident[:-1] + side for side in "LRC"} | {ident[:-1]} if ident.endswith("B") else {ident}
                 if wanted_runway is None or wanted_runway in ends:
                     runway_parts.append(legs)

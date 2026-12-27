@@ -245,6 +245,12 @@ def latlon(lat: str, lon: str) -> tuple[float, float]:
     return place
 
 
+def end_key(ident: str) -> str:
+    """A runway end by what it is, not by how it is written: the airport's '4R' is '04R' to the taxi network, the
+    procedures and many flight plans. Names from two sources are only ever compared by this."""
+    return ident.strip().upper().lstrip("0") or "0"
+
+
 def distance_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     p1, p2 = math.radians(lat1), math.radians(lat2)
     a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2

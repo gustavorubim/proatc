@@ -131,6 +131,20 @@ def lost_zeros(tree: ast.AST) -> Iterator[int]:
                     yield node.lineno
 
 
+def runways_as_written(tree: ast.AST) -> Iterator[int]:
+    """`name.lstrip("0")` once more, or one name looked for among the ends of `name.split("/")` as it is written."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and last_name(node.func) == "lstrip":
+            if node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == "0":
+                yield node.lineno
+        if isinstance(node, ast.Compare) and isinstance(node.ops[0], (ast.In, ast.NotIn)):
+            among = [part.value if isinstance(part, ast.Starred) else part for part in getattr(node.comparators[0], "elts", ())]
+            for part in (*node.comparators, *among):
+                if isinstance(part, ast.Call) and last_name(part.func) == "split" and part.args:
+                    if isinstance(part.args[0], ast.Constant) and part.args[0].value == "/":
+                        yield node.lineno
+
+
 def quiet_threads(tree: ast.AST) -> Iterator[int]:
     for node in ast.walk(tree):
         if called(node).endswith("Thread") and isinstance(node, ast.Call):
@@ -224,6 +238,14 @@ RULES = {
         lost_zeros,
         bad="def f():\n    return (offset() or 1.0) < 0.05",
         good="def f(off):\n    return (off is not None and off < 0.05) or (off or 0.0) > 3",
+    ),
+    "runway name": Rule(
+        "The airport's 4R is 04R to the taxi network, the procedures and many plans: compared as text, no taxi route, no "
+        "approach and no SID was found for the runways 1 to 9. Compare them by navdata.end_key.",
+        runways_as_written,
+        bad="def f(runway, names):\n    return [n for n in names if runway in n.split('/')]",
+        good="def f(runway, names):\n    return [n for n in names if end_key(runway) in map(end_key, n.split('/'))]",
+        home=("navdata.py",),
     ),
     "write": Rule(
         "Settings were lost when the app was closed while it wrote them: a file somebody reads again is written with "

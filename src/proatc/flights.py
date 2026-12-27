@@ -40,7 +40,7 @@ from .centers import CenterIndex, oceanic
 from .engine import ON_RUNWAY_NM, RUNWAY_END_NM, Engine
 from .flightplan import FlightPlan
 from .intents import Intent
-from .navdata import AirportDB, bearing, distance_nm, wrap_lon
+from .navdata import AirportDB, bearing, distance_nm, end_key, wrap_lon
 from .navfix import open_navfix
 from .procedures import NavaidNames
 from .radio import current_station
@@ -1441,8 +1441,7 @@ class GateToGate:
         plane, network = self.plane, self.engine.network(self.destination)
         runway = self.landing_cleared
         assert runway is not None, "it was cleared to land by the tower that tells it to backtrack"
-        name = next((n for n in network.runway_nodes if runway in n.split("/")
-                     or any(end.lstrip("0") == runway.lstrip("0") for end in n.split("/"))), "")  # fmt: skip
+        name = next((n for n in network.runway_nodes if end_key(runway) in map(end_key, n.split("/"))), "")
         nodes = [n for n in network.runway_nodes.get(name, ()) if n in network.taxi_nodes()]
         if isinstance(self.backtrack_said, str):  # only where the taxiway the tower named leaves the runway
             nodes = [n for n in nodes if any(say.taxiway(e.name) == self.backtrack_said for e in network.both_ways.get(n, []))]

@@ -46,6 +46,7 @@ from .navdata import (
     bearing,
     between,
     distance_nm,
+    end_key,
     expect_station,
     forget_stations,
     prefer_airports,
@@ -56,7 +57,6 @@ from .taxi import (
     TaxiNetwork,
     aircraft_category,
     assign_stand,
-    end_key,
     nearest_parking,
     parse_taxi,
     route_to_point,
@@ -382,11 +382,6 @@ def anticipates_separation(ident: str) -> bool:
     return in_us(ident)
 
 
-def _end(ident: str) -> str:
-    """A runway end as the scenery may write it: '07L' and '7L' are the same end."""
-    return ident.strip().upper().lstrip("0") or "0"
-
-
 def _taxiway_near(network: TaxiNetwork, taxi: set[int], runway: Runway) -> bool:
     """Whether a taxiway node lies within REACHED_WITHIN_M of the runway's centreline."""
     scale = math.cos(math.radians(runway.lat1))  # a degree of longitude in degrees of latitude, near enough
@@ -627,10 +622,10 @@ class Engine:
             if network.usable:
                 taxi = network.taxi_nodes()
                 joined = {
-                    _end(end): bool(nodes & taxi) for name, nodes in network.runway_nodes.items() for end in name.split("/")
+                    end_key(end): bool(nodes & taxi) for name, nodes in network.runway_nodes.items() for end in name.split("/")
                 }
                 for runway in airport.runways:
-                    known = [joined[_end(end)] for end in (runway.end1, runway.end2) if _end(end) in joined]
+                    known = [joined[end_key(end)] for end in (runway.end1, runway.end2) if end_key(end) in joined]
                     if not (any(known) if known else _taxiway_near(network, taxi, runway)):
                         closed.update((runway.end1, runway.end2))
             self._closed[airport.ident] = closed
@@ -648,7 +643,7 @@ class Engine:
         )
         if not runway or (ident or "").upper() != airport.ident:
             return None
-        return next((end for rw in airport.runways for end in (rw.end1, rw.end2) if _end(end) == _end(runway)), None)
+        return next((end for rw in airport.runways for end in (rw.end1, rw.end2) if end_key(end) == end_key(runway)), None)
 
     def _long_enough(self, airport: Airport, idents: list[str], raw: SimState) -> list[str]:
         """Of these runways, those as long as an aircraft of this kind needs; all of them when none is."""
@@ -854,7 +849,11 @@ class Engine:
             errors.append("runway")
         for key in ("hold_short", "crossing"):
             # 'Hold short runway 27L' on the way to 27R: either of those runways is a correct thing to say back.
-            if key in expect and intent.runway and intent.runway not in (*expect[key].split("/"), own_runway):
+            if (
+                key in expect
+                and intent.runway
+                and end_key(intent.runway) not in map(end_key, (*expect[key].split("/"), own_runway or ""))
+            ):
                 errors.append("runway")
         if "squawk" in expect and intent.squawk and intent.squawk != expect["squawk"]:
             errors.append("squawk")
@@ -1040,7 +1039,7 @@ class Engine:
             airport = self.db.airport(ident) if not (station.airport and station.airport.ident == ident) else station.airport
             for runway in airport.runways if airport else []:
                 for end in (runway.end1, runway.end2):
-                    if _end(end) == _end(intent.runway):
+                    if end_key(end) == end_key(intent.runway):
                         return replace(intent, runway=end) if end != intent.runway else intent
         return intent
 

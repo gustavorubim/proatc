@@ -30,7 +30,7 @@ from .atis import (
 )
 from .centers import is_centre
 from .intents import Intent
-from .navdata import RANGE_NM, distance_nm
+from .navdata import RANGE_NM, distance_nm, end_key
 from .procedures import choose_approach, given_approach
 from .weather import from_snapshot
 
@@ -887,16 +887,14 @@ def approach_to_runway(
     that approach to it, answered about the runway asked for. It was answered about the expected one instead ("unable,
     no I L S approach runway one right"), and the runway asked for was never given. None when no other runway is named.
     """
-    from .engine import _end
-
-    if not intent.runway or (expected and _end(intent.runway) == _end(expected)):
+    if not intent.runway or (expected and end_key(intent.runway) == end_key(expected)):
         return None
     flight = engine.flight
     before = flight.requested_approach, flight.requested_variant
     if intent.approach in ifr.FAMILY_WORDS:
         flight.requested_approach, flight.requested_variant = intent.approach, intent.variant
     answer = runway_request(engine, intent, station, issue, raw, callsign, hello, faa)
-    granted = flight.requested_runway and _end(flight.requested_runway[1]) == _end(intent.runway)
+    granted = flight.requested_runway and end_key(flight.requested_runway[1]) == end_key(intent.runway)
     if not granted:
         flight.requested_approach, flight.requested_variant = before
     return answer

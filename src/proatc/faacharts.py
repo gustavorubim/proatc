@@ -31,6 +31,7 @@ import httpx
 from . import airac
 from .config import PROJECT_DIR
 from .countries import in_us
+from .navdata import end_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -134,7 +135,7 @@ def _runways(name: str) -> set[str]:
 def approaches(charts: list[dict], runway: str, kind: str | None = None, variant: str | None = None) -> list[int]:
     """The charts of the approach given (its kind as navigation data has it, 'I', and its letter, 'Z'); with none
     given, or none that fits it, those a flight to that runway is likely to be given."""
-    runway = runway.upper().lstrip("0")
+    runway = end_key(runway)
     here = [
         (index, chart["name"])
         for index, chart in enumerate(charts)

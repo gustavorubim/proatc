@@ -14,10 +14,10 @@ from proatc import ifr
 from proatc import phraseology as say
 from proatc.atis import Issue, runways_in_use
 from proatc.centers import CenterIndex, parse_atc
-from proatc.engine import Engine, Phase, _end
+from proatc.engine import Engine, Phase
 from proatc.flightplan import FlightPlan
 from proatc.intents import Intent
-from proatc.navdata import AirportDB, Station, build_index, expect_station, prefer_airports
+from proatc.navdata import AirportDB, Station, build_index, end_key, expect_station, prefer_airports
 from proatc.procedures import parse_cifp
 from proatc.radio import station_on
 from proatc.taxi import assign_stand, parse_taxi, route_to_point, route_to_runway
@@ -185,7 +185,7 @@ def test_departures_avoid_a_runway_no_taxiway_joins_but_not_one_the_scenery_leav
         db = AirportDB(tmp_path / f"{name}.sqlite")
         engine = Engine(db, seed=1, procedures=lambda ident: parse_cifp([]))
         assert engine._departure_runway(db.airport("EGXX"), ISSUE, taxiing(*APRON)) == expected
-    assert _end("07L") == _end("7L") and _end("07") == "7"  # scenery that writes "7" for "07"
+    assert end_key("07L") == end_key("7L") and end_key("07") == "7"  # scenery that writes "7" for "07"
 
 
 def test_a_departure_runway_is_only_ever_one_in_use(tmp_path):

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from .navdata import Airport
+from .navdata import Airport, end_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -214,7 +214,7 @@ def _unique(names: list[str]) -> list[str]:
 def runways(airport: Airport, entries: list[dict], now_minutes: int | None = None) -> RealRunways | None:
     """What the airport's ATIS says of its runways, in the airport's own names. None when it says nothing that
     can be used: no ATIS, an old one, or runways that are not this airport's."""
-    own = {end.lstrip("0"): end for runway in airport.runways for end in (runway.end1, runway.end2)}
+    own = {end_key(end): end for runway in airport.runways for end in (runway.end1, runway.end2)}
     opposite = {runway.end1: runway.end2 for runway in airport.runways} | {runway.end2: runway.end1 for runway in airport.runways}
     landing: list[str] = []
     departing: list[str] = []

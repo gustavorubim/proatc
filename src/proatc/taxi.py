@@ -7,7 +7,7 @@ import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from .navdata import bearing, distance_nm, latlon, wrap_lon
+from .navdata import bearing, distance_nm, end_key, latlon, wrap_lon
 
 if TYPE_CHECKING:
     from typing import Any
@@ -82,11 +82,6 @@ class Route:
     crossing_index: dict[str, int] = field(default_factory=dict)  # crossed runway -> where in `points` it is met
     available_m: float | None = None  # for a departure from an intersection: the runway left ahead of it
     backtrack: bool = False  # ends where the runway is entered and taxied along to the threshold (a tower clearance)
-
-
-def end_key(ident: str) -> str:
-    """A runway end as any scenery may write it: the airport's '4R' is the taxi network's '04R'."""
-    return ident.strip().upper().lstrip("0") or "0"
 
 
 def parse_taxi(lines: list[str]) -> TaxiNetwork:
