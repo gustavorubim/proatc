@@ -768,7 +768,7 @@ def airspace_watch(engine: Engine, station: AnyStation, raw: SimState, callsign:
             for _, a in engine.db.nearest(*middle, 8, 6)
             if engine.db.station_of(a, "tower") and index.zone(a.lat, a.lon, a.elev_ft) is space
         ]
-        target = engine._handoff(towers[0], "tower") if towers and space.surface and space.kind != "B" else None
+        target = engine._handoff(towers[0], "tower", to_aircraft=True) if towers and space.surface and space.kind != "B" else None
         what = _zone_words(space, faa)
         distance = f"{say.miles(miles)} ahead"
         if target:

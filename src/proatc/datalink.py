@@ -121,7 +121,7 @@ def written(text: str) -> str:
 
 # ---- from the aircraft's message to a call ------------------------------------------------------------------------
 
-LEVEL = r"(?:TO |AT )?(FL ?(?P<fl>\d{2,3})\b|(?P<feet>\d{4,5})(?: ?(?:FT|FEET))?\b)"  # not "1230Z", a time
+LEVEL = r"(?:TO |AT )?(FL ?(?P<fl>\d{2,3})\b|(?<![A-Z0-9])(?P<feet>\d{4,5})(?: ?(?:FT|FEET))?\b)"  # not "1230Z", a time
 AIRPORT = r"(?=[A-Z0-9]{0,3}[A-Z])[A-Z0-9]{3,4}"  # "KMIA", "1O2": never a number alone
 NOT_A_FIX = r"(?!(?:TO|DUE|VIA|AT|OF|FOR)\b)"  # "DIRECT DUE TO WEATHER" names no fix
 
@@ -547,7 +547,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         length = self.headers.get("Content-Length", "0")
-        if not length.isdigit() or int(length) > MAX_BODY:
+        if not (length.isascii() and length.isdigit()) or len(length) > 9 or int(length) > MAX_BODY:
             self.send_error(413)
             return
         self._respond(self.rfile.read(int(length)).decode("utf-8", "replace"))

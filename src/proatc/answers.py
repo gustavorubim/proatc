@@ -72,6 +72,7 @@ BELONGS = {
 NEAR_NM = 30  # the sim's weather at the aircraft stands for an airport's this close
 SHORT_RUNWAY_M = 1200  # shorter than this and well short of the airport's longest: not for an airliner
 HANDOFF_AGAIN_S = 60  # after "unable" to a hand-off, how long before it is given again
+LEVEL_AGAIN_S = 60  # and after "unable" to a level, how long before the next one is given unasked
 CANCEL_BELOW_MS = 15  # a takeoff is not cancelled by a plain "unable" faster than this (the tower's own threshold)
 
 
@@ -255,9 +256,10 @@ def _runway(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | 
         return f"{airport.spoken_name} runway in use not known, {who} will advise" if who else "runway in use not known"
     there = "" if station.airport else f"{airport.spoken_name} "
     arriving, leaving = split_runways(active)
+    to_land = landing_runway(engine, airport, active, weather)
     if arriving == leaving:
-        return f"{there}runway {say.runway(arriving[0])} in use"
-    return f"{there}landing runway {say.runway(arriving[0])}, departure runway {say.runway(leaving[0])}"
+        return f"{there}runway {say.runway(to_land if landing else leaving[0])} in use"
+    return f"{there}landing runway {say.runway(to_land)}, departure runway {say.runway(leaving[0])}"
 
 
 def _frequency(engine: Engine, intent: Intent, station: AnyStation, issue: Issue | None, raw: SimState, variation: float) -> str:
@@ -568,7 +570,7 @@ def unable(
         # The nearest whole thousand feet the aircraft is moving towards: a level it can hold.
         rising = expect["altitude"] > feet
         level_ft = int((math.ceil if rising else math.floor)(feet / 1000) * 1000)
-        flight.cleared_ft = level_ft
+        flight.cleared_ft, flight.level_held_until = level_ft, engine.now() + LEVEL_AGAIN_S
         level = ifr._level(engine, level_ft, _level_ident(engine, station), faa)
         reply = _reply(engine, f"{callsign}, {hello}roger, maintain {level}, advise when able", {"altitude": level_ft})
         reply.asks = {"altitude": expect["altitude"]}  # what "able now" will be given
@@ -618,9 +620,9 @@ def _unable_handoff(engine: Engine, station: AnyStation, callsign: str, hello: s
         flight.told_sector, flight.sector_ahead = None, None
         if not arrival:
             flight.told_approach = False
-        flight.handoffs_held_until = engine.now() + HANDOFF_AGAIN_S
     elif station.kind == "tower":
         flight.told_departure = False
+    flight.handoffs_held_until = engine.now() + HANDOFF_AGAIN_S
     return _reply(engine, f"{callsign}, {hello}roger, remain this frequency")
 
 
@@ -679,18 +681,20 @@ def _radar_for(engine: Engine, raw: SimState) -> tuple[str, str, str] | None:
     flight = engine.flight
     origin = engine.db.airport(flight.origin_ident) if flight.origin_ident else None
     if origin and "lat" in raw and distance_nm(raw["lat"], raw["lon"], origin.lat, origin.lon) <= ifr.DEPARTURE_HANDOFF_NM:
-        found = engine._handoff(origin, "departure") or engine._handoff(origin, "approach")
+        found = engine._handoff(origin, "departure", to_aircraft=True) or engine._handoff(origin, "approach", to_aircraft=True)
         if found:
             return found
     landing = destination(engine)
     if landing and "lat" in raw and distance_nm(raw["lat"], raw["lon"], landing.lat, landing.lon) <= ifr.APPROACH_HANDOFF_NM:
-        found = engine._handoff(landing, "approach")
+        found = engine._handoff(landing, "approach", to_aircraft=True)
         if found:
             return found
     centers = engine.centers
     center = centers.at(raw["lat"], raw["lon"], ifr._feet(raw)) if centers and "lat" in raw else None
     if centers and center:
         target = centers.station_for(center)
+        centers.expect(target.khz, center)
+        ifr.expect_station(target.khz, target.key)
         return target.callsign, say.frequency(target.khz), f"{target.khz / 1000:.3f}"
     return None
 
@@ -713,12 +717,13 @@ def _owner(
         return None
     # Where the airport has no such controller, the next one up does its work.
     instead = {"clearance": ("delivery", "ground", "tower"), "ground": ("ground", "tower")}.get(wanted, (wanted,))
-    found = next((target for kind in instead if (target := engine._handoff(airport, kind))), None)
+    kind = next((kind for kind in instead if engine._handoff(airport, kind)), wanted)
+    found = engine._handoff(airport, kind)
     if found and wanted == "tower" and _airborne(raw) and "lat" in raw:
         if distance_nm(raw["lat"], raw["lon"], airport.lat, airport.lon) > RANGE_NM["tower"]:
             return None  # nobody there would hear the call
     this_one = (station.callsign, f"{station.khz / 1000:.3f}")  # an approach frequency may be called "Tower" too
-    return found if found and (found[0], found[2]) != this_one else None
+    return engine._handoff(airport, kind, to_aircraft=True) if found and (found[0], found[2]) != this_one else None
 
 
 # How a controller asks back about a call it is not sure of: "confirm you …".

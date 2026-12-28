@@ -712,6 +712,7 @@ def _level_request(
     # lower is still climbing, to a lower level.
     if target > feet + 200:
         verb = "climb and maintain" if faa else "climb"
+        restrictions.climb_through(flight, target)
     elif target < feet - 200:
         verb = "descend and maintain" if faa else "descend"
     else:
@@ -751,6 +752,7 @@ def _climb(engine: Engine, target: int, ident: str | None, faa: bool, callsign: 
         engine.flight.cleared_ft = target
     elif feet is not None and abs(target - feet) <= AT_LEVEL_FT:
         verb = "maintain"  # there already: an aircraft that checks in level at its cruise is not told to climb to it
+    restrictions.climb_through(engine.flight, target)
     return _reply(engine, f"{callsign}, {lead}{verb} {_level(engine, target, ident, faa)}", {"altitude": target})
 
 
@@ -835,8 +837,11 @@ def _climb_goal(engine: Engine) -> int:
 
 
 def _near_cleared(engine: Engine, raw: SimState) -> bool:
+    """Near enough to its level for the next one to be given, and not a pilot who was just unable to take one."""
     cleared = engine.flight.cleared_ft
-    return cleared is not None and abs(_feet(raw) - cleared) <= NEXT_STEP_WITHIN_FT
+    if cleared is None or engine.now() < engine.flight.level_held_until:
+        return False
+    return abs(_feet(raw) - cleared) <= NEXT_STEP_WITHIN_FT
 
 
 # ---- departure and en-route -------------------------------------------------
@@ -1844,6 +1849,7 @@ def _vector(
     # beyond the sector altitude's circle, the lower level due inside it.
     step = (
         vector.stage == arrival.stage
+        and engine.now() >= flight.level_held_until
         and vector.stage in ("descend", "downwind", "base")
         and vector.altitude_ft < cleared
         and (high or (_due(vector) <= cleared - STEP_DOWN_FT and feet <= cleared + NEXT_STEP_WITHIN_FT))
@@ -2284,7 +2290,7 @@ def _arrival(
         if intent.intent == "going_around":
             return go_around(engine, station, callsign, here=True)
         if intent.intent in (*CHECK_IN, "established", "request_climb", "request_descent", "request_hold", "request_visual"):
-            target = engine._handoff(station.airport, "tower")
+            target = engine._handoff(station.airport, "tower", to_aircraft=True)
             if target:  # handed on already: the tower has the flight
                 return _reply(engine, f"{callsign}, contact {target[0]} {target[1]}", {"frequency": target[2]})
     final = intent.intent == "position_report" and intent.position == "final"
@@ -2311,7 +2317,10 @@ def _arrival(
               "request_vectors", "request_short_approach")  # fmt: skip
     if intent.intent not in wanted:
         return None
+    own = None
     if not flight.arrival or flight.arrival.airport != station.airport.ident:
+        if vfr.visual(flight, raw) and intent.intent in ("request_approach", "request_short_approach"):
+            own = flight.arrival, flight.runway
         if _setup_arrival(engine, station, issue, raw, intent) is None:
             return None
     arrival = flight.arrival
@@ -2326,13 +2335,13 @@ def _arrival(
         from . import answers
 
         other = answers.approach_to_runway(engine, intent, station, issue, raw, callsign, hello, faa, arrival.runway)
-        return other or _other_approach(engine, intent, station, callsign, lead)
+        return _or_on_its_own(flight, own, other or _other_approach(engine, intent, station, callsign, lead))
     if intent.intent == "request_climb" or (intent.intent == "request_descent" and not hello):
         return _arrival_level(engine, intent, station, raw, callsign, hello, faa)
     if intent.intent == "request_vectors" and not hello:
         return vectors_again(engine, station, issue, raw, variation, callsign, "")
     if intent.intent == "request_short_approach":
-        return _short_approach(engine, station, issue, raw, variation, callsign, lead)
+        return _or_on_its_own(flight, own, _short_approach(engine, station, issue, raw, variation, callsign, lead))
     asked = intent.intent == "request_hold"
     if not arrival.hold and arrival.stage in (None, "descend") and (asked or holding.wanted(engine, arrival)):
         found = holding.candidate(engine, station.airport, raw)
@@ -2351,6 +2360,14 @@ def _arrival(
         return _reply(engine, f"{callsign}, {lead.rstrip(', ')}" if lead else f"{callsign}, roger")
     # A call with nothing new to give is still answered: "roger" rather than the free-form fallback.
     return _vector(engine, station, issue, raw, variation, callsign, lead, first=True) or _reply(engine, f"{callsign}, roger")
+
+
+def _or_on_its_own(flight: Flight, own: tuple[Arrival | None, str | None] | None, reply: Reply | None) -> Reply | None:
+    """The answer to a visual flight's request for an approach. Refused one, and told to expect no other, it goes on
+    by itself: `own` is what it had before the arrival was set up for the request."""
+    if own is not None and (reply is None or ("unable" in reply.text and "expect" not in reply.text)):
+        flight.arrival, flight.runway = own
+    return reply
 
 
 def _arrival_level(
@@ -2468,6 +2485,8 @@ def speed_request(
             return _reply(engine, f"{callsign}, {lead}unable, maintain {say.digits(given)} knots {needed}")
         mine.speed_free, mine.speed_kt, mine.speed_until_nm = True, None, None
         return _reply(engine, f"{callsign}, {lead}roger, resume normal speed")
+    if mine and mine.speed_free and intent.speed is None and not unable:
+        return _reply(engine, f"{callsign}, {lead}roger, resume normal speed")  # given already
     fast = intent.speed is None or intent.speed > speeds.USUAL_KT
     if fast and faa and _feet(raw) < 10000:
         # Not a controller's to give in the United States: two five zero knots below ten thousand feet is the rule.
@@ -2501,8 +2520,8 @@ def _short_approach(
     # and down near the altitude final is joined at. Further out or higher, its height decides where it is turned in.
     near = arrival.stage in ("downwind", "base") and _feet(raw) <= arrival.platform_ft + SHORT_PROMISED_ABOVE_FT
     if shortest >= arrival.final_nm:
-        if not near:
-            return _reply(engine, f"{callsign}, {lead}unable short approach")
+        if not near:  # given already, or as short as it gets
+            return _reply(engine, f"{callsign}, {lead}{'roger,' if arrival.short else 'unable'} short approach")
         return _reply(engine, f"{callsign}, {lead}unable shorter, expect a {say.digits(round(arrival.final_nm))} mile final")
     arrival.final_nm, arrival.short = shortest, True
     given = _vector(engine, station, issue, raw, variation, callsign, f"{lead}roger, short approach, ", first=False)
@@ -3525,7 +3544,9 @@ def suggestions(engine: Engine, station: AnyStation, raw: SimState, add: Callabl
         add("Check in", f"descending {_level(engine, cleared, ident, faa)}" if cleared else f"passing {passing}", "check_in")
         if flight.arrival and flight.arrival.hold:
             add("Ready for approach", "ready for the approach", "cancel_hold")
-        elif not flight.arrival or flight.arrival.stage in (None, "descend"):
+        elif (not flight.arrival or flight.arrival.stage in (None, "descend")) and (
+            station.airport and holding.candidate(engine, station.airport, raw)
+        ):
             add("Request hold", "request holding", "request_hold")
         arrival = flight.arrival
         if arrival and on_the_approach(engine, arrival, raw):

@@ -15,11 +15,11 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from typing import Any
 
-    from .engine import Flight
+    from .engine import Flight, Reply
 
 # What deciding an instruction may change in a flight. Not what was seen of the aircraft in the same look: that stands.
 DECIDED = (
-    "phase", "runway", "cleared_ft", "arrival", "star", "star_procedure", "star_path", "star_fixes", "star_runway",
+    "phase", "runway", "cleared_ft", "level_said", "arrival", "star", "star_procedure", "star_path", "star_fixes", "star_runway",
     "descent_given", "descent_discretion", "via_arrival", "via_to_ft", "told_approach", "approach_told_by", "told_sector",
     "left_sector", "sector_ahead", "told_departure", "told_vacate", "told_leaving", "direct_to", "next_frequency",
     "next_contact", "handoffs", "heading_assigned", "qnh_told", "shortcut_decided", "awaiting_landing", "cleared_behind", "going_around",
@@ -29,6 +29,9 @@ DECIDED = (
     "pending_at", "reminded", "unsaid", "level_from_ft", "bust_called_for", "extended",
     "release_ends",
 )  # fmt: skip
+
+WAITED = ("pending", "pending_key", "pending_khz", "pending_at", "reminded")  # the instruction to be read back
+GIVEN = ("next_frequency", "cleared_ft", "heading_assigned", "squawk", "runway")  # what the words of an instruction give
 
 
 def _copied(value: Any) -> Any:
@@ -76,7 +79,45 @@ class Unheard:
 
     def put_back(self, flight: Flight) -> bool:
         """Whether it still stands: no other instruction has been given meanwhile, and none was read back."""
-        if flight.pending is not self.before["flight"]["pending"]:
+        before, after = self.before["flight"], self.after["flight"]
+        if flight.pending is not before["pending"]:
             return False
+        without = decided(flight)
         change(flight, self.before, self.after)
+        if after["handoffs"] != before["handoffs"]:
+            # A hand-off of its own: the call may have ended the one before it, which cleared the frequency to tune.
+            flight.next_frequency, flight.next_contact = after["next_frequency"], after["next_contact"]
+        self.before, self.after = without, decided(flight)
         return True
+
+    def replaced(self, flight: Flight, before: dict, reply: Reply) -> dict:
+        """Another instruction, decided from `before`, takes its place: the flight is as if this one had never been
+        decided. The same for `before`, which is given back."""
+        now = {name: getattr(flight, name) for name in GIVEN}
+        waited = {name: getattr(flight, name) for name in WAITED}
+        self.take_back(flight)
+        for name, value in waited.items():
+            setattr(flight, name, value)
+        for name, value in now.items():
+            if value is not None and value in reply.expect.values():
+                setattr(flight, name, value)  # both gave the same level, or frequency: the new one stands
+        undone = {
+            name: self.before["flight"][name] if _same(value, self.after["flight"][name]) else value
+            for name, value in before["flight"].items()
+        }
+        pairs = zip(before["restrictions"], self.after["restrictions"], self.before["restrictions"], strict=False)
+        return {
+            "flight": undone,
+            "arrival": _undone(before["arrival"], self.after["arrival"], self.before["arrival"]),
+            "restrictions": [_undone(*three) for three in pairs],
+        }
+
+
+def _undone(noted: tuple, after: tuple, before: tuple) -> tuple:
+    """An arrival, or a restriction, as `noted`, without what changed from `before` to `after`."""
+    (item, values), (made, given), (had, was) = noted, after, before
+    if item is None or item is not made:
+        return noted
+    if item is not had:
+        return before  # set up by the decision itself
+    return item, {name: was[name] if name in was and _same(value, given.get(name)) else value for name, value in values.items()}

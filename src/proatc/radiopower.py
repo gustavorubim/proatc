@@ -19,6 +19,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .outside import read_json
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
@@ -67,7 +69,7 @@ class RadioPower:
         self._aircraft = ""
         self._shown: dict[str, list[str]] = {}  # aircraft -> which of the three it has shown as on
         try:
-            kept = json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else {}
+            kept = read_json(path.read_text(encoding="utf-8")) if path and path.exists() else {}
             self._shown = {str(name): [str(one) for one in seen] for name, seen in kept.items() if isinstance(seen, list)}
         except (OSError, ValueError, AttributeError):
             log.warning("what is known of the aircraft's radios could not be read: it is learned again")

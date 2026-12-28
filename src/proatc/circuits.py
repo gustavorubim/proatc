@@ -114,6 +114,9 @@ def handle(
         words = f"{turn} three sixty" if faa else f"orbit {turn}"
         return Reply(f"{callsign}, {hello}{words} {done}, {back}")
     # A short approach: turned in from where it is, when nobody is in the way.
+    if distance_nm(raw["lat"], raw["lon"], *engine._threshold(airport, runway)) > IN_CIRCUIT_NM:
+        entry, report = vfr.join(engine, airport, runway, raw, faa)
+        return Reply(f"{callsign}, {hello}unable short approach, {entry} runway {spoken}, report {report}", {"runway": runway})
     ahead = _on_final_nm(engine, airport, runway, raw)
     if ahead is not None:
         why = f"traffic on {traffic.mile_final(ahead)}"
@@ -213,6 +216,7 @@ def suggestions(engine: Engine, station: AirportStation, raw: SimState, add: Cal
             return
     add("Full stop", "this will be a full stop", "request_full_stop")
     if runway and any(runway in (rw.end1, rw.end2) for rw in airport.runways) and not engine._on_final(airport, raw):
-        add("Short approach", "request short approach", "request_short_approach")
+        if distance_nm(raw["lat"], raw["lon"], *engine._threshold(airport, runway)) <= IN_CIRCUIT_NM:
+            add("Short approach", "request short approach", "request_short_approach")
         add("Extend downwind", "request extended downwind", "request_extend_downwind")
         add("Orbit", "request an orbit", "request_orbit")

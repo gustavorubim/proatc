@@ -381,6 +381,9 @@ class XPBridge:
     def snapshot(self) -> SimState:
         with self._lock:
             state = cast("SimState", dict(self._state))  # its keys are the names of DATAREFS
+        if "lat" not in state or "lon" not in state:  # half a position is none: whoever finds the one uses both
+            state.pop("lat", None)
+            state.pop("lon", None)
         if state and self.callsign:
             state["callsign"] = self.callsign
         if state and self.power is not None:

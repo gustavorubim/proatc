@@ -26,6 +26,7 @@ from . import phraseology as say
 from .callsigns import Partial
 from .config import editable_values, load_settings, openrouter_key, private, private_folder, safe_url, url_secrets
 from .flightlog import has_flight
+from .outside import read_json
 from .soundcheck import last
 
 if TYPE_CHECKING:
@@ -195,8 +196,8 @@ def _coarse(text: str) -> str:
 def rounded(value: Any) -> Any:
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)):
-        return round(float(value), 1)
+    if isinstance(value, float):
+        return round(value, 1)
     if isinstance(value, list):
         return [rounded(inner) for inner in value]
     return value
@@ -209,7 +210,7 @@ def journal_copy(path: Path, hide: bool, hidden: list[str]) -> str:
         entries = []
         for line in lines:
             try:
-                entries.append(json.loads(line))
+                entries.append(read_json(line))
             except ValueError:
                 entries.append(line)
         names = callsigns([entry for entry in entries if not isinstance(entry, str)])

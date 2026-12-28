@@ -6,10 +6,11 @@ import time
 
 import pytest
 
-from proatc import atis, config, flightlog, server
+from proatc import atis, config, flightlog, navfix, server
 from proatc.engine import Engine
 
 from . import contract, invariants
+from .hostile import SECRET
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +49,12 @@ def nothing_is_written_among_the_programs_own_files():
     written_here.clear()
     yield
     assert not written_here, f"written outside tmp_path: {written_here}"
+
+
+@pytest.fixture(autouse=True)
+def the_navigation_data_read_is_kept_elsewhere(monkeypatch, tmp_path_factory):
+    """Not in the program's data folder: a fresh checkout has no such file yet, and a test would be the one to make it."""
+    monkeypatch.setattr(navfix, "CACHE", tmp_path_factory.getbasetemp() / "navfix.pickle")
 
 
 def hours_on(hours: float) -> None:
@@ -92,12 +99,14 @@ def every_reply_is_one_a_controller_would_give(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def every_message_is_one_the_window_knows(monkeypatch):
-    """Each message made for the window, in any test, is as src/shared/protocol.ts says (contract.py)."""
+    """Each message made for the window, in any test, is as src/shared/protocol.ts says (contract.py), and holds no key
+    and no password: it goes to every paired phone, and into the journal and reports."""
     faults: list[str] = []
     emit, answer, build_state = server.AppServer.emit, server.AppServer._to, server.build_state
 
     def seen(message):
         faults.extend(contract.message_faults(message))
+        faults.extend(f"{message.get('type')} holds a secret: {found[:12]}..." for found in SECRET.findall(repr(message)))
         return message
 
     monkeypatch.setattr(server.AppServer, "emit", lambda self, event: emit(self, seen(event)))

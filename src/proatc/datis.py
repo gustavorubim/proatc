@@ -11,7 +11,6 @@ runways, and anything not understood is left out: the wind and the flight plan t
 
 from __future__ import annotations
 
-import json
 import re
 import threading
 import time
@@ -21,6 +20,7 @@ from typing import TYPE_CHECKING
 import httpx
 
 from .navdata import Airport, end_key
+from .outside import read_json
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -290,7 +290,7 @@ def fetch(ident: str) -> list[dict] | None:
                 body += chunk
                 if len(body) > MAX_BODY:
                     return None  # far more than an ATIS: not read any further
-        data = json.loads(body)
+        data = read_json(body)
     except (httpx.HTTPError, ValueError):
         return None
     if isinstance(data, dict):

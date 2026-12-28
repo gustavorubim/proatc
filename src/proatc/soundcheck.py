@@ -27,6 +27,7 @@ import numpy as np
 
 from .audio_io import MIC_RATE, Meter, device_name, play_underruns
 from .config import private_folder, write_whole
+from .outside import read_json
 from .radio import SECOND_RADIO_GAIN, transmit
 from .radio_fx import radio_effect
 
@@ -386,7 +387,7 @@ def keep(outcome: dict, folder: Path) -> Path | None:
 
 def last(folder: Path) -> dict | None:
     try:
-        return json.loads((folder / RESULT_FILE).read_text(encoding="utf-8"))
+        return read_json((folder / RESULT_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 

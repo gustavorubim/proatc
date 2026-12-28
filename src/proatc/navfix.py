@@ -279,7 +279,8 @@ def _lines(path: Path | None) -> list[str]:
     return path.read_text(encoding="utf-8", errors="ignore").splitlines() if path else []
 
 
-def open_navfix(xplane_root: Path | None, cache: Path = CACHE) -> NavFix:
+def open_navfix(xplane_root: Path | None, cache: Path | None = None) -> NavFix:
+    cache = cache or CACHE
     if xplane_root is None:
         return NavFix()
     paths = {name: _find(xplane_root, name) for name in FILES}

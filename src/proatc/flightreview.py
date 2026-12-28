@@ -27,8 +27,9 @@ from typing import TYPE_CHECKING
 
 from . import health
 from . import phraseology as say
-from .health import _active_clock, _airborne, _clock, _duration, _finding, _paused, _position, _station, _where
+from .health import _active_clock, _airborne, _clock, _duration, _finding, _paused, _position, _station, _where, usable
 from .navdata import distance_nm
+from .outside import read_json
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -107,14 +108,9 @@ For the maintainers: `proatc journals keep flight.jsonl` makes this flight a reg
 """
 
 
-def _records(records: list) -> list[dict]:
-    found = [r for r in records if isinstance(r, dict) and isinstance(r.get("t"), int | float)]
-    return sorted(found, key=lambda r: r["t"])
-
-
 def review(records: list, locate: Callable | None = None) -> list[dict]:
     """Everything worth a look in a flight: the health report's findings and this module's, in time order."""
-    records = _records(records)
+    records = usable(records)
     clock = _active_clock(records)
     findings = (
         health.check(records, locate)
@@ -441,8 +437,11 @@ def flights(folder: Path, most: int = 12) -> list[dict]:
             for line in head.splitlines():
                 if '"plan"' in line:
                     try:
-                        plan = json.loads(line).get("plan") or {}
+                        event = read_json(line)
                     except ValueError:
+                        continue
+                    plan = event.get("plan") if isinstance(event, dict) else None
+                    if not isinstance(plan, dict):
                         continue
                     if plan.get("origin") or plan.get("destination"):
                         origin, destination = str(plan.get("origin") or ""), str(plan.get("destination") or "")
@@ -457,7 +456,7 @@ def flights(folder: Path, most: int = 12) -> list[dict]:
 
 def summary(records: list) -> dict:
     """When the flight was, from where to where, and how long: what tells one flight from another."""
-    records = _records(records)
+    records = usable(records)
     plans = [r["plan"] for r in records if r.get("type") == "plan" and r.get("plan")]
     plan = plans[-1] if plans else {}
     flown = [r for r in records if _airborne(r)]

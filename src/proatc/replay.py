@@ -38,6 +38,7 @@ from . import datalink
 from .atis import AtisBook, forget_observed, observed_runways, real_runways
 from .datis import RealRunways
 from .intents import Intent
+from .outside import read_json
 from .radio import current_station, observe
 from .realrunways import Observed
 from .resolver import HARMLESS
@@ -123,17 +124,16 @@ class Result:
 
 def load(path: Path | str) -> dict:
     """A log from disk: "Save log"'s .json file, or a journal (.jsonl), in the shape `replay` takes."""
-    import json
     from pathlib import Path
 
     text = Path(path).read_text(encoding="utf-8")
     if Path(path).suffix != ".jsonl":
-        return json.loads(text)
+        return read_json(text)
     events = []
     for line in text.splitlines():
         try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
+            event = read_json(line)
+        except ValueError:
             continue  # a line cut short when the app was closed
         if isinstance(event, dict):
             events.append(event)

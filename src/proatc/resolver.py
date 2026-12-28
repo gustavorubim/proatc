@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 
 from .intents import FIELDS, INTENTS, Intent, in_words, parse_json
 from .llm import LlmError
+from .outside import read_json
 
 if TYPE_CHECKING:
     from typing import Any
@@ -153,7 +154,7 @@ def read(controller: Any, about: dict, transcript: str) -> Reading:
     answer = _json(text)
     decision, call = answer.get("decision"), answer.get("call")
     why = re.sub(r"\s+", " ", str(answer.get("why") or "")).strip()[:240]
-    if decision not in ("act", "confirm") or not isinstance(call, dict) or call.get("intent") not in INTENTS:
+    if decision not in ("act", "confirm") or not isinstance(call, dict) or str(call.get("intent")) not in INTENTS:
         return Reading("unclear", None, why)
     intent = in_words(parse_json(json.dumps(call)), transcript)
     if intent.intent in NOT_A_CALL:
@@ -166,7 +167,7 @@ def read(controller: Any, about: dict, transcript: str) -> Reading:
 def _json(text: str) -> dict:
     found = re.search(r"\{.*\}", text or "", re.S)
     try:
-        data = json.loads(found.group(0)) if found else {}
-    except json.JSONDecodeError:
+        data = read_json(found.group(0)) if found else {}
+    except ValueError:
         return {}
     return data if isinstance(data, dict) else {}

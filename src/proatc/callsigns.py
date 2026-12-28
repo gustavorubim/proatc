@@ -113,7 +113,10 @@ class Partial:
             if not chars or between.strip(" -"):  # another word, or a comma: "via Charlie, Delta" is two taxiways
                 break
             said += chars
-            if self._is_part(said) and not NOT_A_CALLSIGN.match(text, words[last][1]):
+            round_ten = text[words[last][0] : words[last][1]].lower() in TENS  # 730 said "seven thirty"
+            if (self._is_part(said) or (round_ten and self._is_part(said + "0"))) and not NOT_A_CALLSIGN.match(
+                text, words[last][1]
+            ):
                 found = last
         return found
 
@@ -130,4 +133,4 @@ def _chars(word: str) -> str:
     digits = [part for part in joined if part]
     if len(joined) > 1 and len(digits) == len(joined):
         return "".join(digits)  # "twenty-three"
-    return word if word.isupper() and len(word) <= 2 and low not in ("a", "i") else ""
+    return word if word.isupper() and len(word) <= 8 and low not in ("a", "i") else ""

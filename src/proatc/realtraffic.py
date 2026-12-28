@@ -32,6 +32,7 @@ import httpx
 from . import realrunways
 from .config import write_whole
 from .navdata import distance_nm, wrap_lon
+from .outside import number, read_json
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -126,7 +127,7 @@ class Aircraft:
 
 
 def _number(value: float | str | None) -> float | None:
-    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) else None
+    return number(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
 def _text(value: str | None, limit: int = 12) -> str:
@@ -258,7 +259,7 @@ def fetch(lat: float, lon: float, radius_nm: float, key: str | None = None, cloc
             return Answer(None, 0, float(wait) if wait else 3600.0, "the service's daily limit is reached")
         if status != 200:
             return Answer(None, remaining, None, f"the service answered {status}")
-        return Answer(parse(json.loads(body), clock()), remaining)
+        return Answer(parse(read_json(body), clock()), remaining)
     except (httpx.HTTPError, ValueError) as error:
         return Answer(
             None, None, None, str(error) if isinstance(error, ValueError) and "too large" in str(error) else type(error).__name__
@@ -266,10 +267,8 @@ def fetch(lat: float, lon: float, radius_nm: float, key: str | None = None, cloc
 
 
 def _whole(value: str | None) -> int | None:
-    try:
-        return int(float(str(value).split(",")[0]))
-    except (TypeError, ValueError):
-        return None
+    found = number(str(value).split(",")[0])
+    return None if found is None else int(found)
 
 
 def move(lat: float, lon: float, track: float, miles: float) -> tuple[float, float]:
@@ -385,11 +384,11 @@ class Budget:
         self.path, self.limit, self._clock = path, limit, clock
         self.day_start, self.used = clock(), 0
         try:
-            saved = json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else {}
+            saved = read_json(path.read_text(encoding="utf-8")) if path and path.exists() else {}
             if isinstance(saved.get("day_start"), int | float) and isinstance(saved.get("used"), int):
                 if 0 <= clock() - saved["day_start"] < 86400:
                     self.day_start, self.used = float(saved["day_start"]), saved["used"]
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, OverflowError):
             pass  # a file that cannot be read: the count starts again
 
     def spent(self) -> bool:

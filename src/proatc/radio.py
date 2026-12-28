@@ -241,6 +241,7 @@ class SecondRadio(threading.Thread):
         self._text = ""
         self._audio: tuple[np.ndarray, int] | None = None  # the voice of `_text`
         self._again_at = 0.0
+        self._playing: tuple[int, str] | None = None  # the frequency and the airport of the recording being heard
 
     def stop(self) -> None:
         self._halt.set()
@@ -278,6 +279,10 @@ class SecondRadio(threading.Thread):
             self._again_at = 0.0
             return
         khz, station, gain = heard
+        if self._playing != (khz, station.airport.ident):
+            if self.player.playing:
+                self.player.stop()  # tuned from one recording straight to another
+            self._again_at = 0.0
         if self.player.playing or self.clock.monotonic() < self._again_at:
             return
         weather = observe(self.db, station.airport, state)
@@ -299,6 +304,7 @@ class SecondRadio(threading.Thread):
         assert self._audio is not None, "made with the text, above or at an earlier look"
         samples, rate = self._audio
         self.broadcast(samples, rate, gain)
+        self._playing = khz, station.airport.ident
         self._again_at = self.clock.monotonic() + len(samples) / rate + 2  # a pause between repeats
 
 

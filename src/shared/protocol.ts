@@ -371,7 +371,25 @@ export interface EngineState {
     /** The link to X-Plane (xpbridge.status): null before the engine is ready. */
     xplane?: XPlaneLink | null
   }
-  aircraft: { callsign?: string; aircraft_type?: string; on_ground?: boolean; altitude_ft?: number } | null
+  /** What the sim says of the aircraft (xpbridge.describe): each is left out when the sim does not say it. */
+  aircraft: {
+    callsign?: string
+    /** The callsign as it is said on the radio. */
+    callsign_spoken?: string
+    aircraft_type?: string
+    on_ground?: boolean
+    lat?: number
+    lon?: number
+    altitude_ft?: number
+    height_agl_ft?: number
+    airspeed_kt?: number
+    groundspeed_kt?: number
+    vertical_speed_fpm?: number
+    heading_mag?: number
+    com1_mhz?: string
+    com2_mhz?: string
+    squawk?: string
+  } | null
   radio: {
     mhz: string | null
     station: { callsign: string; kind: StationKind; airport: string | null; distance_nm: number } | null
@@ -434,6 +452,8 @@ export interface EngineState {
     cruise_ft?: number
     sid?: string
     star?: string
+    /** As filed: "BAW123". */
+    callsign?: string
     source?: string
     /** The navigation data cycle it was made on, "2612", when the planner says (SimBrief does). */
     airac?: string
@@ -547,6 +567,8 @@ export interface Debrief {
   type: 'debrief'
   minutes: number
   transmissions: number
+  /** How many of them were spoken, clicked, typed, or the copilot's. */
+  by_source?: Record<string, number>
   controller_calls: number
   stations: string[]
   readbacks: { given: number; corrected: number; missed: number }
@@ -723,9 +745,19 @@ export type EngineEvent =
   | ({ type: 'hotkeys' } & Hotkeys)
   | { type: 'hotkey_actions'; actions: HotkeyAction[] }
   | { type: 'log_saved'; path: string }
-  | { type: 'understood'; intent: string }
-  /** `shown`: the message as the aircraft's datalink shows it, when it was written and not spoken. */
-  | { type: 'atc'; station: string; text: string; unprompted: boolean; shown?: string }
+  /** `fields`: what was read of the call; `by`: whether its words were enough or the model read it. */
+  | {
+      type: 'understood'
+      intent: string
+      fields?: Record<string, unknown>
+      by?: 'words' | 'model'
+      resolved?: 'act' | 'confirm'
+    }
+  /**
+   * `shown`: the message as the aircraft's datalink shows it, when it was written and not spoken. `unread`: the call was
+   * not made out, and this asks for it again.
+   */
+  | { type: 'atc'; station: string; text: string; unprompted: boolean; shown?: string; unread?: boolean }
   | { type: 'silent'; text?: string }
   | { type: 'timings'; listen: number; think: number; voice: number; total: number; source?: string }
   | KeyChecked

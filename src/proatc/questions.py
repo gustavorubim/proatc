@@ -293,7 +293,7 @@ def _level_again(engine: Engine, question: Question, station: AnyStation, raw: S
     from . import answers, ifr
 
     faa, target = ifr._faa(station), int(question.data["altitude"])
-    engine.flight.cleared_ft = target
+    engine.flight.cleared_ft, engine.flight.level_held_until = target, 0.0
     climbing = target > ifr._feet(raw)
     verb = ("climb and maintain" if faa else "climb") if climbing else ("descend and maintain" if faa else "descend")
     level = ifr._level(engine, target, answers._level_ident(engine, station), faa)

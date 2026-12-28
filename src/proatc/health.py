@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from .navdata import distance_nm
+from .outside import number
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -66,8 +67,7 @@ RADIO = ("pilot", "atc", "understood", "silent")
 def check(records: list, locate: Callable | None = None) -> list[dict]:
     """Findings for a flight. `records` are journal or FlightLog entries in time order; `locate(ident)`,
     when given, returns an airport's (lat, lon) so the distance to the destination can be judged."""
-    records = [r for r in records if isinstance(r, dict) and isinstance(r.get("t"), int | float)]
-    records.sort(key=lambda r: r["t"])
+    records = usable(records)
     clock = _active_clock(records)
     findings = (
         silent_frequencies(records, clock)
@@ -111,12 +111,8 @@ def _paused(record: dict) -> bool:
 
 
 def _khz(mhz: str | None) -> int | None:
-    if mhz is None:
-        return None
-    try:
-        return int(round(float(mhz) * 1000))
-    except (TypeError, ValueError):
-        return None
+    found = number(mhz)
+    return None if found is None or abs(found) > 1000 else int(round(found * 1000))
 
 
 def _same(a: int | None, b: int | None) -> bool:
@@ -173,6 +169,35 @@ def _active_clock(records: list[dict]) -> dict[int, float]:
 
 def _mhz(khz: int) -> str:
     return f"{khz / 1000:.3f}"
+
+
+# What is read of a record here and in flightreview.py, and the kind of thing it is.
+TEXTS = ("type", "text", "station", "intent", "event", "source", "why", "copilot", "phase", "flight_rules", "error", "origin",
+         "destination")  # fmt: skip
+PARTS = ("context", "raw", "aircraft", "flight", "traffic", "plan")
+NUMBERS = ("t", "lat", "lon", "elevation_m", "height_agl_ft", "seconds", "age_s")
+LATEST = 4e9  # in the year 2096
+
+
+def usable(records: list) -> list[dict]:
+    """The records that have a time, in its order, without whatever in them is not of its kind: a journal can be damaged,
+    and one line of it must not take the review of the whole flight with it."""
+    found = [_sound(record) for record in records if isinstance(record, dict)]
+    return sorted((record for record in found if 0 <= record.get("t", -1) < LATEST), key=lambda record: record["t"])
+
+
+def _sound(values: dict) -> dict:
+    kept: dict = {}
+    for name, value in values.items():
+        if name in PARTS:
+            if isinstance(value, dict):
+                kept[name] = _sound(value)
+        elif name in NUMBERS:
+            if isinstance(value, int | float) and abs(value) < 1e10:  # not without end, and not nan
+                kept[name] = value
+        elif name not in TEXTS or isinstance(value, str):
+            kept[name] = value
+    return kept
 
 
 # ---- the detectors --------------------------------------------------------------------

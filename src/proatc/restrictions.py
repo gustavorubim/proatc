@@ -11,14 +11,14 @@ to the plain step descent in ifr.py.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from .navdata import Airport, distance_nm
 from .procedures import Procedure
 
 if TYPE_CHECKING:
-    from .engine import Engine
+    from .engine import Engine, Flight
     from .simstate import SimState
 
 PASSING_NM = 5  # this close to a waypoint counts as crossing it
@@ -214,6 +214,17 @@ def build_sid(
     if ordered:
         return list(found.values())
     return sorted(found.values(), key=lambda c: distance_nm(c.lat, c.lon, airport.lat, airport.lon))
+
+
+def climb_through(flight: Flight, target: int) -> None:
+    """A climb to `target` cancels the SID's 'at or below' crossings still ahead that are lower: 'at or above' and a speed
+    limit stand. New ones take their place, so that a climb never heard on the radio can be taken back."""
+    flight.sid_constraints = flight.sid_constraints and [
+        each
+        if each.passed or not (each.upper and each.altitude_ft < target)
+        else replace(each, descr="+", altitude_ft=each.lower_ft or 0, floor_ft=None)
+        for each in flight.sid_constraints
+    ]
 
 
 @dataclass

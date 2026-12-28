@@ -72,7 +72,9 @@ UNITS = {
 TEENS = {"ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
          "seventeen": 17, "eighteen": 18, "nineteen": 19}  # fmt: skip
 TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
-NUMBER = r"(?:\d+|" + "|".join([*UNITS, *TEENS, *TENS, "hundred", "a hundred"]) + r")"
+NUMBER = (
+    r"(?:\d+|" + "|".join([*UNITS, *TEENS, *TENS, "hundred", "a hundred"]) + r")\b"
+)  # whole words: not the "nine" of "nineteen"
 NUMBERS = rf"({NUMBER}(?:[ -](?:and )?{NUMBER})*)"
 HOURS = re.compile(rf"\b{NUMBERS}(?: and a (half))? hours?(?:,? (?:and )?(?:(a half)|{NUMBERS}(?: minutes?)?))?")
 MINUTES = re.compile(rf"\b{NUMBERS} min(?:ute)?s?\b")
@@ -113,9 +115,11 @@ def said(transcript: str) -> dict:
     """What a transmission says of the trouble: its nature, how many minutes (of fuel, or to hold), how many people.
     Read from the words themselves: sums are not left to a language model."""
     text = re.sub(r"(\d)\.5(?= hours?\b)", r"\1 and a half", transcript.lower())
-    text = " ".join(re.sub(r"[^a-z0-9' -]", " ", text).split()).replace("two point five hours", "two and a half hours")
+    # A comma is kept: it ends a number, as the callsign's in "speedbird 111, 8 minutes of fuel".
+    text = " ".join(re.sub(r"[^a-z0-9', -]", " ", text).split()).replace("two point five hours", "two and a half hours")
     found: dict = {}
-    nature = next((key for key, (_, words) in NATURES.items() if re.search(words, text)), None)
+    plain = " ".join(text.replace(",", " ").split())
+    nature = next((key for key, (_, words) in NATURES.items() if re.search(words, plain)), None)
     if nature:
         found["nature"] = nature
     people = PEOPLE.search(text) or PEOPLE_AFTER.search(text)
@@ -134,9 +138,10 @@ def said(transcript: str) -> dict:
     else:
         minutes = MINUTES.search(text)
         if minutes:
-            count = number(minutes.group(1)) or 0
-            if count > LONGEST_H * 60:
-                count = number(" ".join(minutes.group(1).split()[-2:])) or 0
+            # A callsign said just before it is no part of it: "speedbird 457, thirty minutes".
+            words = minutes.group(1).split()
+            counts = (number(" ".join(words[first:])) or 0 for first in range(len(words)))
+            count = next((count for count in counts if count <= LONGEST_H * 60), 0)
             if count:
                 found["minutes"] = count
     return found

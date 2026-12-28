@@ -54,6 +54,7 @@ from .intents import Intent
 from .llm import check_key
 from .mapdata import MapData, MapWorker, line_jobs, tile_jobs
 from .navdata import AirportDB, distance_nm
+from .outside import read_json
 from .procedures import load as load_procedures
 from .radio import current_station, monitored, observe
 from .routemap import RouteMap
@@ -100,14 +101,20 @@ REMOTE_PAID_PER_MINUTE = 10  # for each paired device, however often it reconnec
 REMOTE_PAID_PER_HOUR = 120  # for all paired devices together: what they can spend of the key's credit
 # Free to the user but work for the computer (a download, a chart, a settings write): a budget for each device,
 # and the downloads and charts one at a time for all of them.
-REMOTE_BUSY_COMMANDS = frozenset(("chart", "simbrief", "tune", "settings", "plan", "callsign", "charts", "chart_page"))
+REMOTE_BUSY_COMMANDS = frozenset(("chart", "simbrief", "tune", "settings", "plan", "callsign", "charts", "chart_page",
+                                  "rules", "clear_plan", "new_flight", "briefing"))  # fmt: skip
 REMOTE_BUSY_PER_MINUTE = 30
+# The map has a budget of its own. While it is moved the page asks for tiles every 0.3 s at most, and for its lines when
+# it has been still as long (ASK_AFTER_MS in TrafficMap.tsx): 200 a minute of each, if a hand never rested.
+REMOTE_MAP_COMMANDS = frozenset(("map_tiles", "map_lines", "map_route"))
+REMOTE_MAP_PER_MINUTE = 400
 REMOTE_SLOW_COMMANDS = frozenset(("chart", "simbrief"))
 # Commands that wait for the network or read much from disk. Each connection does these one after another beside its
 # others: the talk button let go of while a plan is fetched was heard only when the plan had come.
 SLOW_COMMANDS = frozenset(("chart", "simbrief", "plan", "clear_plan", "set_key", "report", "review_flight", "share_flight",
                            "save_log", "settings", "remove_hotkey", "builtin", "charts", "chart_page"))  # fmt: skip
 CHART_COMMANDS = frozenset(("charts", "chart_page"))  # their answer is one the window waits for: a refusal is one too
+TUNE_ASKED_S = 0.2  # as long as the sim usually needs to be asked for a frequency, not to take it
 SLOW_WAITING = 16  # of those, for one connection: beyond it, it is not read until one is done
 # Events for the computer's own window only: they name files on it, or its keys.
 PRIVATE_EVENTS = frozenset(("hotkeys", "log_saved", "report_saved", "flight_review", "flight_shared", "xplane_folder"))
@@ -206,7 +213,7 @@ def save_key(key: str) -> None:
     if any(c in key for c in "\r\n\0") or not key.isprintable():
         raise ValueError("That does not look like an OpenRouter key.")
     env = PROJECT_DIR / ".env"
-    lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
+    lines = env.read_text(encoding="utf-8-sig").splitlines() if env.exists() else []
     lines = [line for line in lines if not line.strip().startswith("OPENROUTER_API_KEY")]
     lines.append(f"OPENROUTER_API_KEY={key}")
     write_whole(env, "\n".join(lines) + "\n")  # readable by this user only, as every file written so
@@ -679,6 +686,7 @@ class AppServer:
         self._bad_codes: dict[str, deque] = {}  # source address -> when its wrong codes came
         self._remote_slots = threading.BoundedSemaphore(MAX_REMOTE_CONNECTIONS)
         self._busy: dict[str, deque] = {}  # paired device -> when its busy commands came
+        self._mapped: dict[str, deque] = {}  # paired device -> when its map asked for something
         self._slow_work = threading.Lock()  # a download or a chart for another device, one at a time
         self.charts = faacharts.Library()  # the FAA's charts, downloaded when they are first opened
         self._map = MapWorker()  # the ground, water, borders and airspace under the traffic map, made off this thread
@@ -913,16 +921,24 @@ class AppServer:
         try:
             for message in connection:
                 try:
-                    command = json.loads(message)
+                    command = read_json(message)
+                    if not isinstance(command, dict) or not isinstance(command.get("cmd"), str):
+                        raise ValueError("That is not a command.")
                 except ValueError as error:
                     self.emit({"type": "error", "text": str(error)})
                     continue
                 # mypy 1.18 does not see, inside a try with a finally, that the `continue` above skips this
-                if isinstance(command, dict) and command.get("cmd") in SLOW_COMMANDS:  # type: ignore[possibly-undefined]
+                if command["cmd"] in SLOW_COMMANDS:  # type: ignore[possibly-undefined]
                     if worker is None:
                         worker = threading.Thread(target=self._slowly, args=(slow, remote, connection), name="slow", daemon=True)
                         worker.start()
                     slow.put(command)
+                elif command["cmd"] == "tune":
+                    # The aircraft has seconds to take a frequency, and the talk button is heard on this thread. It waits
+                    # here only until the radio was asked, so that two frequencies are asked for in the order they came.
+                    tuning = threading.Thread(target=self._try, args=(command, remote, connection), name="tune", daemon=True)
+                    tuning.start()
+                    tuning.join(TUNE_ASKED_S)
                 else:
                     self._try(command, remote, connection)
         finally:
@@ -979,6 +995,7 @@ class AppServer:
             save_settings({"remote_devices": []})
             self._entries = []
             self._busy.clear()
+            self._mapped.clear()
             self.close_pairing()
             connected = list(self.remote_clients)
             for client in connected:
@@ -1023,10 +1040,13 @@ class AppServer:
 
     def _busy_allowed(self, connection: Any) -> bool:
         """A paired device's commands that are work for this computer: REMOTE_BUSY_PER_MINUTE a minute each."""
+        return self._within(self._busy, REMOTE_BUSY_PER_MINUTE, connection)
+
+    def _within(self, asked: dict[str, deque], most: int, connection: Any) -> bool:
         now = time.monotonic()
         with self.lock:
-            times = self._busy.setdefault(self._device_of.get(connection, ""), deque(maxlen=REMOTE_BUSY_PER_MINUTE))
-            if len(times) == REMOTE_BUSY_PER_MINUTE and now - times[0] < 60:
+            times = asked.setdefault(self._device_of.get(connection, ""), deque(maxlen=most))
+            if len(times) == most and now - times[0] < 60:
                 return False
             times.append(now)
         return True
@@ -1075,6 +1095,8 @@ class AppServer:
             if name in CHART_COMMANDS:
                 return self._no_chart(command, connection, refusal)
             raise ValueError(refusal)
+        if remote and name in REMOTE_MAP_COMMANDS and not self._within(self._mapped, REMOTE_MAP_PER_MINUTE, connection):
+            raise ValueError("Too many requests from this device's map: wait a minute.")
         if name == "pair_device":
             self.open_pairing()
             return
@@ -1083,7 +1105,9 @@ class AppServer:
             return
         if name == "settings":
             # Before the engine is ready too: the model and the view for other devices do not need it.
-            changes = dict(command.get("changes") or {})
+            changes = command.get("changes") or {}
+            if not isinstance(changes, dict) or not all(isinstance(values, dict) for values in changes.values()):
+                raise ValueError("Those are not settings.")
             if remote:
                 changes = {section: values for section, values in changes.items() if section in REMOTE_SETTINGS}
             switched_on = bool((changes.get("remote") or {}).get("enabled")) and not self.remote

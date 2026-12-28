@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import asdict, dataclass, field, replace
 
@@ -11,6 +10,7 @@ import httpx
 from . import briefing
 from . import phraseology as say
 from .callsigns import LONGEST_NAME, NOT_A_NAME, typed
+from .outside import read_json
 
 SIMBRIEF_URL = "https://www.simbrief.com/api/xml.fetcher.php"
 
@@ -49,8 +49,11 @@ def _text(value: dict | str | None) -> str | None:
 
 def from_simbrief(data: dict) -> FlightPlan:
     """Read the parts of a SimBrief briefing (its JSON form) that ATC needs."""
-    general = data.get("general") or {}
-    origin, destination = data.get("origin") or {}, data.get("destination") or {}
+    if not isinstance(data, dict):
+        raise PlanError("SimBrief sent something that is not a briefing.")
+    general, origin, destination, atc = (
+        part if isinstance(part := data.get(name), dict) else {} for name in ("general", "origin", "destination", "atc")
+    )
     if not _text(origin.get("icao_code")) or not _text(destination.get("icao_code")):
         raise PlanError("The SimBrief briefing has no origin or destination.")
     cruise = _text(str(general.get("initial_altitude", "")))
@@ -63,12 +66,12 @@ def from_simbrief(data: dict) -> FlightPlan:
         origin=origin["icao_code"].upper(),
         destination=destination["icao_code"].upper(),
         route=(_text(general.get("route")) or "").upper().split(),
-        cruise_ft=int(cruise) if cruise and cruise.isdigit() else None,
+        cruise_ft=int(cruise) if cruise and cruise.isdecimal() and len(cruise) <= 5 else None,
         sid=_text(general.get("sid_ident")),
         star=_text(general.get("star_ident")),
         departure_runway=_text(origin.get("plan_rwy")),
         arrival_runway=_text(destination.get("plan_rwy")),
-        callsign=_text((data.get("atc") or {}).get("callsign")),
+        callsign=_text(atc.get("callsign")),
         alternate=alternate.upper() if alternate else None,
         source="simbrief",
         airac=airac if airac and len(airac) == 4 and airac.isascii() and airac.isdigit() else None,
@@ -109,7 +112,7 @@ def fetch_simbrief(user: str) -> FlightPlan:
     if status != 200:
         raise PlanError(f"SimBrief returned {status}. Check the username, and that a flight is planned.")
     try:
-        return from_simbrief(json.loads(body))
+        return from_simbrief(read_json(body))
     except ValueError as error:
         raise PlanError("SimBrief sent something that is not a briefing.") from error
 

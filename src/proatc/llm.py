@@ -18,6 +18,7 @@ import httpx
 
 from .builtin import FREE_SLOT
 from .config import Llm, safe_url
+from .outside import number
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -110,10 +111,11 @@ def _answered(response: Any, name: str) -> dict:
     """The answer as data. A service can report its own trouble in an answer that says all is well (status 200)."""
     try:
         payload = response.json()
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise LlmError(f"{name} sent an answer that could not be read: {response.text[:200]}") from error
     problem = payload.get("error") if isinstance(payload, dict) else None
     choices = payload.get("choices") if isinstance(payload, dict) else None
+    choices = choices if isinstance(choices, list) else None
     if not problem and choices and isinstance(choices[0], dict):
         problem = choices[0].get("error")
     if problem:
@@ -151,7 +153,7 @@ def check_key(key: str) -> tuple[bool | None, str]:
         return None, f"OpenRouter could not test the key (it answered {response.status_code}), so it was saved untested."
     try:
         left = (response.json().get("data") or {}).get("limit_remaining")
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         left = None
     if isinstance(left, int | float) and left <= 0:
         return True, "The key works, but its spending limit is used up: raise it at OpenRouter."
@@ -247,18 +249,20 @@ class Controller:
         if response.status_code != 200:
             raise LlmError(trouble(response.status_code, name, response.text))
         payload = _answered(response, name)
-        self._count(payload.get("usage") or {})
+        self._count(payload.get("usage"))
         choice = payload["choices"][0]
-        text = (choice["message"]["content"] or "").strip()
+        said = choice["message"].get("content")
+        text = said.strip() if isinstance(said, str) else ""
         if not text:
             raise LlmError(f"The model returned no text (finish reason: {choice.get('finish_reason')}).")
         return text, choice
 
-    def _count(self, used: dict) -> None:
+    def _count(self, used: Any) -> None:
+        used = used if isinstance(used, dict) else {}
         self.usage["calls"] += 1
-        self.usage["prompt_tokens"] += int(used.get("prompt_tokens") or 0)
-        self.usage["completion_tokens"] += int(used.get("completion_tokens") or 0)
-        self.usage["cost"] += float(used.get("cost") or 0.0)
+        self.usage["prompt_tokens"] += int(number(used.get("prompt_tokens")) or 0)
+        self.usage["completion_tokens"] += int(number(used.get("completion_tokens")) or 0)
+        self.usage["cost"] += number(used.get("cost")) or 0.0
 
     def reply(self, transcript: str, state: dict, station_key: str = "free", inform_only: bool = False) -> str:
         """Free-form controller reply, used where the rules engine has no answer.

@@ -11,9 +11,10 @@ the waypoint, the level) come from those calls, never from the model.
 
 from __future__ import annotations
 
-import json
 import re
 from typing import TYPE_CHECKING
+
+from .outside import read_json
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -78,8 +79,8 @@ def closest(wanted: str, calls: list[dict]) -> dict | None:
 def _answer(text: str) -> dict:
     match = re.search(r"\{.*\}", text or "", re.S)
     try:
-        data = json.loads(match.group(0)) if match else {}
-    except json.JSONDecodeError:
+        data = read_json(match.group(0)) if match else {}
+    except ValueError:
         data = {}
     return data if isinstance(data, dict) else {}
 
