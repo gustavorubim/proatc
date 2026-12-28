@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from . import vfr
 from .atis import AtisBook
+from .engine import CRITICAL
 from .flights import GateToGate
 from .intents import Intent
 from .navdata import GROUND_SIDE
@@ -226,11 +227,11 @@ class MistakenPilot(GateToGate):
     # ---- readbacks ------------------------------------------------------------------------------------------------
 
     def _read_back(self, station: AnyStation, issue: Issue | None, raw: SimState, reply: Reply) -> None:
-        for mistake, spoil in (
-            ("reads back a wrong item", self._wrong_item),
-            ("leaves an item out of a readback", self._missing_item),
+        for mistake, spoil, noticed in (
+            ("reads back a wrong item", self._wrong_item, set(reply.expect) - {"qnh"}),
+            ("leaves an item out of a readback", self._missing_item, set(reply.expect) & {*CRITICAL}),  # what is asked for
         ):
-            if set(reply.expect) - {"qnh"} and self._due(mistake):
+            if noticed and self._due(mistake):
                 item, intent = spoil(reply.expect)
                 self._make(mistake, item)
                 answer = self.watch.handle(Intent.from_dict(intent), station, issue, raw)
@@ -269,7 +270,7 @@ class MistakenPilot(GateToGate):
         return item, intent
 
     def _missing_item(self, expect: dict) -> tuple[str, dict]:
-        item = self.rng.choice(sorted(set(expect) - {"qnh"}))
+        item = self.rng.choice(sorted(set(expect) & {*CRITICAL}))
         kept = {key: value for key, value in expect.items() if key != item}
         return item, self.engine._readback_intent(kept)
 

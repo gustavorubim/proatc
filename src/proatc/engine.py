@@ -1194,10 +1194,13 @@ class Engine:
         return not (self.on_runway(airport, raw) or self._standing_on(airport, raw) or self._taxied(airport, raw))
 
     def _taxied(self, airport: Airport, raw: SimState) -> bool:
-        """Whether the taxi given has brought it to its runway: it holds short of where the way there goes onto it."""
+        """Whether the taxi given has brought it to its runway: it holds short of it, or of where the way goes onto it."""
         goal, route = self.flight.taxi_goal, self.flight.taxi_route
         if goal is None or goal[0] != "runway":
             return False
+        beside = self._offset_nm(airport, goal[1], raw)
+        if beside is not None and beside <= HOLDING_SHORT_NM:
+            return True
         end = route.points[-1] if route and route.points else self._threshold(airport, goal[1])
         return distance_nm(raw["lat"], raw["lon"], end[0], end[1]) <= HOLDING_SHORT_NM
 

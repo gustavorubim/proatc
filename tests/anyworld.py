@@ -394,7 +394,14 @@ NARROWS = Field(
     ways=(("r_w", "a_w", "A"), ("r_e", "a_e", "A"), ("a_w", "a_e", "A")),
     stands=(Stand("1", -640, -110),),
 )  # fmt: skip
-FIELDS = (WESTMOOR, EASTBROOK, CROSSFIELD, LONGACRE, MILLPOND, FARPOINT, AUFIELD, LONELY, CROSSWICK, NARROWS)
+BAREHAM = Field(
+    "EDBH", "Bareham", "Bareham Fld", 50.6, 7.4, 420, "Germany",
+    # A tower and no taxiways in the scenery; the stand is between the runway and a grass one, half way along them.
+    strips=(Strip("09", "27", 0, 60, 1200), Strip("08", "26", 0, -60, 700, surface=3)),
+    radios=(Radio("tower", 118750, "Bareham Tower", "BAREHAM TWR"),),
+    stands=(Stand("1", 0, 0),),
+)  # fmt: skip
+FIELDS = (WESTMOOR, EASTBROOK, CROSSFIELD, LONGACRE, MILLPOND, FARPOINT, AUFIELD, LONELY, CROSSWICK, NARROWS, BAREHAM)
 BY_IDENT = {known.ident: known for known in FIELDS}
 
 

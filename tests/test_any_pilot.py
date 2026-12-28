@@ -42,6 +42,7 @@ PAIRS = (
     ("KFAR", "26N"),
     ("26N", "XK003M"),
     ("EDNS", "EDCC"),
+    ("EDBH", "EDCC"),
 )
 
 

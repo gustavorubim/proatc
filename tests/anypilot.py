@@ -1133,6 +1133,10 @@ def asked_again(pilot: AnyPilot, station: Any, raw: dict) -> None:
                     f"granted, and refused when it is asked again: {intent['intent']}", f"{first.text} THEN {second.text}"
                 )
             next_one = "cross runway" in first.text  # said at the next runway
+            if intent["intent"] == "ready_for_departure" and " taxi to holding point " in first.text:
+                x, y = pilot.here.xy((raw["lat"], raw["lon"]))
+                near = [stand for stand in pilot.here.stands if math.dist((x, y), (stand.x, stand.y)) < 45]
+                next_one = bool(near) and pilot.here.at_the_runway(near[0])  # the taxi there is no way at all: then it goes
             if changed := differ(shown, now) if intent["intent"] not in MORE_EACH_TIME and not next_one else {}:
                 pilot.amiss(
                     "the same call made twice changes the flight",
