@@ -1,5 +1,6 @@
 import { type PointerEvent, useCallback, useEffect, useRef } from 'react'
 import type { Side } from '../../shared/protocol'
+import { useNumbers } from './figures'
 import { RadioBar } from './RadioBar'
 import { useEngine } from './useEngine'
 import { useViewKey } from './viewKey'
@@ -37,6 +38,7 @@ function BarSide({ side }: { side: Side }) {
 export function BarWindow() {
   const { store, send } = useEngine()
   const viewKey = useViewKey()
+  const numbers = useNumbers()
   const box = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     const shown = box.current
@@ -52,6 +54,7 @@ export function BarWindow() {
         store={store}
         send={send}
         viewKey={viewKey}
+        numbers={numbers}
         onFull={() => void window.proatc?.showView('full')}
         onExit={() => void window.proatc?.exit()}
         onKeyboard={keyboard}
