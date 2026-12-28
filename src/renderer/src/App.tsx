@@ -10,6 +10,7 @@ import { RulesChoice } from './RulesChoice'
 import { FolderDialog } from './FolderDialog'
 import { KeyDialog } from './KeyDialog'
 import { builtinLight } from './LanguageModel'
+import { type Numbers, shownAs, useNumbers } from './figures'
 import { keyFor, shortKey } from './hotkeys'
 import { controllers, formatLevel, KIND_LABEL, type Layout, rememberLayout, savedLayout } from './layout'
 import { downloadMb } from './loading'
@@ -20,7 +21,7 @@ import { SettingsDialog } from './Settings'
 import { StartupProgress } from './StartupProgress'
 import { Talk, talkHint } from './Talk'
 import { ACTIVITY_LABEL, approachLabel, clearanceItems, xplaneLight } from './status'
-import { type Activity, askFor, filled, type Line, stillOffered } from './store'
+import { type Activity, askFor, filled, isSpoken, type Line, stillOffered } from './store'
 import { TrafficMap } from './TrafficMap'
 import { updateView } from './updates'
 import { inApp, useEngine } from './useEngine'
@@ -648,7 +649,7 @@ function AirportCard({ engine, send }: CardProps) {
   )
 }
 
-function LogLine({ line }: { line: Line }) {
+export function LogLine({ line, numbers }: { line: Line; numbers: Numbers }) {
   return (
     <div className={`line line-${line.kind}`}>
       {line.who && (
@@ -657,7 +658,7 @@ function LogLine({ line }: { line: Line }) {
           {line.meta && <span className="meta">{line.meta}</span>}
         </div>
       )}
-      <div className="text">{line.text}</div>
+      <div className="text">{isSpoken(line.kind) ? shownAs(numbers, line.text) : line.text}</div>
     </div>
   )
 }
@@ -734,6 +735,7 @@ export function App() {
     setWording(true)
     send({ cmd: 'phrase', text: draft.trim() })
   }
+  const numbers = useNumbers()
   const askedChart = useRef('')
   const logEnd = useRef<HTMLDivElement | null>(null)
 
@@ -998,7 +1000,7 @@ export function App() {
                   explain
                 </button>
               </div>
-              <div>{store.lastInstruction.text}</div>
+              <div>{shownAs(numbers, store.lastInstruction.text)}</div>
             </div>
           )}
 
@@ -1038,7 +1040,7 @@ export function App() {
               </div>
             )}
             {store.log.map((line) => (
-              <LogLine key={line.id} line={line} />
+              <LogLine key={line.id} line={line} numbers={numbers} />
             ))}
             <div ref={logEnd} />
           </div>
@@ -1095,7 +1097,7 @@ export function App() {
                   <button
                     key={suggestion.label}
                     className={suggestion.primary ? 'call primary' : 'call'}
-                    title={suggestion.text}
+                    title={shownAs(numbers, suggestion.text)}
                     disabled={!ready || store.calling.includes(suggestion.label)}
                     onClick={() => click(suggestion)}
                   >

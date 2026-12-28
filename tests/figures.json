@@ -1,0 +1,394 @@
+[
+  {
+    "function": "frequency",
+    "values": [118505],
+    "words": "one one eight decimal five zero five",
+    "said": "contact Tower one one eight decimal five zero five, good day",
+    "shown": "contact Tower 118.505, good day"
+  },
+  {
+    "function": "frequency",
+    "values": [118700],
+    "words": "one one eight decimal seven",
+    "said": "contact Tower one one eight decimal seven, good day",
+    "shown": "contact Tower 118.7, good day"
+  },
+  {
+    "function": "frequency",
+    "values": [121500],
+    "words": "one two one decimal five",
+    "said": "contact Tower one two one decimal five, good day",
+    "shown": "contact Tower 121.5, good day"
+  },
+  {
+    "function": "frequency",
+    "values": [129950],
+    "words": "one two niner decimal niner five",
+    "said": "contact Tower one two niner decimal niner five, good day",
+    "shown": "contact Tower 129.95, good day"
+  },
+  {
+    "function": "frequency",
+    "values": [132015],
+    "words": "one three two decimal zero one five",
+    "said": "contact Tower one three two decimal zero one five, good day",
+    "shown": "contact Tower 132.015, good day"
+  },
+  {
+    "function": "frequency",
+    "values": [133000],
+    "words": "one three three decimal zero",
+    "said": "contact Tower one three three decimal zero, good day",
+    "shown": "contact Tower 133.0, good day"
+  },
+  {
+    "function": "altitude",
+    "values": [300],
+    "words": "three hundred",
+    "said": "descend and maintain three hundred",
+    "shown": "descend and maintain 300"
+  },
+  {
+    "function": "altitude",
+    "values": [900],
+    "words": "niner hundred",
+    "said": "descend and maintain niner hundred",
+    "shown": "descend and maintain 900"
+  },
+  {
+    "function": "altitude",
+    "values": [2000],
+    "words": "two thousand",
+    "said": "descend and maintain two thousand",
+    "shown": "descend and maintain 2,000"
+  },
+  {
+    "function": "altitude",
+    "values": [4500],
+    "words": "four thousand five hundred",
+    "said": "descend and maintain four thousand five hundred",
+    "shown": "descend and maintain 4,500"
+  },
+  {
+    "function": "altitude",
+    "values": [10000],
+    "words": "one zero thousand",
+    "said": "descend and maintain one zero thousand",
+    "shown": "descend and maintain 10,000"
+  },
+  {
+    "function": "altitude",
+    "values": [12000],
+    "words": "one two thousand",
+    "said": "descend and maintain one two thousand",
+    "shown": "descend and maintain 12,000"
+  },
+  {
+    "function": "altitude",
+    "values": [17900],
+    "words": "one seven thousand niner hundred",
+    "said": "descend and maintain one seven thousand niner hundred",
+    "shown": "descend and maintain 17,900"
+  },
+  {
+    "function": "level",
+    "values": [6000, 6000],
+    "words": "altitude six thousand feet",
+    "said": "climb altitude six thousand feet, squawk",
+    "shown": "climb altitude 6,000 feet, squawk"
+  },
+  {
+    "function": "level",
+    "values": [24000, 6000],
+    "words": "flight level two four zero",
+    "said": "climb flight level two four zero, squawk",
+    "shown": "climb FL240, squawk"
+  },
+  {
+    "function": "level",
+    "values": [7000, 5000],
+    "words": "flight level zero seven zero",
+    "said": "descend flight level zero seven zero",
+    "shown": "descend FL070"
+  },
+  {
+    "function": "level",
+    "values": [35000, 18000, true],
+    "words": "flight level three five zero",
+    "said": "climb and maintain flight level three five zero",
+    "shown": "climb and maintain FL350"
+  },
+  {
+    "function": "heading",
+    "values": [5],
+    "words": "zero zero five",
+    "said": "turn left heading zero zero five, vectors",
+    "shown": "turn left heading 005, vectors"
+  },
+  {
+    "function": "heading",
+    "values": [90],
+    "words": "zero niner zero",
+    "said": "turn left heading zero niner zero, vectors",
+    "shown": "turn left heading 090, vectors"
+  },
+  {
+    "function": "heading",
+    "values": [270],
+    "words": "two seven zero",
+    "said": "turn left heading two seven zero, vectors",
+    "shown": "turn left heading 270, vectors"
+  },
+  {
+    "function": "heading",
+    "values": [0],
+    "words": "three six zero",
+    "said": "turn left heading three six zero, vectors",
+    "shown": "turn left heading 360, vectors"
+  },
+  {
+    "function": "runway",
+    "values": ["9"],
+    "words": "niner",
+    "said": "runway niner, cleared to land",
+    "shown": "runway 9, cleared to land"
+  },
+  {
+    "function": "runway",
+    "values": ["27"],
+    "words": "two seven",
+    "said": "runway two seven, cleared to land",
+    "shown": "runway 27, cleared to land"
+  },
+  {
+    "function": "runway",
+    "values": ["8R"],
+    "words": "eight right",
+    "said": "runway eight right, cleared to land",
+    "shown": "runway 8R, cleared to land"
+  },
+  {
+    "function": "runway",
+    "values": ["09L"],
+    "words": "zero niner left",
+    "said": "runway zero niner left, cleared to land",
+    "shown": "runway 09L, cleared to land"
+  },
+  {
+    "function": "runway",
+    "values": ["27C"],
+    "words": "two seven center",
+    "said": "runway two seven center, cleared to land",
+    "shown": "runway 27C, cleared to land"
+  },
+  {
+    "function": "qnh",
+    "values": [1013],
+    "words": "Q N H one zero one three",
+    "said": "Q N H one zero one three",
+    "shown": "QNH 1013"
+  },
+  {
+    "function": "qnh",
+    "values": [998],
+    "words": "Q N H niner niner eight hectopascals",
+    "said": "Q N H niner niner eight hectopascals",
+    "shown": "QNH 998 hectopascals"
+  },
+  {
+    "function": "qnh",
+    "values": [1000],
+    "words": "Q N H one zero zero zero",
+    "said": "Q N H one zero zero zero",
+    "shown": "QNH 1000"
+  },
+  {
+    "function": "digits",
+    "values": ["2992"],
+    "words": "two niner niner two",
+    "said": "altimeter two niner niner two",
+    "shown": "altimeter 29.92"
+  },
+  {
+    "function": "digits",
+    "values": ["3013"],
+    "words": "three zero one three",
+    "said": "altimeter three zero one three",
+    "shown": "altimeter 30.13"
+  },
+  {
+    "function": "digits",
+    "values": ["4622"],
+    "words": "four six two two",
+    "said": "squawk four six two two",
+    "shown": "squawk 4622"
+  },
+  {
+    "function": "digits",
+    "values": ["3013"],
+    "words": "three zero one three",
+    "said": "squawk three zero one three",
+    "shown": "squawk 3013"
+  },
+  {
+    "function": "digits",
+    "values": ["0400"],
+    "words": "zero four zero zero",
+    "said": "squawk zero four zero zero",
+    "shown": "squawk 0400"
+  },
+  {
+    "function": "digits",
+    "values": ["8"],
+    "words": "eight",
+    "said": "wind two three zero at eight",
+    "shown": "wind 230 at 8"
+  },
+  {
+    "function": "digits",
+    "values": ["12"],
+    "words": "one two",
+    "said": "wind two three zero at one two",
+    "shown": "wind 230 at 12"
+  },
+  {
+    "function": "digits",
+    "values": ["5"],
+    "words": "five",
+    "said": "wind variable at five",
+    "shown": "wind variable at 5"
+  },
+  {
+    "function": "digits",
+    "values": ["210"],
+    "words": "two one zero",
+    "said": "reduce speed to two one zero",
+    "shown": "reduce speed to 210"
+  },
+  {
+    "function": "miles",
+    "values": [1],
+    "words": "one mile",
+    "said": "traffic one mile ahead",
+    "shown": "traffic 1 mile ahead"
+  },
+  {
+    "function": "miles",
+    "values": [8],
+    "words": "eight miles",
+    "said": "traffic eight miles ahead",
+    "shown": "traffic 8 miles ahead"
+  },
+  {
+    "function": "miles",
+    "values": [12],
+    "words": "one two miles",
+    "said": "traffic one two miles ahead",
+    "shown": "traffic 12 miles ahead"
+  },
+  {
+    "function": "signed",
+    "values": [-2],
+    "words": "minus two",
+    "said": "temperature minus two, dewpoint",
+    "shown": "temperature minus 2, dewpoint"
+  },
+  {
+    "function": "signed",
+    "values": [0],
+    "words": "zero",
+    "said": "temperature zero, dewpoint",
+    "shown": "temperature 0, dewpoint"
+  },
+  {
+    "function": "signed",
+    "values": [15],
+    "words": "one five",
+    "said": "temperature one five, dewpoint",
+    "shown": "temperature 15, dewpoint"
+  },
+  {
+    "function": "zulu_time",
+    "values": [52380],
+    "words": "one four three three",
+    "said": "time one four three three Zulu",
+    "shown": "time 1433 Zulu"
+  },
+  {
+    "function": "taxiway",
+    "values": ["A"],
+    "words": "Alfa",
+    "said": "taxi via Alfa and Kilo",
+    "shown": "taxi via Alfa and Kilo"
+  },
+  {
+    "function": "taxiway",
+    "values": ["B1"],
+    "words": "Bravo one",
+    "said": "taxi via Bravo one and Kilo",
+    "shown": "taxi via Bravo 1 and Kilo"
+  },
+  {
+    "function": "taxiway",
+    "values": ["N4W"],
+    "words": "November four Whiskey",
+    "said": "taxi via November four Whiskey and Kilo",
+    "shown": "taxi via November 4 Whiskey and Kilo"
+  },
+  {
+    "function": "taxiway",
+    "values": ["LINK56"],
+    "words": "Link five six",
+    "said": "taxi via Link five six and Kilo",
+    "shown": "taxi via Link 56 and Kilo"
+  },
+  {
+    "function": "stand",
+    "values": ["12"],
+    "words": "one two",
+    "said": "taxi to stand one two via Kilo",
+    "shown": "taxi to stand 12 via Kilo"
+  },
+  {
+    "function": "stand",
+    "values": ["209R"],
+    "words": "two zero niner Romeo",
+    "said": "taxi to stand two zero niner Romeo via Kilo",
+    "shown": "taxi to stand 209 Romeo via Kilo"
+  },
+  {
+    "function": "stand",
+    "values": ["B7"],
+    "words": "Bravo seven",
+    "said": "taxi to stand Bravo seven via Kilo",
+    "shown": "taxi to stand Bravo 7 via Kilo"
+  },
+  {
+    "function": "filed_callsign",
+    "values": ["BAW123"],
+    "words": "Speedbird one two three",
+    "said": "Speedbird one two three, roger",
+    "shown": "Speedbird 123, roger"
+  },
+  {
+    "function": "filed_callsign",
+    "values": ["N512SR"],
+    "words": "November five one two Sierra Romeo",
+    "said": "November five one two Sierra Romeo, roger",
+    "shown": "November 512 Sierra Romeo, roger"
+  },
+  {
+    "function": "filed_callsign",
+    "values": ["CIRRUS 4GR"],
+    "words": "Cirrus four Golf Romeo",
+    "said": "Cirrus four Golf Romeo, roger",
+    "shown": "Cirrus 4 Golf Romeo, roger"
+  },
+  {
+    "function": "filed_callsign",
+    "values": ["CGABC"],
+    "words": "Charlie Golf Alfa Bravo Charlie",
+    "said": "Charlie Golf Alfa Bravo Charlie, roger",
+    "shown": "Charlie Golf Alfa Bravo Charlie, roger"
+  }
+]

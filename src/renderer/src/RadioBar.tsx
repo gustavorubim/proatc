@@ -4,6 +4,7 @@
 import { type SubmitEvent, useEffect, useState } from 'react'
 import type { Command, Suggestion } from '../../shared/protocol'
 import { barText } from './bar'
+import { type Numbers, shownAs } from './figures'
 import { keyFor, shortKey } from './hotkeys'
 import { ACTIVITY_LABEL, xplaneLight } from './status'
 import { askFor, filled, stillOffered, type Store } from './store'
@@ -16,6 +17,8 @@ export interface RadioBarProps {
   send: Send
   /** The key that brings the full window back, when there is one. */
   viewKey: string | null
+  /** How the numbers of a call are written. */
+  numbers: Numbers
   onFull: () => void
   /** Close the app: the bar has no title bar to do it with. */
   onExit: () => void
@@ -23,7 +26,7 @@ export interface RadioBarProps {
   onKeyboard: (wanted: boolean) => void
 }
 
-export function RadioBar({ store, send, viewKey, onFull, onExit, onKeyboard }: RadioBarProps) {
+export function RadioBar({ store, send, viewKey, numbers, onFull, onExit, onKeyboard }: RadioBarProps) {
   const engine = store.engine
   const ready = Boolean(engine?.ready) && store.link === 'open'
   const [asking, setAsking] = useState<Suggestion | null>(null)
@@ -53,7 +56,8 @@ export function RadioBar({ store, send, viewKey, onFull, onExit, onKeyboard }: R
     ask(null)
   }
 
-  const said = barText(store)
+  const heard = barText(store)
+  const said = heard.spoken ? { ...heard, text: shownAs(numbers, heard.text) } : heard
   const light = xplaneLight(engine)
   const tone = !ready || light.ok === 'wait' ? 'wait' : light.ok ? 'ok' : 'bad'
   const next = engine?.flight?.next_frequency
@@ -132,7 +136,7 @@ export function RadioBar({ store, send, viewKey, onFull, onExit, onKeyboard }: R
             <button
               key={suggestion.label}
               className={suggestion.primary ? 'call primary' : 'call'}
-              title={suggestion.text}
+              title={shownAs(numbers, suggestion.text)}
               disabled={!ready || store.calling.includes(suggestion.label)}
               onClick={() => click(suggestion)}
             >

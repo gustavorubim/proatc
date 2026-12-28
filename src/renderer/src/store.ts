@@ -22,6 +22,9 @@ import { initialLoading, withEngine, withLine, type Loading } from './loading'
 
 export type LineKind = 'pilot' | 'atc' | 'atis' | 'note' | 'error' | 'coach' | 'chatter'
 
+/** Whether a line is what somebody says, and not a message of the app's own. */
+export const isSpoken = (kind: LineKind): boolean => kind !== 'note' && kind !== 'error'
+
 export interface Line {
   id: number
   kind: LineKind
