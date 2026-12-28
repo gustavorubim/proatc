@@ -131,7 +131,8 @@ describe('the window, whatever the engine sends', () => {
 
 /** The parts of the state that these screens do not show, and why. A new one is shown, or is put here with a reason. */
 const NOT_SHOWN: [path: RegExp, why: string][] = [
-  [/^aircraft\.(on_ground|altitude_ft)$|^status\.stt_device$|^navdata\.source$/, 'for reports'],
+  [/^status\.stt_device$|^navdata\.source$/, 'for reports'],
+  [/^aircraft\.(?!callsign$|aircraft_type$)/, 'for reports and the language model: the cockpit shows it'],
   [/^status\.xplane\.connected$/, 'status.sim says it'],
   [/\.id$|^map\.ident$|\.models\.0\.key$|\.models\.0\.page$/, 'tells things apart: not to be read'],
   [/^radio\.off$|^radio\.second\.kind$|^airport\.frequencies\.0\.kind$/, 'shown when the station has no name'],
@@ -140,7 +141,7 @@ const NOT_SHOWN: [path: RegExp, why: string][] = [
   [/^plan\.source$/, 'of three words, each with its own: PLAN_SOURCE in App.tsx'],
   [/^plan\.(sid|star)$/, 'the flight’s own are shown instead'],
   [
-    /^navdata\.|^simbrief_user$|^callsign_set$/,
+    /^navdata\.|^simbrief_user$|^callsign_set$|^plan\.callsign$/,
     'in the plan’s dialogs: PlanAirac, PlanDialog and CallsignForm.test.tsx'
   ],
   [/^map\.|^traffic\./, 'drawn: map.test.ts and TrafficMap.test.tsx'],
