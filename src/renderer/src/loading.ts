@@ -56,20 +56,20 @@ export function withLine(loading: Loading, line: string): Loading {
   const text = line.trim()
   const started = STARTED.exec(text)
   if (started) {
-    const [, name, size, unit] = started
+    const [, name = '', size, unit = ''] = started
     if (name in loading.pending || loading.finished.includes(name)) return loading
-    const bytes = Number(size) * UNITS[unit]
+    const bytes = Number(size) * (UNITS[unit] ?? 1)
     return settled({ ...loading, pending: { ...loading.pending, [name]: bytes }, total: loading.total + bytes })
   }
   const finished = FINISHED.exec(text)
   if (finished) {
-    const name = finished[1]
+    const name = finished[1] ?? ''
     // uv may name a download a little differently when it ends ("cpython-3.12.8 (download)").
     const key = Object.keys(loading.pending).find(
       (pending) => pending === name || pending.startsWith(name) || name.startsWith(pending)
     )
     if (key === undefined) return loading
-    const { [key]: bytes, ...pending } = loading.pending
+    const { [key]: bytes = 0, ...pending } = loading.pending
     return settled({ ...loading, pending, finished: [...loading.finished, key], done: loading.done + bytes })
   }
   return loading

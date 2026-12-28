@@ -27,6 +27,8 @@ from proatc.stt import SpeechToText
 from proatc.voice_loop import Keyed, Session
 from tests.test_transmission_limit import Microphone, key
 
+from .whole_app import PATIENCE_S
+
 # ---- sound devices --------------------------------------------------------------------------------------------
 
 
@@ -94,6 +96,7 @@ def card(monkeypatch):
     card = Card("Speakers", "Headset")
     monkeypatch.setattr(audio_io, "sd", card)
     monkeypatch.setattr(audio_io, "_looked_at", float("-inf"))
+    monkeypatch.setattr(audio_io, "_in_use", 0)  # a test of a device that hangs leaves it in use
     monkeypatch.setattr(audio_io, "LOOK_AGAIN_S", 0.0)
     monkeypatch.setattr(audio_io, "on_look", None)
     return card
@@ -313,7 +316,8 @@ def test_a_call_nobody_read_is_asked_for_again_and_changes_nothing(tmp_path):
     engine = voice_loop.Engine(db)
 
     class Silent:
-        histories: dict = {}
+        def __init__(self) -> None:
+            self.histories: dict = {}
 
         def remember(self, *args):
             raise AssertionError("nothing was understood")
@@ -351,7 +355,7 @@ def app(tmp_path, monkeypatch):
     server.shutdown()
 
 
-def until(what, seconds: float = 5.0) -> bool:
+def until(what, seconds: float = PATIENCE_S) -> bool:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if what():
@@ -493,3 +497,12 @@ def test_a_weather_file_read_while_it_is_written_is_read_again(tmp_path):
     with file.open("a", encoding="utf-8") as more:
         more.write("LFPG 161030Z 25008KT 9999 BKN020 09/04 Q1014\n")
     assert store.report("LFPG")
+
+
+def test_a_headset_plugged_in_after_the_start_is_found_though_the_sound_library_has_an_old_list(card):
+    """Before: it was found only after the app was started again: the library lists the devices once, when it starts."""
+    card.there, card.listed = ["Speakers"], ["Speakers"]
+    player = Player(name="Headset")
+    card.there.append("Headset")
+    say(player)
+    assert card.written == {"Headset": 7200} and card.restarts == 1 and player.lost == ""

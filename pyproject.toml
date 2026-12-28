@@ -25,7 +25,7 @@ dependencies = [
 proatc = "proatc.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-cov>=5"]
+dev = ["pytest>=8", "pytest-cov>=5", "pytest-xdist>=3.6", "pyyaml>=6"]
 
 [tool.uv]
 build-constraint-dependencies = [
@@ -55,5 +55,35 @@ line-length = 130
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
+select = [
+    "E", "F", "I", "B", "UP",
+    "PLE", "PLW1510",  # certain errors; a program run and its failure not looked at
+    "RUF012", "RUF100",  # a list shared by every object of a class; an exception to a rule that is needed no more
+    "S102", "S113", "S301", "S307", "S310", "S324", "S501", "S506", "S605",  # no time limit; what runs as code; unsafe
+    # addresses, hashes, certificates
+    "SIM115", "LOG", "G",
+]
+external = ["BLE001", "N802", "E402"]
 ignore = ["E501", "B905"]  # long lines are left to the formatter; zip() inputs here are sim arrays of matching length
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "SIM115", "PLW1510"]
+
+# The types of the engine (docs/testing.md, "Guardrails"): `uvx mypy@1.18.2`. Read as on Linux and without
+# the libraries installed, so that every machine finds the same.
+[tool.mypy]
+files = ["src/proatc"]
+exclude = ["src/proatc/xplane/"]  # runs inside X-Plane, with modules only it has
+platform = "linux"
+python_version = "3.12"
+ignore_missing_imports = true
+check_untyped_defs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+no_implicit_optional = true
+strict_equality = true
+warn_unreachable = true
+warn_unused_ignores = true
+warn_no_return = true
+extra_checks = true
+enable_error_code = ["possibly-undefined", "redundant-self", "truthy-bool", "truthy-function", "unused-awaitable", "exhaustive-match"]

@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react'
+import { type SubmitEvent, useState } from 'react'
 import type { KeyChecked } from '../../shared/protocol'
 
 /** The OpenRouter key: entered, tested with OpenRouter, and only then called saved. */
@@ -17,7 +17,7 @@ export function KeyDialog({
   const [key, setKey] = useState('')
   const [sent, setSent] = useState(false)
   const testing = sent && !checked
-  const submit = (event: FormEvent): void => {
+  const submit = (event: SubmitEvent): void => {
     event.preventDefault()
     if (!key.trim() || testing) return
     setSent(true)

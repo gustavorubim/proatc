@@ -20,6 +20,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
 
 from . import aircraftlink, certificate
@@ -30,6 +31,17 @@ from .intents import Intent
 from .radio import observe, who_answers
 from .xpbridge import magnetic_variation
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
+
+    from .atis import AtisBook
+    from .centers import AnyStation, Center
+    from .engine import Engine, Flight
+    from .navdata import AirportDB
+    from .simstate import SimState
+    from .xpbridge import XPBridge
+
 PORT = 8788  # the Zibo's script asks here (xplane/PI_ProATC_Datalink.py)
 PATH = "/acars/system/connect.html"
 MAX_BODY = 8192
@@ -39,7 +51,7 @@ BY_DATALINK = {"altitude", "frequency"}  # unprompted instructions that are writ
 US_CLEARANCE = "KUSA"  # where aircraft in the United States log on for a departure clearance
 NAME = re.compile(r"[A-Z0-9-]{2,12}")  # a callsign or a station: anything else would break the messages it is put in
 SENT_KEPT = 20  # numbered messages remembered per aircraft, so that a wilco or an unable is taken for the one it names
-NOT_SENT = object()  # what a wilco names when its number is none of those: never the instruction waiting
+NOT_SENT = Reply("")  # what a wilco names when its number is none of those: never the instruction waiting
 
 # ---- from the radio's words to a written message ------------------------------------------------------------------
 
@@ -109,7 +121,7 @@ def written(text: str) -> str:
 
 # ---- from the aircraft's message to a call ------------------------------------------------------------------------
 
-LEVEL = r"(?:TO |AT )?(FL ?(?P<fl>\d{2,3})\b|(?P<feet>\d{4,5})(?: ?(?:FT|FEET))?\b)"  # not "1230Z", a time
+LEVEL = r"(?:TO |AT )?(FL ?(?P<fl>\d{2,3})\b|(?<![A-Z0-9])(?P<feet>\d{4,5})(?: ?(?:FT|FEET))?\b)"  # not "1230Z", a time
 AIRPORT = r"(?=[A-Z0-9]{0,3}[A-Z])[A-Z0-9]{3,4}"  # "KMIA", "1O2": never a number alone
 NOT_A_FIX = r"(?!(?:TO|DUE|VIA|AT|OF|FOR)\b)"  # "DIRECT DUE TO WEATHER" names no fix
 
@@ -164,30 +176,34 @@ def _asks_for_clearance(text: str) -> bool:
 # ---- who answers --------------------------------------------------------------------------------------------------
 
 
-def station_for(db, engine, raw: dict):
+def station_for(db: AirportDB, engine: Engine, raw: SimState) -> AnyStation | None:
     """Who is behind the aircraft's datalink: at an airport, whoever gives the clearance there; in the air, the centre
     it is under."""
     if "lat" not in raw:
         return None
     if raw.get("on_ground"):
         airport = engine.standing_at(raw)
-        for kind in ("delivery", "ground", "tower") if airport else ():
+        if airport is None:
+            return None
+        for kind in ("delivery", "ground", "tower"):
             for frequency in airport.freqs:
                 station = who_answers(db, frequency.khz, raw) if frequency.kind == kind else None
                 if station is not None and station.airport is not None and station.airport.ident == airport.ident:
                     return station
         return None
     center = _center(db, raw)
-    return db.centers.station_for(center) if center else None
+    return db.centers.station_for(center) if db.centers and center else None
 
 
-def _center(db, raw: dict):
+def _center(db: AirportDB, raw: SimState) -> Center | None:
     if db.centers is None or "lat" not in raw:
         return None
-    return db.centers.at(raw["lat"], raw["lon"], raw.get("elevation_m", 0.0) / 0.3048)
+    return db.centers.at(raw["lat"], raw["lon"], (raw.get("elevation_m") or 0.0) / 0.3048)
 
 
-def answer(db, engine, book, intent: Intent, raw: dict, telex: bool = False, about=None):
+def answer(
+    db: AirportDB, engine: Engine, book: AtisBook, intent: Intent, raw: SimState, telex: bool = False, about: Reply | None = None
+) -> tuple[Reply | None, AnyStation | None]:
     """The engine's answer to a message from the aircraft, and the station it is from. A replay of a flight's journal
     comes through here too (replay.py). `about` is the instruction a wilco or an unable names, when it names one."""
     station = station_for(db, engine, raw)
@@ -204,7 +220,7 @@ def answer(db, engine, book, intent: Intent, raw: dict, telex: bool = False, abo
         issue = None
         if station.airport is not None:
             weather = observe(db, station.airport, raw)
-            issue = book.current(station.airport, weather, raw.get("zulu_seconds", 0.0)) if weather else None
+            issue = book.current(station.airport, weather, raw.get("zulu_seconds") or 0.0) if weather else None
         reply = engine.handle(intent, station, issue, raw, magnetic_variation(raw))
         link(engine, reply)
         if telex and reply is not None and flight.pending is reply:
@@ -214,13 +230,14 @@ def answer(db, engine, book, intent: Intent, raw: dict, telex: bool = False, abo
         return reply, station
 
 
-def _accepted(flight) -> Reply:
+def _accepted(flight: Flight) -> Reply:
     pending, flight.pending, flight.linked = flight.pending, None, None
+    assert pending is not None, "only an instruction that waits is accepted"
     handed_on(flight, pending)  # "contact ground when ready": the frequency to tune next, as after a voice readback
     return Reply(pending.on_correct)
 
 
-def link(engine, reply) -> None:
+def link(engine: Engine, reply: Reply | None) -> None:
     """The instruction was written, not spoken: it is answered with wilco, and nobody asks for it to be read back."""
     with engine.lock:
         if reply is not None and engine.flight.pending is reply:
@@ -239,11 +256,20 @@ class Aircraft:
     waiting: deque = field(default_factory=lambda: deque(maxlen=50))
     number: int = 0  # of the last message sent to it
     asked_at: float = -1e9
-    sent: dict[int, object] = field(default_factory=dict)  # the instruction each of the last SENT_KEPT messages carried
+    sent: dict[int, Reply] = field(default_factory=dict)  # the instruction each of the last SENT_KEPT messages carried
 
 
 class Datalink:
-    def __init__(self, db, engine, book, bridge, emit, now, after=None):
+    def __init__(
+        self,
+        db: AirportDB,
+        engine: Engine,
+        book: AtisBook,
+        bridge: XPBridge,
+        emit: Callable,
+        now: Callable,
+        after: Callable | None = None,
+    ) -> None:
         self.db, self.engine, self.book, self.bridge, self.emit, self.now = db, engine, book, bridge, emit, now
         self.after = after  # called once a message is dealt with: the copilot may have a hand-off to follow
         self.aircraft: dict[str, Aircraft] = {}
@@ -293,7 +319,7 @@ class Datalink:
 
     def codes(self) -> list[str]:
         """The controllers an aircraft can log on to from where it is: the centre, and on the ground the airport."""
-        raw = self.bridge.snapshot() if self.bridge.connected else {}
+        raw: SimState = self.bridge.snapshot() if self.bridge.connected else {}
         center, airport = _center(self.db, raw), self.engine.standing_at(raw) if raw else None
         codes = [center.facility] if center else []
         if airport and station_for(self.db, self.engine, raw) is not None:  # not where nobody gives a clearance
@@ -301,7 +327,14 @@ class Datalink:
         return codes
 
     def _send(
-        self, plane: Aircraft, unit: str, text: str, answers: str = "NE", to: str = "", telex: bool = False, reply=None
+        self,
+        plane: Aircraft,
+        unit: str,
+        text: str,
+        answers: str = "NE",
+        to: str = "",
+        telex: bool = False,
+        reply: Reply | None = None,
     ) -> None:
         text = re.sub(r"[{}]", "", text)
         if telex:
@@ -345,8 +378,8 @@ class Datalink:
         elif re.match(r"(UNABLE|NEGATIVE)\b", said):
             self._call(plane, unit, text, Intent("unable"), number, about=about)
         elif not said.startswith("STANDBY"):
-            raw = self.bridge.snapshot() if self.bridge.connected else {}
-            self._call(plane, unit, text, read(text, raw.get("elevation_m", 0.0) / 0.3048), number)
+            raw: SimState = self.bridge.snapshot() if self.bridge.connected else {}
+            self._call(plane, unit, text, read(text, (raw.get("elevation_m") or 0.0) / 0.3048), number)
 
     def _logon(self, plane: Aircraft, unit: str, number: str) -> None:
         codes = self.codes()
@@ -360,7 +393,14 @@ class Datalink:
         self.emit({"type": "info", "text": f"Datalink: {unit} does not control where the aircraft is.{use}"})
 
     def _call(
-        self, plane: Aircraft, unit: str, text: str, intent: Intent | None, number: str, telex: bool = False, about=None
+        self,
+        plane: Aircraft,
+        unit: str,
+        text: str,
+        intent: Intent | None,
+        number: str,
+        telex: bool = False,
+        about: Reply | None = None,
     ) -> None:
         """A message answered by the rules engine, as a call on the radio is. `about`: the instruction a wilco names."""
         if intent is None:
@@ -385,7 +425,16 @@ class Datalink:
         if self.after:
             self.after()
 
-    def _reply(self, plane, unit, station, reply, number: str, telex: bool, unprompted: bool = False) -> None:
+    def _reply(
+        self,
+        plane: Aircraft,
+        unit: str,
+        station: AnyStation | None,
+        reply: Reply,
+        number: str,
+        telex: bool,
+        unprompted: bool = False,
+    ) -> None:
         line = self.line(reply.text, station)
         instruction = bool(reply.expect) or line.startswith("PROCEED DIRECT")
         self._send(plane, unit, line, "WU" if instruction else "NE", number, telex, reply)
@@ -393,7 +442,7 @@ class Datalink:
                  "unprompted": unprompted, "link": "telex" if telex else "cpdlc"}  # fmt: skip
         self.emit(event)
 
-    def line(self, text: str, station) -> str:
+    def line(self, text: str, station: AnyStation | None) -> str:
         """The controller's words as a message: without the callsign and the greeting, and a waypoint by its code."""
         body = self.engine.instruction_body(text, station.callsign if station else "")
         fix, plan = self.engine.flight.direct_to, self.engine.flight.plan
@@ -410,7 +459,7 @@ class Datalink:
         seen = list(self.aircraft.values())
         return next((one for one in seen if one.unit and self.now() - one.asked_at <= GONE_S), None)
 
-    def takes(self, station, reply) -> bool:
+    def takes(self, station: AnyStation, reply: Reply) -> bool:
         """Whether an unprompted call is written instead of spoken: a level or a frequency from the centre, to an
         aircraft logged on. Anything urgent, a correction, a heading or traffic is said."""
         with self.lock:
@@ -419,7 +468,7 @@ class Datalink:
                 and bool(reply.expect) and set(reply.expect) <= BY_DATALINK
             )  # fmt: skip
 
-    def tell(self, station, reply) -> None:
+    def tell(self, station: AnyStation, reply: Reply) -> None:
         with self.lock:
             plane = self.logged_on()
             if plane is None:
@@ -433,18 +482,18 @@ class Datalink:
     def information(self, packet: str) -> str:
         """The weather an aircraft asks for: 'METAR KMIA', 'VATATIS KMIA', 'TAF KMIA'."""
         kind, _, rest = packet.upper().strip().partition(" ")
-        ident = re.match(r"[A-Z0-9]{3,4}", rest.strip())
-        ident = ident[0] if ident else ""
+        named = re.match(r"[A-Z0-9]{3,4}", rest.strip())
+        ident = named[0] if named else ""
         if kind == "METAR":
             found = self.db.metars.report(ident) if self.db.metars and ident else None
             return found or f"{ident} METAR NOT AVAILABLE"
         if kind.endswith("ATIS"):
             airport = self.db.airport(ident) if ident else None
-            raw = self.bridge.snapshot() if self.bridge.connected else {}
+            raw: SimState = self.bridge.snapshot() if self.bridge.connected else {}
             weather = observe(self.db, airport, raw) if airport and raw else None
-            if weather is None:
+            if airport is None or weather is None:
                 return f"{ident} ATIS NOT AVAILABLE"
-            _, text = self.book.text(airport, weather, raw.get("zulu_seconds", 0.0), magnetic_variation(raw))
+            _, text = self.book.text(airport, weather, raw.get("zulu_seconds") or 0.0, magnetic_variation(raw))
             return written(text)
         return f"{ident} {kind} NOT AVAILABLE"
 
@@ -459,6 +508,8 @@ class Datalink:
 
 
 class _Handler(BaseHTTPRequestHandler):
+    server: Server
+    _headers_buffer: list[bytes]  # the library's own: see `_send`
     timeout = 10
 
     def _respond(self, body: str = "") -> None:
@@ -496,12 +547,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         length = self.headers.get("Content-Length", "0")
-        if not length.isdigit() or int(length) > MAX_BODY:
+        if not (length.isascii() and length.isdigit()) or len(length) > 9 or int(length) > MAX_BODY:
             self.send_error(413)
             return
         self._respond(self.rfile.read(int(length)).decode("utf-8", "replace"))
 
-    def log_message(self, *args) -> None:
+    def log_message(self, *args: Any) -> None:
         pass  # a request carries the aircraft's logon code: never written anywhere
 
 
@@ -515,19 +566,19 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = sys.platform != "win32"  # on Windows it would let two programs share the port
 
     def __init__(self, datalink: Datalink, address: str = "127.0.0.1", port: int = PORT,
-                 context: ssl.SSLContext | None = None, revoked: bytes | None = None, refused=None):  # fmt: skip
+                 context: ssl.SSLContext | None = None, revoked: bytes | None = None, refused: Callable | None=None) -> None:  # fmt: skip
         super().__init__((address, port), _Handler)
         self.datalink, self.context, self.revoked, self.refused = datalink, context, revoked, refused
         threading.Thread(target=self.serve_forever, name=f"datalink-{port}", daemon=True).start()
 
-    def get_request(self):
+    def get_request(self) -> tuple:
         client, address = super().get_request()
         if self.context is None:
             return client, address
         # The handshake is made on the request's own thread (finish_request), so that a slow one holds up nobody.
         return self.context.wrap_socket(client, server_side=True, do_handshake_on_connect=False), address
 
-    def finish_request(self, request, client_address) -> None:
+    def finish_request(self, request: Any, client_address: tuple[str, int]) -> None:
         if self.context is None:
             super().finish_request(request, client_address)
             return
@@ -549,12 +600,13 @@ class Server(ThreadingHTTPServer):
         except OSError:
             pass  # it went away
 
-    def handle_error(self, request, client_address) -> None:
+    def handle_error(self, request: Any, client_address: Any) -> None:
         pass  # a connection that breaks off is no news, and must not print the request
 
     def server_bind(self) -> None:
         socketserver.TCPServer.server_bind(self)  # HTTPServer's own looks the address's name up, which can take seconds
-        self.server_name, self.server_port = self.server_address[:2]
+        host, port = self.server_address[:2]
+        self.server_name, self.server_port = str(host), port
 
     def stop(self) -> None:
         self.shutdown()
@@ -570,13 +622,14 @@ class Service:
 
     LOOK_EVERY_S = 5.0  # how often the files that lead an aircraft here are looked at for the app's window
 
-    def __init__(self, link: Datalink, root, emit, folder: Path):
+    def __init__(self, link: Datalink, root: Any, emit: Callable, folder: Path) -> None:
         self.link, self.root, self.emit, self.folder = link, root, emit, folder
         self.lock = threading.RLock()
         self.server: Server | None = None  # what the Zibo's script asks
-        self.redirected: list = []  # what listens in place of Hoppie's server
+        self.redirected: list[Server | aircraftlink.SecureWatch] = []  # what listens in place of Hoppie's server
         self.secure = False  # an aircraft asked over a secure connection, and could not be answered
-        self._files, self._looked = {}, -1e9
+        self._files: dict[str, str] = {}
+        self._looked = -1e9
 
     def use(self, on: bool) -> bool:
         """Start or stop answering. True while it answers."""

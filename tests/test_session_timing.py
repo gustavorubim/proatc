@@ -11,12 +11,23 @@ centre and the approach hand-off was never followed (first test).
 
 import random
 
+import numpy as np
 import pytest
 
 from proatc.intents import Intent
 from proatc.voice_loop import TUNE_WAIT_S
 from proatc.xpbridge import SimUnavailable
-from tests.sim import APPROACH, EAST, EAST_2, WEST, Rig, descend_to, handoff_to_approach, handoff_to_next_centre
+from tests.sim import (
+    APPROACH,
+    EAST,
+    EAST_2,
+    SOUND_RATE,
+    WEST,
+    Rig,
+    descend_to,
+    handoff_to_approach,
+    handoff_to_next_centre,
+)
 
 CALLSIGN = "Golf Alfa Bravo Charlie Delta"
 
@@ -526,3 +537,83 @@ def test_a_call_that_was_decided_and_not_said_is_kept_in_the_journal(rigs):
     assert not [item for item in rig.heard if item.type == "unsaid"]  # for the journal only: not shown in the app
     descent = next(item for item in rig.said("atc") if "descend" in item.text)
     assert descent.event["voice_s"] >= 3.0  # and how long the voice took is kept with the call
+
+
+def test_controllers_are_silent_while_the_sim_is_paused_and_carry_on_after(rigs, monkeypatch):
+    rig = rigs(copilot="off")
+    real, paused = rig.session.bridge.snapshot, [True]
+    monkeypatch.setattr(rig.session.bridge, "snapshot", lambda: {**real(), "paused": paused[0]})
+    rig.controller_says(5, descend_to(11000))
+    rig.run_until(20)
+    assert not rig.said("atc")
+    paused[0] = False
+    rig.run_until(30)
+    assert [item for item in rig.said("atc") if "descend" in item.text], rig.transcript()
+
+
+def test_an_instruction_whose_voice_could_not_be_made_is_said_after_all(rigs, monkeypatch):
+    """Before: it was never said, and its readback was still expected of the pilot."""
+    rig = rigs(copilot="off")
+    real, failed = rig.session.tts.speak, []
+
+    def speak(text, voice=None, speed=None):
+        if "descend" in text and not failed:
+            failed.append(text)
+            raise RuntimeError("the voice engine failed")
+        return real(text, voice, speed)
+
+    monkeypatch.setattr(rig.session.tts, "speak", speak)
+    rig.controller_says(5, descend_to(11000))
+    rig.run_until(20)
+    assert failed and [item for item in rig.said("atc") if "descend" in item.text], rig.transcript()
+
+
+def test_an_instruction_not_said_yet_waits_for_a_pilot_who_looks_at_another_frequency(rigs):
+    """Before: it was dropped, and never given."""
+    rig = rigs(copilot="off", voice_delay=3.0)
+    rig.controller_says(5, descend_to(11000))
+    rig.run_until(6)  # its voice is being made
+    rig.tune_by_hand(EAST_2)
+    rig.run_until(15)
+    assert not rig.said("atc")
+    rig.tune_by_hand(WEST)
+    rig.run_until(28)
+    given = [item.text for item in rig.said("atc") if "descend" in item.text]
+    assert given and "again" not in given[0], rig.transcript()  # the instruction itself, not a reminder of it
+
+
+def test_an_i_say_again_put_off_by_the_pilots_call_is_said_after_it(rigs):
+    """Before: it was dropped, and the pilot was not told again what had not been read back."""
+    rig = rigs(copilot="off", voice_delay=3.0)
+    rig.controller_says(5, descend_to(11000))
+    now = 20.0
+    while now < 60 and not any("I say again" in text for text in rig.session.tts.spoken):
+        now += 0.5
+        rig.run_until(now)
+    assert not any("I say again" in item.text for item in rig.said("atc"))  # its voice is being made
+    rig.click("Westland, request direct Delta", Intent("request_direct", fix="DELTA"))
+    rig.run_until(now + 30)
+    assert any("I say again" in item.text for item in rig.said("atc")), rig.transcript()
+
+
+def test_the_copilot_waits_until_another_aircraft_has_finished_talking(rigs, monkeypatch):
+    rig = rigs()
+    rig.controller_says(5, handoff_to_next_centre)
+    rig.run_until(5.5)
+    player, cut = rig.session.player, []
+    while player.playing:
+        rig.run_until(rig.clock.monotonic() + 0.01)
+    call = np.zeros(6 * SOUND_RATE, dtype=np.float32)
+    rig.session.tts.made[id(call)] = (call, "another aircraft's call")
+    player.play(call, SOUND_RATE)  # as the copilot is about to read the hand-off back
+    stop = player.stop
+
+    def watched():
+        if player.playing:
+            cut.append(rig.clock.monotonic())
+        stop()
+
+    monkeypatch.setattr(player, "stop", watched)
+    rig.run_until(40)
+    assert not player.cut and not cut, rig.transcript()
+    ok(rig, rig.settled_on(EAST, "Eastland Control"))

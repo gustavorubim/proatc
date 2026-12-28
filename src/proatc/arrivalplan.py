@@ -24,7 +24,7 @@ import itertools
 import math
 from dataclasses import dataclass
 
-from .navdata import bearing, distance_nm
+from .navdata import bearing, between, distance_nm
 from .vectors import BASE_BEYOND_NM, CLOSE_NM, LATEST_JOIN_NM, Position, joins_at, locate, pattern_miles, place
 
 
@@ -64,7 +64,7 @@ class Plan:
         }
 
 
-def miles(legs) -> float:
+def miles(legs: tuple[Leg, ...]) -> float:
     """The miles of these legs. Added up one after another: `sum` rounds differently from one version of Python
     to another, and a replay must give the same miles."""
     total = 0.0
@@ -73,7 +73,7 @@ def miles(legs) -> float:
     return total
 
 
-def track(points) -> tuple[Leg, ...]:
+def track(points: list[tuple[float, float]]) -> tuple[Leg, ...]:
     """The legs of a track through these points: an arrival (STAR), or what is left of one."""
     return tuple(Leg("arrival", a, b, distance_nm(*a, *b)) for a, b in itertools.pairwise(points))
 
@@ -124,13 +124,13 @@ def on_arrival(
             start, end = (locate(*point, threshold, course_true) for point in (a, b))
             if start.along_nm >= turn_at:
                 # Already beyond where base is turned: across from here, and in.
-                turn = (Leg("base", a, place(threshold, course_true, start.along_nm), start.cross_nm),)
-                turn += (Leg("final", turn[0].end, threshold, start.along_nm),)
+                base = Leg("base", a, place(threshold, course_true, start.along_nm), start.cross_nm)
+                turn = (base, Leg("final", base.end, threshold, start.along_nm))
                 return Plan(runway, None, final_nm, (*legs, *turn))
             if end.along_nm >= turn_at:
                 part = (turn_at - start.along_nm) / (end.along_nm - start.along_nm)
                 cross = start.cross_nm + part * (end.cross_nm - start.cross_nm)
-                corner = tuple(one + part * (other - one) for one, other in zip(a, b, strict=True))
+                corner = between(*a, *b, part)
                 on_final = place(threshold, course_true, turn_at)
                 legs.append(Leg("arrival", a, corner, part * length))
                 turn = (Leg("base", corner, on_final, cross), Leg("final", on_final, threshold, turn_at))
@@ -175,7 +175,7 @@ def counted(
     if outside:
         last = outside[-1]  # the leg from this point crosses the circle: counted from where it does
         share = (from_nm - out[last + 1]) / (out[last] - out[last + 1])
-        crosses = tuple(b + share * (a - b) for a, b in zip(path[last], path[last + 1], strict=True))
+        crosses = between(*path[last + 1], *path[last], share)
         legs = (Leg("arrival", crosses, path[last + 1], distance_nm(*path[last], *path[last + 1]) * share),)
         straight, rest = float(from_nm), path[last + 1 :]
     else:
@@ -208,10 +208,10 @@ class Ways:
 
     def positions(self, every_nm: float) -> list[tuple[float, float]]:
         """Places along all of them, this often."""
-        points = []
+        points: list[tuple[float, float]] = []
         for first, second in itertools.pairwise(self.route):
             steps = max(int(distance_nm(*first, *second) / every_nm), 1)
-            points += [tuple(a + (b - a) * step / steps for a, b in zip(first, second, strict=True)) for step in range(steps)]
+            points += [between(*first, *second, step / steps) for step in range(steps)]
         for _, (out, off), (out_to, off_to) in self.legs:
             steps = max(int(math.hypot(out_to - out, off_to - off) / every_nm), 1)
             for step in range(steps + 1):

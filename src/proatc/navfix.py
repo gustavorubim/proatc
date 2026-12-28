@@ -16,10 +16,14 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import cache as cached
 from .config import PROJECT_DIR
 from .navdata import bearing, distance_nm
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 FOLDERS = ("Custom Data", "Resources/default data")
 UNKNOWN_FT = 60000  # the data writes 99,900 ft for a sector altitude it does not have (Pyongyang)
@@ -75,7 +79,7 @@ class NavFix:
             return None
 
         def rank(hold: Hold) -> tuple:
-            fits = level_ft is None or hold.min_ft <= level_ft <= (hold.max_ft or 99999)
+            fits = level_ft is None or hold.min_ft <= level_ft <= (hold.max_ft or 99999)  # allowed(zero): 0 is no upper limit
             return (hold.area != airport, not fits, hold.min_ft)
 
         return min(options, key=rank)
@@ -86,7 +90,12 @@ class NavFix:
         return feet if feet is not None and feet < UNKNOWN_FT else None
 
     def sector_safe_ft(
-        self, airport: str, centre: tuple[float, float], points, variation: float = 0.0, margin: bool = True
+        self,
+        airport: str,
+        centre: tuple[float, float],
+        points: Iterable[tuple[float, float]],
+        variation: float = 0.0,
+        margin: bool = True,
     ) -> int | None:
         """The minimum sector altitude that holds at every one of these positions: the highest of the sectors they
         are in. `centre` is the airport, `variation` magnetic minus true where the aircraft is. With a margin, a
@@ -138,7 +147,7 @@ class NavFix:
 # ---- parsing ----------------------------------------------------------------
 
 
-def parse_fixes(fix_lines, nav_lines) -> dict[str, list[tuple[float, float]]]:
+def parse_fixes(fix_lines: list, nav_lines: list) -> dict[str, list[tuple[float, float]]]:
     fixes: dict[str, list[tuple[float, float]]] = {}
     for line in fix_lines:
         try:
@@ -166,7 +175,7 @@ def parse_fixes(fix_lines, nav_lines) -> dict[str, list[tuple[float, float]]]:
     return fixes
 
 
-def parse_holds(lines) -> dict[str, list[Hold]]:
+def parse_holds(lines: list) -> dict[str, list[Hold]]:
     holds: dict[str, list[Hold]] = {}
     for line in lines:
         try:
@@ -185,7 +194,7 @@ def parse_holds(lines) -> dict[str, list[Hold]]:
     return holds
 
 
-def _sectors_at(sectors, toward: float, spread: float) -> list[int]:
+def _sectors_at(sectors: tuple, toward: float, spread: float) -> list[int]:
     """The altitudes of the sectors a bearing toward the point lies in, give or take `spread` degrees."""
     if len(sectors) == 1 or spread >= 180:
         return [feet for _, feet, _ in sectors]
@@ -200,7 +209,7 @@ def _sectors_at(sectors, toward: float, spread: float) -> list[int]:
     return found or [feet for _, feet, _ in sectors]
 
 
-def parse_msa_sectors(lines) -> dict[str, list[tuple[str, str, tuple[tuple[int, int, int], ...]]]]:
+def parse_msa_sectors(lines: list) -> dict[str, list[tuple[str, str, tuple[tuple[int, int, int], ...]]]]:
     """Every minimum sector altitude published for an airport, with its sectors."""
     published: dict[str, list] = {}
     for line in lines:
@@ -221,7 +230,7 @@ def parse_msa_sectors(lines) -> dict[str, list[tuple[str, str, tuple[tuple[int, 
     return published
 
 
-def parse_msa(lines) -> dict[str, int]:
+def parse_msa(lines: list) -> dict[str, int]:
     msa: dict[str, int] = {}
     for line in lines:
         try:
@@ -243,7 +252,7 @@ def parse_msa(lines) -> dict[str, int]:
     return msa
 
 
-def parse_mora(lines) -> dict[tuple[int, int], int]:
+def parse_mora(lines: list) -> dict[tuple[int, int], int]:
     mora: dict[tuple[int, int], int] = {}
     for line in lines:
         try:
@@ -256,7 +265,7 @@ def parse_mora(lines) -> dict[tuple[int, int], int]:
                 continue
             for offset, value in enumerate(t[2:32]):
                 if value.isdigit():
-                    mora[(lat, lon + offset)] = int(value) * 100
+                    mora[(lat, lon + offset)] = int(value) * 100  # allowed(longitude): cells of one row
         except (ValueError, IndexError, KeyError, OverflowError):
             continue  # a malformed row is skipped, not fatal
     return mora
@@ -270,7 +279,8 @@ def _lines(path: Path | None) -> list[str]:
     return path.read_text(encoding="utf-8", errors="ignore").splitlines() if path else []
 
 
-def open_navfix(xplane_root: Path | None, cache: Path = CACHE) -> NavFix:
+def open_navfix(xplane_root: Path | None, cache: Path | None = None) -> NavFix:
+    cache = cache or CACHE
     if xplane_root is None:
         return NavFix()
     paths = {name: _find(xplane_root, name) for name in FILES}

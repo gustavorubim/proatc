@@ -30,12 +30,23 @@ import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from . import phraseology as say
 from . import realrunways
 from .atis import split_runways, uses_faa_style
+from .centers import is_centre
 from .navdata import bearing, distance_nm
 from .realtraffic import move, plain
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .atis import Issue
+    from .centers import AnyStation
+    from .engine import Engine
+    from .navdata import Airport
+    from .simstate import SimState
 
 FRESH_S = 45.0  # a call that has waited longer than this is no longer what the map shows: dropped
 AGAIN_S = 40.0  # between two calls to the same aircraft
@@ -115,7 +126,7 @@ class Call:
 class _Craft:
     """A real aircraft as the feed's snapshot lists it, shaped as `realrunways.uses` reads one."""
 
-    def __init__(self, entry: dict):
+    def __init__(self, entry: dict) -> None:
         self.hex, self.lat, self.lon = entry["id"], entry["lat"], entry["lon"]
         self.on_ground, self.track = bool(entry["on_ground"]), entry.get("heading_true")
         self.baro_ft, self.geom_ft = entry.get("altitude_ft"), None
@@ -152,7 +163,7 @@ def _level(feet: float, faa: bool) -> str:
 class PartyLine:
     """The real aircraft on the tuned frequency: what each is seen to do, and the calls that explain it."""
 
-    def __init__(self, clock=time.monotonic, rng: random.Random | None = None):
+    def __init__(self, clock: Callable = time.monotonic, rng: random.Random | None = None) -> None:
         self._clock = clock
         self._rng = rng  # which of the usual ways an instruction is put; None: always the first
         self._heard: dict[str, Heard] = {}
@@ -175,7 +186,7 @@ class PartyLine:
 
     # ---- for the radio ----------------------------------------------------------
 
-    def listen(self, station, issue, engine, raw: dict, own_callsign: str = "") -> None:
+    def listen(self, station: AnyStation, issue: Issue | None, engine: Engine, raw: SimState, own_callsign: str = "") -> None:
         """Look at the real aircraft now, and queue what the tuned station would just have said to each."""
         now = self._clock()
         tuned = station.key != self._station
@@ -194,9 +205,10 @@ class PartyLine:
         for entry in entries:
             try:
                 ident = str(entry["id"])
-                heard = self._heard.get(ident)
-                if heard is None or now - heard.seen_at > REMEMBER_S:
-                    heard = self._heard[ident] = Heard()
+                known = self._heard.get(ident)
+                if known is None or now - known.seen_at > REMEMBER_S:
+                    known = self._heard[ident] = Heard()
+                heard = known
                 came = heard.ours is False and now - heard.seen_at <= SEEN_BEFORE_S
                 heard.seen_at = now
                 craft = _Craft(entry)
@@ -237,7 +249,7 @@ class PartyLine:
 
     # ---- inside -------------------------------------------------------------------
 
-    def _queue(self, ident, name, key, said, answered, heard: Heard, now: float, quiet: bool) -> bool:
+    def _queue(self, ident: str, name: str, key: str, said: str, answered: str, heard: Heard, now: float, quiet: bool) -> bool:
         """True when the call was made, or had been before this frequency was tuned."""
         if key in WAITS and not quiet and now - heard.spoke_at < AGAIN_S:
             return False  # it is still talking to it: the hand-off is made a little later, not left out
@@ -266,15 +278,18 @@ class PartyLine:
 class _Scene:
     """One look at the aircraft from one station: what is the same for every aircraft in it."""
 
-    def __init__(self, station, issue, engine, raw: dict, rng: random.Random | None = None):
+    def __init__(
+        self, station: AnyStation, issue: Issue | None, engine: Engine, raw: SimState, rng: random.Random | None = None
+    ) -> None:
         self._rng = rng
         self.station, self.issue, self.engine, self.raw = station, issue, engine, raw
         self.kind = station.kind
-        self.airport = getattr(station, "airport", None)
+        self.airport: Airport | None = getattr(station, "airport", None)
         ident = self.airport.ident if self.airport else getattr(getattr(station, "center", None), "facility", "")
         self.faa = uses_faa_style(ident or "")
         # The feed gives tracks in degrees true, and selected headings as the crew set them: magnetic.
-        self.variation = raw.get("heading_mag", 0.0) - raw.get("heading_true", 0.0) if "heading_true" in raw else 0.0
+        true = raw.get("heading_true")
+        self.variation = (raw.get("heading_mag") or 0.0) - true if true is not None else 0.0
         self.landing: list[str] = []
         self.departing: list[str] = []
         self.has_departure = False
@@ -315,6 +330,7 @@ class _Scene:
 
         if craft.track is None:
             return None
+        assert self.airport is not None, "a centre owns nobody on the ground"
         for runway in self.airport.runways:
             length_nm = runway.length_m / 1852
             for (end, course), threshold in zip(
@@ -343,16 +359,20 @@ class _Scene:
             (f"{callsign} now on {on}", f"over to {callsign} on {on}"),
         )
 
-    def _station_to(self, key: str, kind: str, airport=None, bearing_from: float | None = None) -> list[tuple[str, str, str]]:
+    def _station_to(
+        self, key: str, kind: str, airport: Airport | None = None, bearing_from: float | None = None
+    ) -> list[tuple[str, str, str]]:
         """The hand-off to this kind of station of the airport, when it has one on another frequency."""
-        target = self.engine.db.station_of(airport or self.airport, kind, bearing_from)
+        of = airport or self.airport
+        assert of is not None, "a centre names the airport"
+        target = self.engine.db.station_of(of, kind, bearing_from)
         return [self._to(key, target.callsign, target.khz)] if target and target.khz != self.station.khz else []
 
     def _centre_to(self, key: str, lat: float, lon: float, feet: float) -> list[tuple[str, str, str]]:
         """The hand-off to the centre that works this place, when it is not the one tuned."""
         centers = self.engine.centers
         center = centers.at(lat, lon, feet) if centers else None
-        if center is None or center.oceanic or center is getattr(self.station, "center", None):
+        if centers is None or center is None or center.oceanic or center is getattr(self.station, "center", None):
             return []
         target = centers.station_for(center)
         same = target.khz == self.station.khz or target.callsign == self.station.callsign
@@ -368,6 +388,7 @@ class _Scene:
             if coming:
                 return coming
             ahead = move(craft.lat, craft.lon, craft.track, craft.speed_kt * NEXT_CENTRE_S / 3600)
+            assert is_centre(self.station), "by its kind"
             center = self.station.center
             if center.contains(craft.lat, craft.lon) and not center.contains(*ahead):
                 return self._centre_to("to_next_centre", *ahead, feet)
@@ -383,6 +404,7 @@ class _Scene:
     def _nearly_there(self, craft: _Craft) -> bool:
         """About to come into the tower's airspace to land, on a way in that lines up with the runway only at the end."""
         airport = self.airport
+        assert airport is not None, "asked by an approach controller"
         miles = distance_nm(airport.lat, airport.lon, craft.lat, craft.lon)
         above = (craft.baro_ft or 0.0) - airport.elev_ft
         if miles > TOWER_NM + 2 or above > TOWER_FT or craft.vertical_fpm > -AGAINST_FPM or not self._points_at(craft, airport):
@@ -390,7 +412,7 @@ class _Scene:
         nearest = self.engine.db.with_runway(craft.lat, craft.lon, TOWER_NM + 2, MAIN_RUNWAY_M[-1], limit=1)
         return not nearest or nearest[0][1].ident == airport.ident  # and not to the next airport over
 
-    def _points_at(self, craft: _Craft, airport) -> bool:
+    def _points_at(self, craft: _Craft, airport: Airport) -> bool:
         return (
             craft.track is not None and _off(bearing(craft.lat, craft.lon, airport.lat, airport.lon), craft.track) <= TOWARDS_DEG
         )
@@ -419,7 +441,10 @@ class _Scene:
         known = "radar contact" if self.faa else self._one_of(("radar contact", ""), ("identified", ""))[0]
         if self.kind == "center":
             return [("first", known, "roger")]
-        if not self.landing or craft.vertical_fpm > -AGAINST_FPM or not self._points_at(craft, self.airport):
+        if not self.landing or craft.vertical_fpm > -AGAINST_FPM:
+            return []
+        assert self.airport is not None, "it has runways that are landed on"
+        if not self._points_at(craft, self.airport):
             return []
         runway = say.runway(self.landing[0])
         return [("first", f"{known}, expect vectors runway {runway}", f"expecting vectors runway {runway}")]
@@ -445,6 +470,7 @@ class _Scene:
     def _final_nm(self, craft: _Craft, end: str) -> float:
         from .vectors import locate
 
+        assert self.airport is not None, "asked by a tower"
         for runway in self.airport.runways:
             for (name, course), threshold in zip(
                 runway.ends(), ((runway.lat1, runway.lon1), (runway.lat2, runway.lon2)), strict=True
@@ -466,6 +492,7 @@ class _Scene:
                 first = f"{self.wind}, runway {runway}, cleared for takeoff" if self.wind else said[0]
                 return [("takeoff", *self._one_of(said, (first, f"runway {runway}, cleared for takeoff")))]
             return self._station_to("vacated", "ground") if heard.flown and craft.speed_kt <= VACATING_KT else []
+        assert airport is not None, "a tower is an airport's"
         use = realrunways.uses(airport, craft)
         if use is None:
             return []
@@ -501,6 +528,7 @@ class _Scene:
             # Which runway it was given is not known: the departing runway nearest to it, by the airport's own
             # taxiways from where it stands.
             airport, engine = self.airport, self.engine
+            assert airport is not None, "it has runways that are left from"
             end = min(self.departing, key=lambda one: distance_nm(craft.lat, craft.lon, *engine._threshold(airport, one)))
             via = ""
             try:

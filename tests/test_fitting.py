@@ -21,6 +21,7 @@ from proatc.navdata import AirportDB, build_index
 from proatc.procedures import parse_cifp
 from proatc.realtraffic import Answer, RealTraffic, Recording, move, parse, regime_of
 from proatc.verify import BAD_TEXT
+from tests.invariants import OF_A_FLIGHT
 from tests.test_flow import make
 from tests.test_ifr import APT, CALLSIGN, ISSUE, at
 from tests.test_next import with_traffic
@@ -1275,6 +1276,7 @@ def test_random_real_traffic_never_breaks_the_questions_the_engine_asks(airports
     assert answers > 50  # the test did find aircraft on final (fewer when only those nine miles out and beyond count)
 
 
+@pytest.mark.breaks(*OF_A_FLIGHT)  # the aircraft is moved at random between calls
 @pytest.mark.parametrize("block", range(3))
 def test_random_calls_among_random_real_traffic_never_break_the_engine(tmp_path, block):
     db, _, centers, _ = make(tmp_path)

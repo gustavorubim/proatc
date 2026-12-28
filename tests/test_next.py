@@ -450,3 +450,20 @@ def test_tower_sequences_an_arrival_and_sends_it_around_if_the_runway_stays_occu
     assert second.tick(tower, ISSUE, landed_and_gone).text == (
         f"{CALLSIGN}, runway two seven, cleared to land, wind two seven zero degrees one zero knots"
     )
+
+
+def test_an_instruction_is_explained_without_saying_how_to_handle_the_aircraft(tmp_path, monkeypatch):
+    """Before: the explanation told the pilot what to do with power and pitch, wrongly for the aircraft. Only the words
+    given to the language model can be looked at here."""
+    session, _, events = copilot_session(tmp_path, monkeypatch, "off", parked(121700))
+    session.emit({"type": "atc", "station": "Westfield Ground", "text": "climb altitude five thousand feet", "unprompted": True})
+    asked = []
+
+    class Model:
+        def complete(self, system, user, max_tokens=None, temperature=0.3):
+            asked.append(system)
+            return "Climb to five thousand feet."
+
+    session.controller = Model()
+    session._instructor("explain")
+    assert "Do not say how to handle the aircraft" in asked[0] and "nothing about power, pitch" in asked[0]

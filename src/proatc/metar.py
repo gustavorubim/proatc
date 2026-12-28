@@ -87,7 +87,7 @@ def parse_metar(report: str, field_elev_ft: float = 0.0, older_wind: str = "") -
 class MetarStore:
     """The newest METAR file in X-Plane's folder, reloaded when a newer one appears."""
 
-    def __init__(self, xplane_root: Path | None):
+    def __init__(self, xplane_root: Path | None) -> None:
         self.folder = xplane_root / FOLDER if xplane_root else None
         self._file: Path | None = None
         self._read: tuple | None = None  # its name, size and time when it was read: X-Plane may still be writing it
@@ -127,12 +127,12 @@ class MetarStore:
 
     def _older_wind(self, ident: str) -> str:
         """The last wind the airport reported, from the files before the newest; "" when there is none."""
-        winds, newest = self._older_winds, self._file
-        if ident not in winds and newest is not None:
+        winds, newest, folder = self._older_winds, self._file, self.folder
+        if ident not in winds and newest is not None and folder is not None:
             winds[ident] = ""
             try:
                 latest = newest.stat().st_mtime
-                dated = sorted(((p.stat().st_mtime, p.name, p) for p in self.folder.glob("metar-*.txt")), reverse=True)
+                dated = sorted(((p.stat().st_mtime, p.name, p) for p in folder.glob("metar-*.txt")), reverse=True)
                 for written, _, path in [entry for entry in dated if entry[2] != newest][:OLDER_FILES]:
                     if latest - written > OLDER_S:
                         break

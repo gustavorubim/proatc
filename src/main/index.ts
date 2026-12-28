@@ -109,7 +109,7 @@ function scheduleScreenshot(): void {
       void window?.webContents.executeJavaScript(script)
     }, delay * 0.6)
   }
-  setTimeout(async () => {
+  const take = async (): Promise<void> => {
     try {
       const image = await window?.webContents.capturePage()
       if (image) writeFileSync(target, image.toPNG())
@@ -117,7 +117,8 @@ function scheduleScreenshot(): void {
     } finally {
       app.quit()
     }
-  }, delay)
+  }
+  setTimeout(() => void take(), delay)
 }
 
 /**
@@ -150,18 +151,19 @@ function runSelfTest(): void {
       // The engine is up. Now the real path: the page, through the preload bridge, must have
       // connected to it with the token. The page marks that on its root element.
       let tries = 0
-      const poll = setInterval(async () => {
+      const look = async (): Promise<void> => {
         tries += 1
-        const link = await window?.webContents
+        const link: unknown = await window?.webContents
           .executeJavaScript(`document.querySelector('.app')?.dataset.link ?? 'no page'`)
           .catch(() => 'page error')
         if (link === 'open' || tries >= 60) {
           clearInterval(poll)
           clearTimeout(timeout)
           if (link === 'open' && pageLoaded) finish(true, line)
-          else finish(false, `the window did not connect to the engine (page: ${pageLoaded}, link: ${link})`)
+          else finish(false, `the window did not connect to the engine (page: ${pageLoaded}, link: ${String(link)})`)
         }
-      }, 500)
+      }
+      const poll = setInterval(() => void look(), 500)
     }
   })
 }

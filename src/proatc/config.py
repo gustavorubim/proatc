@@ -13,9 +13,14 @@ import time
 import tomllib
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
 from . import hotkeys
+from .outside import read_json
+
+if TYPE_CHECKING:
+    from typing import Any
 
 # Where the key, settings, speech models and airport index live. From a source checkout that is the
 # project folder; the installed app points PROATC_HOME at its own data folder.
@@ -157,7 +162,7 @@ class Config:
 
 
 # What the app's settings screen may change, and what each value must look like.
-EDITABLE: dict[str, dict[str, object]] = {
+EDITABLE: dict[str, dict[str, Any]] = {
     "audio": {
         "input_name": (str, type(None)),
         "output_name": (str, type(None)),
@@ -202,7 +207,7 @@ EDITABLE: dict[str, dict[str, object]] = {
 }
 
 
-def _apply(target, values: dict) -> None:
+def _apply(target: Any, values: dict) -> None:
     known = {f.name for f in fields(target)}
     for key, value in values.items():
         if key not in known:
@@ -247,7 +252,7 @@ def validate(changes: dict) -> dict:
     return cleaned
 
 
-def still_valid(remembered) -> dict:
+def still_valid(remembered: dict) -> dict:
     """The remembered changes this version knows and allows. One it does not, from another version or written by
     hand, is left out by itself: it used to take every other one with it."""
     kept: dict = {}
@@ -370,9 +375,10 @@ def settings_copy_path() -> Path:
 def _parsed(path: Path) -> dict:
     """The settings in a file. Raises FileNotFoundError, another OSError when it cannot be read, ValueError when
     what is in it is not settings."""
+    found: Any = None
     for left in range(BUSY_TRIES - 1, -1, -1):
         try:
-            found = json.loads(path.read_text(encoding="utf-8"))
+            found = read_json(path.read_text(encoding="utf-8"))
             break
         except FileNotFoundError:
             raise
@@ -471,13 +477,26 @@ def env_value(name: str) -> str | None:
     value = os.environ.get(name)
     if value and value.strip():
         return value.strip()
-    env_file = PROJECT_DIR / ".env"
-    if env_file.exists():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            key, _, value = line.partition("=")
-            if key.strip() == name and value.strip():
-                return value.strip().strip('"').strip("'")
+    for line in _env_text(PROJECT_DIR / ".env").splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == name and value.strip():
+            return value.strip().strip('"').strip("'")
     return None
+
+
+def _env_text(path: Path) -> str:
+    """What is in the .env file: nothing without one. Bytes that are no text are passed over, and the lines around them
+    kept. Raises OSError when it cannot be read, tried for as long as the settings are."""
+    for left in range(BUSY_TRIES - 1, -1, -1):
+        try:
+            return path.read_text(encoding="utf-8-sig", errors="replace")
+        except FileNotFoundError:
+            break
+        except OSError:  # held by another program for a moment
+            if not left:
+                raise
+            time.sleep(BUSY_WAIT_S)
+    return ""
 
 
 def openrouter_key() -> str | None:

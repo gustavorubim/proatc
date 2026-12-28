@@ -4,8 +4,9 @@ Read [docs/testing.md](docs/testing.md) before changing anything. It says how ev
 
 The essentials:
 
-- **Before a pull request:** `uvx ruff@0.17.5 format --check . && uvx ruff@0.17.5 check .`, `uv run pytest -q`, `npm run check`. Packaging changes also need `npm run pack:dir && npm run smoke`.
+- **Before a pull request:** `uvx ruff@0.17.5 format --check . && uvx ruff@0.17.5 check . && uvx mypy@1.18.2`, `uv run pytest -q`, `npm run check`. Packaging changes also need `npm run pack:dir && npm run smoke`.
 - **A change to what a controller says** will fail a golden flight (`tests/golden/`). Read the diff, regenerate with `PROATC_UPDATE_GOLDEN=1`, read the new transcript, commit it.
+- **A fault that got through** gets a regression test, and then the question which guardrail should have found its kind (docs/testing.md, "Guardrails"): a type, a lint rule, a code rule, a rule for every reply. Do not silence a guardrail without a reason on the line.
 - **A bug from a real flight** comes with a saved log: `uv run proatc replay <log>.json` shows the answers the engine gives now.
 - **Every run of the app writes a journal** to `logs/journal/` in its data folder (Windows: `%APPDATA%\Pro ATC\engine`): events, plus a trace of position and station every twenty seconds. Read it before guessing at a reported fault; `proatc replay` takes it too.
 - **A reported flight: run `uv run proatc health` on its journal first.** It lists silent frequencies, dead-end replies, lost hand-offs and stations that changed mid-conversation, with times, before you read a line.

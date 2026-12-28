@@ -401,3 +401,25 @@ def test_a_hold_gives_an_expected_approach_time(tmp_path):
     reply = issue(engine, approach, raw, CALLSIGN, "", found, 10, lambda feet: f"flight level {feet // 100}")
     assert reply.text.endswith("expected approach time one two three zero")
     assert isinstance(engine.flight.arrival.hold, HoldState)
+
+
+def test_a_speed_limit_said_too_late_to_slow_down_for_is_not_held_against_the_pilot(tmp_path, monkeypatch):
+    """Before: a limit first said a few miles before the waypoint was reported as missed at the waypoint."""
+
+    monkeypatch.setattr(ifr, "APPROACH_HANDOFF_NM", 30.0)  # the centre keeps the flight as far as Eslow
+
+    def at_eslow(folder, first_said):
+        engine, centre = on_the_arrival(folder, 12000)
+        engine.flight.descent_given, said = True, []
+        for lon in (first_said, first_said, 6.42):  # the descent, the limit, and Eslow at 300 knots
+            reply = engine.tick(centre, None, {**at(51.0, lon, feet=12000, heading=270), "ias_kt": 300.0})
+            engine.flight.pending = None
+            said.append(reply.text if reply else "")
+        assert said[1] == f"{CALLSIGN}, cross Eslow at two five zero knots or less"
+        return said[-1]
+
+    (tmp_path / "early").mkdir()
+    (tmp_path / "late").mkdir()
+    in_time = at_eslow(tmp_path / "early", 6.75)  # thirteen miles before it
+    assert in_time == f"{CALLSIGN}, speed restriction two five zero knots at Eslow, reduce speed"
+    assert at_eslow(tmp_path / "late", 6.55) == ""  # under six miles before it

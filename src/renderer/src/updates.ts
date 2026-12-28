@@ -12,33 +12,34 @@ export interface UpdateView {
 
 export function updateView(update: UpdateState, version: string): UpdateView {
   const current = version ? `v${version}` : 'Pro ATC'
+  const next = update.version ? `v${update.version}` : 'the new version'
   switch (update.state) {
     case 'checking':
       return { label: 'Checking for updates…', tone: 'wait', action: null, hint: current }
     case 'downloading':
       return {
-        label: `Downloading v${update.version}${update.percent ? ` ${update.percent}%` : '…'}`,
+        label: `Downloading ${next}${update.percent ? ` ${update.percent}%` : '…'}`,
         tone: 'wait',
         action: null,
         hint: 'The new version downloads in the background. You can keep flying.'
       }
     case 'ready':
       return {
-        label: `Restart to update to v${update.version}`,
+        label: `Restart to update to ${next}`,
         tone: 'ok',
         action: 'install',
         hint: 'Closes Pro ATC, installs the new version and starts it again. Nothing is installed until you click.'
       }
     case 'available':
       return {
-        label: `Get v${update.version}`,
+        label: `Get ${next}`,
         tone: 'ok',
         action: 'open',
         hint: 'A new version is out. This opens the download page: on this system it is installed by hand.'
       }
     case 'error':
       return { label: 'Update failed, try again', tone: 'bad', action: 'check', hint: update.message ?? '' }
-    default:
+    case 'none':
       return {
         label: current,
         tone: 'quiet',

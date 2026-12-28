@@ -25,9 +25,15 @@ The sim's own aircraft are untouched by all of this: with real traffic off, ever
 from __future__ import annotations
 
 from collections import deque
+from typing import TYPE_CHECKING
 
 from . import traffic
 from .navdata import Airport
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .simstate import SimState
 
 # How long real aircraft may keep the user waiting, by what is waiting. Seconds.
 WAIT_S = {
@@ -63,7 +69,7 @@ ROLE = {
 class Fit:
     """One flight's dealings with the aircraft around it. The engine asks it instead of `traffic` directly."""
 
-    def __init__(self, clock):
+    def __init__(self, clock: Callable) -> None:
         self._clock = clock
         self.reset()
 
@@ -77,7 +83,7 @@ class Fit:
     # ---- what the engine asks -------------------------------------------------
 
     def final(
-        self, raw: dict, airport: Airport, ident: str, reach_nm: float, purpose: str, own_nm: float | None = None,
+        self, raw: SimState, airport: Airport, ident: str, reach_nm: float, purpose: str, own_nm: float | None = None,
         from_nm: float = 0.0,
     ) -> float | None:  # fmt: skip
         """Distance from the threshold of the nearest aircraft on final for this runway that counts for
@@ -93,7 +99,7 @@ class Fit:
             self._note(found[1], purpose)
         return found[0] if found else None
 
-    def stream(self, raw: dict, airport: Airport, ident: str, reach_nm: float) -> int:
+    def stream(self, raw: SimState, airport: Airport, ident: str, reach_nm: float) -> int:
         """How many aircraft are on final for this runway out to `reach_nm`: what an arrival is fitted in behind.
         Real aircraft are counted while they are counted for a downwind leg at all (not after a wait for them ran
         out). Nothing waits on this number, so it starts no wait of its own."""
@@ -102,7 +108,7 @@ class Fit:
             count += len(traffic.final_targets(raw, airport, ident, reach_nm, real=True))
         return count
 
-    def occupied(self, raw: dict, airport: Airport, ident: str, purpose: str, own_nm: float | None = None) -> bool:
+    def occupied(self, raw: SimState, airport: Airport, ident: str, purpose: str, own_nm: float | None = None) -> bool:
         """Whether an aircraft that counts for `purpose` is on this runway."""
         found = traffic.runway_target(raw, airport, ident, real=False)
         key = self._key(purpose, airport, ident)
@@ -114,7 +120,7 @@ class Fit:
             self._note(found, purpose)
         return found is not None
 
-    def advisory(self, raw: dict, seen: dict[int, float], now: float) -> str | None:
+    def advisory(self, raw: SimState, seen: dict[int, float], now: float) -> str | None:
         """A traffic call, if one is due. With real aircraft about, calls are rationed."""
         rationed = bool(raw.get("real_traffic"))
         if rationed:

@@ -41,9 +41,9 @@ describe('engine launcher', () => {
     const engineDir = join('C:\\res', 'engine')
     expect(paths.uv).toBe(join('C:\\res', 'bin', process.platform === 'win32' ? 'uv.exe' : 'uv'))
     const [sync, serve] = engineSteps(paths, 9000)
-    expect(sync.args).toEqual(['sync', '--frozen', '--no-dev', '--no-editable', '--project', engineDir])
-    expect(sync.note).toMatch(/first run/)
-    expect(serve.args).toEqual(['run', '--no-sync', '--project', engineDir, 'proatc', 'serve', '--port', '9000'])
+    expect(sync!.args).toEqual(['sync', '--frozen', '--no-dev', '--no-editable', '--project', engineDir])
+    expect(sync!.note).toMatch(/first run/)
+    expect(serve!.args).toEqual(['run', '--no-sync', '--project', engineDir, 'proatc', 'serve', '--port', '9000'])
     expect(engineEnv(paths, 't', {})).toMatchObject({
       PROATC_HOME: join('C:\\data', 'engine'),
       UV_PROJECT_ENVIRONMENT: join('C:\\data', 'engine-venv')
@@ -52,7 +52,7 @@ describe('engine launcher', () => {
 
   it('can leave out the GPU libraries', () => {
     const [sync] = engineSteps(enginePaths('', 'C:\\res', 'C:\\data', true), 9000, true)
-    expect(sync.args.slice(-4)).toEqual([
+    expect(sync!.args.slice(-4)).toEqual([
       '--no-install-package',
       'nvidia-cublas-cu12',
       '--no-install-package',
@@ -77,7 +77,7 @@ describe('ending the engine', () => {
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'inherit']
     })
-    await new Promise((resolve) => child.stdout?.once('data', resolve))
+    await new Promise((resolve) => child.stdout.once('data', resolve))
     return child
   }
   const gone = (child: ChildProcess): Promise<unknown> =>

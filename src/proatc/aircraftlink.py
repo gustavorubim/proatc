@@ -22,6 +22,11 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from typing import Any
 
 # ---- the X-Plane script -------------------------------------------------------------------------------------------
 
@@ -56,6 +61,7 @@ def install_script(root: Path | None) -> None:
     if status == "no_xppython3":
         raise ValueError("The Zibo's datalink needs the free XPPython3 plugin in X-Plane. Install it, then try again.")
     folder = _scripts(root)
+    assert folder is not None, "X-Plane was found (above)"
     folder.mkdir(exist_ok=True)
     shutil.copyfile(SCRIPT, folder / SCRIPT.name)
     if (folder / BRIDGE).exists():
@@ -107,7 +113,8 @@ def with_redirect(hosts: bytes) -> bytes:
 
 def redirect_status() -> str:
     """'on', 'off', or 'unavailable' where Pro ATC cannot do it."""
-    if sys.platform != "win32":
+    system: str = sys.platform
+    if system != "win32":
         return "unavailable"
     try:
         return "on" if redirected(hosts_path().read_bytes()) else "off"
@@ -130,8 +137,16 @@ class _Certificate(ctypes.Structure):
     ]  # fmt: skip
 
 
-def _crypt32():
-    lib = ctypes.WinDLL("crypt32", use_last_error=True)
+def _library(name: str) -> Any:
+    return ctypes.WinDLL(name, use_last_error=True)  # type: ignore[attr-defined]  # Windows only
+
+
+def _last_error() -> int:
+    return ctypes.get_last_error()  # type: ignore[attr-defined]  # Windows only
+
+
+def _crypt32() -> Any:
+    lib = _library("crypt32")
     found = ctypes.POINTER(_Certificate)
     lib.CertOpenStore.restype = ctypes.c_void_p
     lib.CertOpenStore.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p]
@@ -152,20 +167,20 @@ def _crypt32():
 class _Store:
     """One of Windows' certificate stores, open for as long as `with` lasts."""
 
-    def __init__(self, name: str, location: int, write: bool):
+    def __init__(self, name: str, location: int, write: bool) -> None:
         self.lib = _crypt32()
         flags = location | (0 if write else _READ_ONLY | _OPEN_EXISTING)
         self.handle = self.lib.CertOpenStore(_SYSTEM_STORE, 0, None, flags, name)
         if not self.handle:
-            raise OSError(ctypes.get_last_error(), f"The certificate store {name} could not be opened.")
+            raise OSError(_last_error(), f"The certificate store {name} could not be opened.")
 
-    def __enter__(self):
+    def __enter__(self) -> _Store:
         return self
 
-    def __exit__(self, *_) -> None:
+    def __exit__(self, *_: Any) -> None:
         self.lib.CertCloseStore(self.handle, 0)
 
-    def each(self):
+    def each(self) -> Iterator:
         """(DER, the subject's name, the issuer's name, the certificate) for each certificate in the store."""
         found, buffer = None, ctypes.create_unicode_buffer(512)
         while found := self.lib.CertEnumCertificatesInStore(self.handle, found):
@@ -192,7 +207,7 @@ def distrust(store: str = "ROOT", location: int = LOCAL_MACHINE) -> int:
                 for _, subject, issuer, found in opened.each() if subject == issuer == AUTHORITY]  # fmt: skip
         for found in mine:
             if not opened.lib.CertDeleteCertificateFromStore(found):  # this also lets go of `found`
-                raise OSError(ctypes.get_last_error(), "A certificate could not be taken out of the store.")
+                raise OSError(_last_error(), "A certificate could not be taken out of the store.")
         return len(mine)
 
 
@@ -202,7 +217,7 @@ def trust(authority: bytes, store: str = "ROOT", location: int = LOCAL_MACHINE) 
     with _Store(store, location, write=True) as opened:
         if not opened.lib.CertAddEncodedCertificateToStore(opened.handle, _ENCODING, authority, len(authority),
                                                            _REPLACE, None):  # fmt: skip
-            raise OSError(ctypes.get_last_error(), "The certificate could not be added to the store.")
+            raise OSError(_last_error(), "The certificate could not be added to the store.")
 
 
 # ---- an administrator's rights ------------------------------------------------------------------------------------
@@ -228,7 +243,8 @@ class _Execute(ctypes.Structure):
 def ask_for_redirect(on: bool, authority: bytes = b"") -> None:
     """Change the hosts file, and the certificate Windows trusts, through Windows' own question for an administrator's
     permission. Waits for the answer; raises ValueError with the reason if nothing was changed."""
-    if sys.platform != "win32":
+    system: str = sys.platform
+    if system != "win32":
         raise ValueError("The ToLiss datalink can only be led to Pro ATC on Windows.")
     if on:
         with_redirect(hosts_path().read_bytes())  # refused now, with its reason, if it cannot be done
@@ -238,7 +254,7 @@ def ask_for_redirect(on: bool, authority: bytes = b"") -> None:
     words += ["on", base64.b64encode(authority).decode()] if on else ["off"]
     ask = _Execute(verb="runas", file=sys.executable, words=subprocess.list2cmdline(words), show=0)
     ask.size, ask.mask = ctypes.sizeof(ask), 0x40 | 0x100  # keep the process, so that its answer can be read
-    shell, kernel = ctypes.WinDLL("shell32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    shell, kernel = _library("shell32"), _library("kernel32")
     kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
     kernel.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
     kernel.CloseHandle.argtypes = [ctypes.c_void_p]
@@ -284,7 +300,7 @@ def main(words: list[str]) -> int:
         return 4
     try:
         if changed != before:
-            path.write_bytes(changed)
+            path.write_bytes(changed)  # allowed(write): the system's own file keeps its owner and its rights
     except OSError:
         return 5
     return 0
@@ -293,7 +309,7 @@ def main(words: list[str]) -> int:
 class SecureWatch:
     """Notices an aircraft that asks over a secure connection, which Pro ATC cannot answer, so that it can be said."""
 
-    def __init__(self, noticed, address: str = ADDRESS, port: int = SECURE_PORT):
+    def __init__(self, noticed: Callable, address: str = ADDRESS, port: int = SECURE_PORT) -> None:
         self.noticed = noticed
         self.socket = socket.create_server((address, port))
         self.socket.settimeout(0.5)  # closing it does not wake a waiting thread on every system

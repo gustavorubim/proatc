@@ -289,3 +289,16 @@ def test_every_voice_comes_out_as_loud_as_the_others():
     spike[100] = 1.0  # a click far above the speech: brought below clipping instead
     assert np.max(np.abs(tts.level(spike))) <= 0.95 + 1e-6
     assert not tts.level(pause).any() and tts.level(np.zeros(10, dtype=np.float32)).size == 10
+
+
+def test_a_quiet_voice_is_brought_up_to_the_loudness_of_the_others():
+    """Before: some controllers were up to ten decibels quieter than others."""
+
+    class Quiet(Backend):
+        def pieces(self, text, voice, speed):
+            for piece in super().pieces(text, voice, speed):
+                yield piece * 0.1
+
+    usual, _ = TextToSpeech(Tts(), Backend()).speak("cleared to land")
+    quiet, _ = TextToSpeech(Tts(), Quiet()).speak("cleared to land")
+    assert np.abs(quiet).max() == pytest.approx(np.abs(usual).max(), rel=0.01)

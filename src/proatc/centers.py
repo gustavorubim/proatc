@@ -16,10 +16,16 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 
 from . import cache as cached
 from .config import PROJECT_DIR
-from .navdata import FREQ_TOLERANCE_KHZ, wrap_lon
+from .navdata import FREQ_TOLERANCE_KHZ, Airport, Station, wrap_lon
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from typing_extensions import TypeIs
 
 ATC_FILES = (
     "Custom Data/1200 atc data/Earth nav data/atc.dat",
@@ -52,6 +58,7 @@ class Polygon:
         previous = self.points[-1]
         for point in self.points:
             (lat1, lon1), (lat2, lon2) = previous, point
+            # allowed(longitude): both of one area, `wraps` or not
             if (lon1 > lon) != (lon2 > lon) and lat < (lat2 - lat1) * (lon - lon1) / (lon2 - lon1) + lat1:
                 inside = not inside
             previous = point
@@ -110,15 +117,9 @@ class Center:
 
 
 @dataclass
-class CenterStation:
-    """A centre on a frequency, shaped like navdata.Station where the two are used alike."""
-
+class _OfACentre:
     center: Center
     khz: int
-    kind: str = "center"
-    airport = None
-    label: str = ""
-    distance_nm: float = 0.0
 
     @property
     def callsign(self) -> str:
@@ -129,7 +130,48 @@ class CenterStation:
         return f"CTR:{self.center.facility}:{self.center.name}"
 
 
-def parse_atc(lines) -> list[Center]:
+@dataclass
+class CenterStation(_OfACentre):
+    """A centre on a frequency, shaped like navdata.Station where the two are used alike. It has no airport."""
+
+    kind: Literal["center"] = "center"
+    airport: None = None
+    label: str = ""
+    distance_nm: float = 0.0
+
+
+@dataclass
+class CentreApproach(_OfACentre):
+    """A centre that works the approach to an airport itself, where nobody else does (notower.working)."""
+
+    airport: Airport
+    kind: Literal["approach"] = "approach"
+    label: str = ""
+    distance_nm: float = 0.0
+
+    @property
+    def place(self) -> str:
+        """The place it works, as an airport's own controller has it (navdata.Station.place)."""
+        return self.airport.spoken_name
+
+
+# Whoever works an airport: one of its controllers, or a centre in the place of its approach controller.
+type AirportStation = Station | CentreApproach
+# Whoever is on a frequency. `is_centre` tells the two apart.
+type AnyStation = AirportStation | CenterStation
+
+
+def is_centre(station: AnyStation) -> TypeIs[CenterStation]:
+    """A centre has no airport; whoever is not one has."""
+    return station.kind == "center"
+
+
+def oceanic(station: AnyStation) -> bool:
+    """An oceanic control area: no radar."""
+    return is_centre(station) and station.center.oceanic
+
+
+def parse_atc(lines: Iterable[str]) -> list[Center]:
     centers: list[Center] = []
     current: Center | None = None
     role = ""
@@ -183,7 +225,7 @@ def parse_atc(lines) -> list[Center]:
 
 
 class CenterIndex:
-    def __init__(self, centers: list[Center]):
+    def __init__(self, centers: list[Center]) -> None:
         self.centers = centers
         self._working: dict[int, list[Center]] = {}  # frequency -> the centres that work it: asked every second
 
@@ -195,9 +237,9 @@ class CenterIndex:
             return cls([])
         stat = path.stat()
         stamp = f"{path}:{stat.st_size}:{int(stat.st_mtime)}"
-        centers = cached.load(cache, stamp, Center, Polygon)
-        if centers is not None:
-            return cls(centers)
+        kept: list[Center] | None = cached.load(cache, stamp, Center, Polygon)
+        if kept is not None:
+            return cls(kept)
         centers = parse_atc(path.read_text(encoding="utf-8", errors="ignore").splitlines())
         cached.save(cache, stamp, centers)
         return cls(centers)

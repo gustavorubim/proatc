@@ -23,11 +23,17 @@ import statistics
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import health
 from . import phraseology as say
-from .health import _active_clock, _airborne, _clock, _duration, _finding, _paused, _position, _station, _where
+from .health import _active_clock, _airborne, _clock, _duration, _finding, _paused, _position, _station, _where, usable
 from .navdata import distance_nm
+from .outside import read_json
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
 
 FAR_TOWER_FT = 6000  # above the ground: no tower takes an arrival this high
 FAR_TOWER_NM, FAR_AND_HIGH_FT = 15, 4500  # nor this far from the destination while still this high
@@ -102,14 +108,9 @@ For the maintainers: `proatc journals keep flight.jsonl` makes this flight a reg
 """
 
 
-def _records(records) -> list[dict]:
-    found = [r for r in records if isinstance(r, dict) and isinstance(r.get("t"), int | float)]
-    return sorted(found, key=lambda r: r["t"])
-
-
-def review(records, locate=None) -> list[dict]:
+def review(records: list, locate: Callable | None = None) -> list[dict]:
     """Everything worth a look in a flight: the health report's findings and this module's, in time order."""
-    records = _records(records)
+    records = usable(records)
     clock = _active_clock(records)
     findings = (
         health.check(records, locate)
@@ -136,7 +137,7 @@ def _agl(record: dict) -> float | None:
     return float(feet) if isinstance(feet, int | float) else None
 
 
-def far_tower(records: list[dict], locate=None) -> list[dict]:
+def far_tower(records: list[dict], locate: Callable | None = None) -> list[dict]:
     """Handed to a tower while still thousands of feet up: the approach let the flight go long before the airport."""
     destination = health._destination(records, locate)
     findings = []
@@ -161,7 +162,7 @@ def far_tower(records: list[dict], locate=None) -> list[dict]:
 def quiet_approach(records: list[dict], clock: dict) -> list[dict]:
     """Airborne on approach's or the tower's frequency with nothing said, by the pilot or the controller, for
     minutes. In the cruise that is an ordinary sector; near the airport someone has been forgotten."""
-    findings = []
+    findings: list[dict] = []
     last: dict | None = None  # the last thing said on the radio
     for record in records:
         kind = record.get("type")
@@ -260,9 +261,9 @@ def odd_names(records: list[dict]) -> list[dict]:
         for name in (record.get("station"), _station(record)):
             if not isinstance(name, str) or not name:
                 continue
-            wrong = ABBREVIATION.search(name) or TWO_ROLES.search(name)
-            if wrong:
-                first, names = found.setdefault(wrong.group(0), (record, []))
+            match = ABBREVIATION.search(name) or TWO_ROLES.search(name)
+            if match:
+                first, names = found.setdefault(match.group(0), (record, []))
                 if name not in names:
                     names.append(name)
     findings = []
@@ -436,8 +437,11 @@ def flights(folder: Path, most: int = 12) -> list[dict]:
             for line in head.splitlines():
                 if '"plan"' in line:
                     try:
-                        plan = json.loads(line).get("plan") or {}
+                        event = read_json(line)
                     except ValueError:
+                        continue
+                    plan = event.get("plan") if isinstance(event, dict) else None
+                    if not isinstance(plan, dict):
                         continue
                     if plan.get("origin") or plan.get("destination"):
                         origin, destination = str(plan.get("origin") or ""), str(plan.get("destination") or "")
@@ -450,10 +454,10 @@ def flights(folder: Path, most: int = 12) -> list[dict]:
 # ---- the flight, in a line ----------------------------------------------------------------
 
 
-def summary(records) -> dict:
+def summary(records: list) -> dict:
     """When the flight was, from where to where, and how long: what tells one flight from another."""
-    records = _records(records)
-    plans = [r.get("plan") for r in records if r.get("type") == "plan" and r.get("plan")]
+    records = usable(records)
+    plans = [r["plan"] for r in records if r.get("type") == "plan" and r.get("plan")]
     plan = plans[-1] if plans else {}
     flown = [r for r in records if _airborne(r)]
     calls = [r for r in records if r.get("type") == "pilot"]
@@ -468,7 +472,7 @@ def summary(records) -> dict:
     }
 
 
-def response(records) -> dict | None:
+def response(records: list) -> dict | None:
     """How long the pilot waited for an answer, from letting go of the key to the controller's first word. The
     clicked calls are counted only when none was spoken: they need no listening."""
     kept = [r for r in records if r.get("type") == "response" and isinstance(r.get("seconds"), int | float)]
@@ -533,7 +537,7 @@ def as_text(findings: list[dict], about: dict | None = None) -> str:
 # ---- an anonymous copy to share -----------------------------------------------------------
 
 
-def _without_traffic(value):
+def _without_traffic(value: Any) -> Any:
     """A journal entry without the real aircraft kept with it."""
     if isinstance(value, dict):
         return {key: _without_traffic(inner) for key, inner in value.items() if key != "real_traffic"}
@@ -559,7 +563,7 @@ def anonymous(events: list, hidden: list[str]) -> list[str]:
 
     parts = Partial(names)
 
-    def swap(value, partial=None):
+    def swap(value: Any, partial: Partial | None = None) -> Any:
         if isinstance(value, dict):
             partial = parts if value.get("type") in OWN_WORDS else None if "type" in value else partial
             return {key: swap(inner, partial) for key, inner in value.items()}
@@ -576,7 +580,7 @@ def anonymous(events: list, hidden: list[str]) -> list[str]:
     return [scrub(json.dumps(swap(event), ensure_ascii=False), hidden) for event in events if isinstance(event, dict)]
 
 
-def share(journal: Path, folder: Path, hidden: list[str], locate=None, now: datetime | None = None) -> Path:
+def share(journal: Path, folder: Path, hidden: list[str], locate: Callable | None = None, now: datetime | None = None) -> Path:
     """Write the anonymous copy of this journal, with its review, to a zip in `folder`. Returns the zip's path."""
     from .config import private, private_folder
     from .replay import load

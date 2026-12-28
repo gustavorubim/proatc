@@ -17,10 +17,16 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import cache as cached
 from .config import PROJECT_DIR
 from .navdata import distance_nm
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+    from .navfix import NavFix
 
 FOLDERS = ("Custom Data", "Resources/default data")
 CACHE = PROJECT_DIR / "data" / "airways-v1.pickle"
@@ -52,14 +58,14 @@ class Airways:
         if end not in came_from:
             return None
         path = []
-        here: str | None = end
-        while here is not None and here != start:
-            path.append(here)
-            here = came_from[here]
+        back: str | None = end
+        while back is not None and back != start:
+            path.append(back)
+            back = came_from[back]
         return list(reversed(path))
 
 
-def parse_airways(lines) -> Airways:
+def parse_airways(lines: Iterable[str]) -> Airways:
     found = Airways()
     for line in lines:
         try:
@@ -105,7 +111,9 @@ def spoken_coordinate(name: str) -> str | None:
     return f"{lat} {words[match.group(3)]} {lon} {words[match.group(6)]}"
 
 
-def expand(route: list[str], airways: Airways | None, navfix, start: tuple[float, float]) -> list[tuple[str, float, float]]:
+def expand(
+    route: list[str], airways: Airways | None, navfix: NavFix | None, start: tuple[float, float]
+) -> list[tuple[str, float, float]]:
     """A filed route as every waypoint it passes, with positions, in order.
 
     Tokens that are not waypoints or airways (DCT, SID and STAR names, speed and level groups) are
@@ -147,7 +155,9 @@ def next_ahead(points: list[tuple[str, float, float]], lat: float, lon: float) -
     return found[0] if found else None
 
 
-def next_point(points: list[tuple], lat: float, lon: float) -> tuple | None:
+def next_point[Name: str | None](
+    points: Sequence[tuple[Name, float, float]], lat: float, lon: float
+) -> tuple[Name, float, float] | None:
     """The route's next waypoint in front of the aircraft, as (name, lat, lon)."""
     if not points:
         return None
@@ -156,8 +166,8 @@ def next_point(points: list[tuple], lat: float, lon: float) -> tuple | None:
         leg = distance_nm(points[nearest][1], points[nearest][2], points[nearest + 1][1], points[nearest + 1][2])
         # Closer to the next waypoint than the nearest one is: the nearest is behind.
         if distance_nm(lat, lon, points[nearest + 1][1], points[nearest + 1][2]) < leg:
-            return tuple(points[nearest + 1])
-    return tuple(points[nearest])
+            return points[nearest + 1]
+    return points[nearest]
 
 
 def open_airways(xplane_root: Path | None, cache: Path = CACHE) -> Airways:
@@ -167,9 +177,9 @@ def open_airways(xplane_root: Path | None, cache: Path = CACHE) -> Airways:
     if path is None:
         return Airways()
     stamp = f"{path}:{path.stat().st_size}:{int(path.stat().st_mtime)}"
-    data = cached.load(cache, stamp, Airways)
-    if data is not None:
-        return data
+    kept: Airways | None = cached.load(cache, stamp, Airways)
+    if kept is not None:
+        return kept
     with open(path, encoding="utf-8", errors="ignore") as handle:
         data = parse_airways(handle)
     cached.save(cache, stamp, data)

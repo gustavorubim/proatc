@@ -13,10 +13,14 @@ from __future__ import annotations
 
 import json
 import re
+from typing import TYPE_CHECKING
 
 from . import heard
 from .builtin import AIR_SLOT, GROUND_SLOT
 from .intents import INTENTS, Intent, _clean, in_words
+
+if TYPE_CHECKING:
+    from .llm import Controller
 
 # The kinds of call, with words each is said in. Where: "g" on the ground, "a" in the air; "v": under visual flight rules.
 EXAMPLES = {
@@ -152,7 +156,7 @@ class SmallParser:
 
     small = True
 
-    def __init__(self, controller):
+    def __init__(self, controller: Controller) -> None:
         self.controller = controller
 
     def warm(self) -> None:
@@ -167,7 +171,7 @@ class SmallParser:
         return right, len(QUICK_TEST)
 
     def parse(self, transcript: str, last_instruction: str = "", known: list[str] | None = None, situation: str = "",
-              on_ground: bool | None = None, offers=(), callsign: str = "", station: str = "", question: str = "",
+              on_ground: bool | None = None, offers: list | tuple=(), callsign: str = "", station: str = "", question: str = "",
               waiting: bool = False) -> Intent:  # fmt: skip
         words = heard.addressed(transcript, callsign, station)
         allowed = [kind for kind in kinds(on_ground) if possible(kind, transcript, last_instruction, words)]
@@ -197,7 +201,7 @@ class SmallParser:
         return self._filled(chosen(text, allowed), transcript, last_instruction, known, callsign, station)
 
     @staticmethod
-    def _filled(kind, transcript, last_instruction, known, callsign, station) -> Intent:
+    def _filled(kind: str, transcript: str, last_instruction: str, known: list | None, callsign: str, station: str) -> Intent:
         data = heard.with_values(kind, transcript, last_instruction, known, callsign, station)
         return in_words(_clean(json.loads(json.dumps(data))), transcript)
 

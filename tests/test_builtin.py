@@ -22,11 +22,13 @@ from proatc.builtin import MODELS, Builtin, BuiltinError, Cancelled, Download, f
 from proatc.config import Config
 from proatc.voice_loop import Session
 
+from .whole_app import PATIENCE_S
+
 FILE = bytes(range(256)) * 9000  # 2.3 MB: more than two pieces
 SUM = hashlib.sha256(FILE).hexdigest()
 
 
-def until(what, seconds=15.0):
+def until(what, seconds=PATIENCE_S):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if what():
@@ -225,7 +227,7 @@ def test_the_server_ends_with_an_engine_that_crashes(tmp_path, ends):
     ran = subprocess.run([sys.executable, "-c", textwrap.dedent(script), str(tmp_path / "language")], capture_output=True, text=True,
                          timeout=60, cwd=root, env={**os.environ, "PYTHONPATH": path})  # fmt: skip
     pid = int(ran.stdout.split()[0])
-    assert until(lambda: not alive(pid), 10)
+    assert until(lambda: not alive(pid))
 
 
 def test_a_model_is_removed_and_the_server_with_the_last_one(models):
@@ -321,3 +323,15 @@ def test_another_device_can_not_download_or_remove_a_model():
     from proatc.server import PRIVATE_STATE, REMOTE_COMMANDS, SLOW_COMMANDS
 
     assert "builtin" not in REMOTE_COMMANDS and {"builtin", "model_test"} <= set(PRIVATE_STATE) and "builtin" in SLOW_COMMANDS
+
+
+def test_a_language_model_whose_program_was_taken_away_is_said_to_have_failed(models, monkeypatch):
+    """Before: with the program gone (an antivirus program takes it) the app said for ever that the model was starting."""
+    told = []
+    models.tell = lambda kind, text: told.append(text)
+    models.use(MODELS[0].key)
+    assert until(lambda: models.state == "ready")
+    monkeypatch.setattr(Builtin, "_server", lambda self: None)
+    models._process.kill()
+    assert until(lambda: models.state == "failed"), models.state
+    assert "could not be started" in models.status()["note"] and models.address() is None

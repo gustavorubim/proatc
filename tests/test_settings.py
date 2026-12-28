@@ -92,3 +92,15 @@ def test_one_setting_this_version_does_not_know_does_not_take_the_others_with_it
     loaded = config.load_config()
     assert (loaded.ptt.key, loaded.atc.holding, loaded.tts.engine) == ("f13", "never", "kokoro")
     assert loaded.tts.speed == config.Config().tts.speed
+
+
+def test_the_key_and_the_settings_are_closed_to_other_users_before_anything_is_in_them(folder, monkeypatch):
+    """Before: on macOS and Linux every user of the computer could read the key. Windows has no such permissions, so this
+    looks at what is asked for, not at what the disk then says."""
+    closed: list[tuple[str, int]] = []
+    monkeypatch.setattr(config, "private", lambda path: closed.append((path.name, path.stat().st_size)))
+    monkeypatch.setattr(server, "PROJECT_DIR", folder)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    server.save_key("new")
+    config.save_settings({"callsign": "N512SR"})
+    assert {(".env.new", 0), ("settings.json.new", 0)} <= set(closed)

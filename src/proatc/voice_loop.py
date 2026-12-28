@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import queue
 import re
 import threading
@@ -19,6 +20,7 @@ import time
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -62,7 +64,7 @@ from .navfix import open_navfix
 from .phraseology import filed_callsign
 from .procedures import NavaidNames, route_fixes
 from .ptt import PushToTalk
-from .radio import AtisBroadcaster, SecondRadio, SimClock, briefing, current_station, observe, station_voice, transmit
+from .radio import AtisBroadcaster, SecondRadio, SimClock, briefing, current_station, is_atis, observe, station_voice, transmit
 from .radiopower import RadioPower
 from .replay import load as load_log
 from .replay import snapshot
@@ -72,6 +74,18 @@ from .stt import SpeechToText
 from .stt import fetch as fetch_speech_model
 from .tts import TextToSpeech, download_models, models_present
 from .xpbridge import SimUnavailable, XPBridge, describe, magnetic_variation, same_channel, transmit_radio, tuned_khz
+
+if TYPE_CHECKING:
+    from typing import Any, Literal
+
+    from .atis import Issue
+    from .centers import AnyStation
+    from .config import Audio
+    from .engine import Reply
+    from .flightplan import FlightPlan
+    from .mapdata import MapData
+    from .routemap import RouteMap
+    from .simstate import SimState
 
 log = logging.getLogger(__name__)
 NO_MODEL = "Without a language model only standard calls and exact readbacks are understood. The calls to click work."
@@ -125,9 +139,9 @@ def audio_options() -> dict:
     }
 
 
-def named_devices(audio) -> dict:
+def named_devices(audio: Audio) -> dict:
     """The names of the devices a settings file from before 0.51 has by number, as the system numbers them now."""
-    names = {}
+    names: dict[str, str | None] = {}
     for kind in ("input", "output"):
         number = getattr(audio, f"{kind}_device")
         if number is None or getattr(audio, f"{kind}_name"):
@@ -148,13 +162,14 @@ class Keyed:
     recording: bool = False  # the microphone started
     audio: np.ndarray | None = None  # what it heard, once the key was let go
     ended: threading.Event = field(default_factory=threading.Event)
+    ended_khz: int | None = None  # the frequency it was ended on
     ended_at: float = 0.0  # when the pilot stopped talking: the wait for the answer counts from here
 
 
 class Session:
     """Owns the models, the sim connection and the rules engine for one run of the app."""
 
-    def __init__(self, config: Config, emit: Emit = console, clock: Clock = REAL):
+    def __init__(self, config: Config, emit: Emit = console, clock: Clock = REAL) -> None:
         self.config, self._sink = config, emit
         self.clock = clock  # every wait and sleep of the radio goes through it (tests/sim.py runs it simulated)
         self.log = FlightLog()
@@ -162,7 +177,8 @@ class Session:
         self.jobs: queue.Queue = queue.Queue()
         self.busy = threading.Event()
         self.ready = False
-        self.controller = self.parser = None
+        self.controller: Controller | None = None
+        self.parser: SmallParser | IntentParser | None = None
         self.builtin = Builtin(changed=self._builtin_changed, tell=lambda kind, text: self.emit({"type": kind, "text": text}))
         self._histories: dict[str, list[dict]] = {}  # what was said with each station, for the language model
         self._builtin_seen: tuple[str, str] | None = None  # its address, as last connected to
@@ -172,7 +188,7 @@ class Session:
         self._folder_given = threading.Event()
         self.options: dict = {"inputs": [], "outputs": [], "voices": [], "joysticks": []}
         self.capturing = False
-        self.joystick = None
+        self.joystick: JoystickButtons | None = None
         # Radio calls on keys and buttons. Everything it is given is looked up when it is needed: most comes later.
         self.hotkeys = Hotkeys(
             act=self._hotkey,
@@ -184,13 +200,15 @@ class Session:
         )
         self.hotkeys.on_change = self._recording
         self.hotkeys.use(config.hotkeys.keys)
-        self._traced, self._traced_plan = None, False  # the plan is noted the first time, even when there is none
+        self._traced: tuple | None = None
+        self._traced_plan: dict | bool | None = False  # the plan is noted the first time, even when there is none
         self._last_atc: tuple[str, str] | None = None
         self._read_back: tuple | None = None  # (instruction, reminded) the copilot has already read back
         self._followed: tuple | None = None  # (frequency, hand-off number) the copilot has already tuned
+        self._asked_of: dict[str, object] = {}  # radio -> the last frequency asked of it: an earlier one is not waited for
         self._speaking: Keyed | None = None  # the call being made: the key is down
         self.computer: list[dict] = []  # what could be checked about this computer (system_check.py)
-        self.navdata = None  # the navigation data the sim loads and its AIRAC cycle (airac.py)
+        self.navdata: airac.NavData | None = None  # the navigation data the sim loads and its AIRAC cycle (airac.py)
         self._plan_warning: tuple = (None, "")  # the plan last checked against it, and what there was to say
         self._checking = False  # a sound check is queued or running
         self._answers: queue.Queue = queue.Queue()  # the person's answers to the sound check's questions
@@ -203,6 +221,9 @@ class Session:
         self._missed: tuple | None = None  # a readback of the copilot's that nobody heard, tried once more
         self.real_traffic: realtraffic.RealTraffic | None = None  # the real aircraft around, while switched on
         self.datalink: DatalinkService | None = None  # CPDLC; answers only while it is switched on
+        self._traffic_airports: tuple | None = None  # what the traffic map drew last (server._airports_around)
+        self.map_data: MapData | None = None  # the ground under that map (server.map_data)
+        self.route_map: RouteMap | None = None  # the plan on it (server.route_map)
         self._traced_runways: dict = {}  # the runways real aircraft were seen using, as last written to the journal
 
     # ---- events -------------------------------------------------------------
@@ -218,6 +239,9 @@ class Session:
             return
         if event.get("type") == "atc":
             self._last_atc = (event["station"], event["text"])
+        elif event.get("type") == "info" and event.get("text") == NEW_FLIGHT:
+            self._last_atc = None  # nothing said on the flight before is explained, or told to the model
+            self._histories.clear()
         try:
             self.log.record(event, self._context() if event.get("type") in WITH_CONTEXT else None)
         except Exception:
@@ -269,9 +293,9 @@ class Session:
         if self.real_traffic is not None:
             # The aircraft themselves are left out of a trace; what the feed was doing is kept. Counted from the sim's
             # whole picture: what the log keeps with a call (`replay.snapshot`) is only the aircraft near enough to matter.
-            seen = self.bridge.snapshot().get("real_traffic")
-            context["traffic"] = realtraffic.journal_note(self.real_traffic.status(), seen)
-            broadcaster = getattr(self, "broadcaster", None)
+            around = self.bridge.snapshot().get("real_traffic")
+            context["traffic"] = realtraffic.journal_note(self.real_traffic.status(), around)
+            broadcaster = getattr(self, "broadcaster", None)  # allowed(own attribute): none before load()
             if broadcaster is not None and self.config.atc.chatter != "off":
                 # Chatter is not written to the journal. What the real aircraft's calls were doing is: a frequency
                 # that stayed silent with real-world traffic on could not be explained from a flight's record.
@@ -308,7 +332,7 @@ class Session:
 
     # ---- start-up -----------------------------------------------------------
 
-    def _open_airports(self, startup: Startup):
+    def _open_airports(self, startup: Startup) -> AirportDB:
         """X-Plane's airports. A sim the installer's record does not lead to is asked for, and the start goes on."""
         asked = False
         while True:
@@ -418,7 +442,7 @@ class Session:
         self.second_radio = SecondRadio(
             self.bridge, second_db, self.tts,
             Player(config.audio.output_device, alongside=True, name=config.audio.output_name), self.book, config, emit,
-            clock=self.clock,
+            clock=self.clock, engine=self.engine,
         )  # fmt: skip
         self.second_radio.start()
         self.ptt = PushToTalk(config.ptt.key, on_down=self._key_down, on_up=self._key_up, hotkeys=self.hotkeys)
@@ -471,7 +495,7 @@ class Session:
         timer.start()
         khz = tuned_khz(self.bridge.snapshot()) if self.ready and self.bridge.connected else None
         call = self._speaking = Keyed(khz, getattr(self.ptt, "presses", None))
-        recorder = getattr(self, "recorder", None)
+        recorder = getattr(self, "recorder", None)  # allowed(own attribute): none before load()
         if recorder is not None:
             try:
                 recorder.start()
@@ -488,7 +512,7 @@ class Session:
         if timer is not None:
             timer.cancel()
         call, self._speaking = self._speaking, None
-        recorder = getattr(self, "recorder", None)
+        recorder = getattr(self, "recorder", None)  # allowed(own attribute): none before load()
         if recorder is not None:
             try:
                 heard = recorder.stop()
@@ -498,6 +522,7 @@ class Session:
                 self.emit({"type": "error", "text": f"Microphone: {error}"})
         self.emit({"type": "tx", "on": False})
         if call is not None:
+            call.ended_khz = tuned_khz(self.bridge.snapshot()) if call.khz is not None and self.bridge.connected else None
             call.ended_at = time.perf_counter()
             call.ended.set()
 
@@ -515,7 +540,7 @@ class Session:
                 self.emit({"type": "error", "text": f"Microphone: {error}"})
                 return False
 
-    def _too_long(self, timer) -> None:
+    def _too_long(self, timer: Any) -> None:
         """A key left down (a window or a device gone, a key the system never let go): the transmission ends."""
         if self._tx_timer is not timer or not self.ptt.pressed.is_set():
             return
@@ -531,6 +556,7 @@ class Session:
 
     def _joysticks_seen(self) -> None:
         """Joysticks were looked for: "This computer" says what was found, or why none can be read."""
+        assert self.joystick is not None, "it is the joystick's own reader that calls this"
         check = system_check.joystick(self.joystick.names, self.joystick.error)
         self.computer = [other for other in self.computer if other["id"] != check["id"]] + [check]
         for note in system_check.startup_notes([check]):
@@ -556,9 +582,9 @@ class Session:
         else:
             self.joystick.cancel_capture()
 
-    def _hotkey(self, action: str, what) -> None:
+    def _hotkey(self, action: str, what: dict | str | None) -> None:
         """Do what a hotkey is mapped to, as its button in the window would."""
-        if action == "tune":
+        if isinstance(what, str):  # "tune", with the frequency
             self.tune(what)
         elif what is None:
             self.ask(action)
@@ -590,7 +616,7 @@ class Session:
             parser = SmallParser(controller) if controller.local else IntentParser(controller)
         self.controller, self.parser = controller, parser
         self.model_test = None
-        if parser is not None and controller.local:
+        if parser is not None and controller is not None and controller.local:
             threading.Thread(target=self._try_model, args=(parser,), name="model-test", daemon=True).start()
 
     def _try_model(self, parser: SmallParser) -> None:
@@ -658,10 +684,12 @@ class Session:
         if "key" in ptt:
             self.ptt.set_key(ptt["key"])
         if "joystick" in ptt or "joystick_button" in ptt:
+            assert self.joystick is not None, "made before the session is ready"
             self.joystick.bind(self.config.ptt.joystick, self.config.ptt.joystick_button)
         if "holding" in atc:
             self.engine.holding = atc["holding"]
         if "radio_power" in atc:
+            assert self.bridge.power is not None, "made before the session is ready"
             self.bridge.power.enabled = atc["radio_power"]
         if "traffic" in atc:
             self.engine.traffic_enabled = atc["traffic"]
@@ -691,12 +719,14 @@ class Session:
 
     def use_datalink(self, on: bool) -> None:
         """Start or stop answering the aircraft's CPDLC. While it answers, the centre writes what it can."""
+        assert self.datalink is not None, "made before the session is ready"
         self.broadcaster.datalink = self.datalink.link if self.datalink.use(on) else None
 
     def lead_aircraft(self, aircraft: str, on: bool) -> None:
         """Lead an aircraft's datalink to Pro ATC, or let it go, without making the window wait."""
 
         def work() -> None:
+            assert self.datalink is not None, "made before the session is ready"
             try:
                 self.datalink.lead(aircraft, on)
             except (OSError, ValueError) as error:
@@ -726,6 +756,7 @@ class Session:
         if bool(on) == (self.real_traffic is not None):
             return
         if not on:
+            assert self.real_traffic is not None, "switched off already is answered above"
             self.bridge.overlay = None
             self.real_traffic.stop()
             self.real_traffic = None
@@ -756,14 +787,15 @@ class Session:
 
     def _share_feed(self) -> None:
         """Tell the radio whether real aircraft are about: they are then the other flights on the frequency."""
-        broadcaster = getattr(self, "broadcaster", None)
+        broadcaster = getattr(self, "broadcaster", None)  # allowed(own attribute): none before load()
         if broadcaster is not None:
             broadcaster.traffic_feed = self.real_traffic
 
     def _own_callsigns(self) -> tuple[str, ...]:
         """The flight number the user flies under: the real flight of that number is not other traffic."""
-        plan = self.engine.flight.plan if getattr(self, "engine", None) else None
-        return (plan.callsign,) if plan is not None and getattr(plan, "callsign", None) else ()
+        plan = self.engine.flight.plan if getattr(self, "engine", None) else None  # allowed(own attribute): none before load()
+        callsign = getattr(plan, "callsign", None)
+        return (callsign,) if callsign else ()
 
     def set_callsign(self, callsign: str) -> None:
         """Fly under this callsign from now on, in this flight and the next ones, with a plan or without. Empty: the
@@ -771,7 +803,7 @@ class Session:
         self.bridge.callsign = callsign
         save_settings({"callsign": callsign})
 
-    def set_plan(self, plan) -> None:
+    def set_plan(self, plan: FlightPlan) -> None:
         """A plan given in the app. Its callsign, when it has one, takes the place of one typed before: the last one
         given counts."""
         self.engine.set_plan(plan)
@@ -824,6 +856,8 @@ class Session:
 
         if self.capturing or self.hotkeys.recording or not self.ready:
             return
+        joystick = self.joystick
+        assert joystick is not None, "made before the session is ready"
         self.capturing = True
         self.emit({"type": "capture", "active": True})
         done = threading.Event()
@@ -833,7 +867,7 @@ class Session:
                 return
             done.set()
             listener.stop()
-            self.joystick.cancel_capture()
+            joystick.cancel_capture()
             self.capturing = False
             if changes:
                 try:
@@ -846,7 +880,7 @@ class Session:
             self.emit({"type": "error", "text": f"That is the hotkey for “{by}”: remove it there first, or choose another."})
             finish(None)
 
-        def on_key(key) -> None:
+        def on_key(key: Any) -> None:
             name = key.char if isinstance(key, keyboard.KeyCode) else key.name
             used = self.hotkeys.uses_key(key)
             if used:
@@ -862,7 +896,7 @@ class Session:
 
         listener = keyboard.Listener(on_press=on_key)
         listener.start()
-        self.joystick.capture(on_button)
+        joystick.capture(on_button)
         timer = threading.Timer(seconds, lambda: finish(None))
         timer.daemon = True
         timer.start()
@@ -871,28 +905,31 @@ class Session:
 
     def tune(self, mhz: str, other: bool = False) -> None:
         """Set the COM radio selected for transmitting to this frequency, at the pilot's request; with
-        `other`, the radio that is not: the one to listen on."""
+        `other`, the radio that is not: the one to listen on. Comes back once the aircraft has taken it."""
         if not self.config.sim.allow_tuning:
             raise SimUnavailable("Tuning from the app is switched off (sim.allow_tuning in config.toml).")
-        khz = int(round(float(mhz) * 1000))
+        asked = float(mhz) * 1000
+        khz = int(round(asked)) if math.isfinite(asked) else 0
         if not 118000 <= khz <= 136990:
             raise SimUnavailable(f"{mhz} is not a voice frequency.")
         radio = transmit_radio(self.bridge.snapshot())
         radio = 3 - radio if other else radio
-        key = f"com{radio}_khz"
+        key: Literal["com1_khz", "com2_khz"] = "com1_khz" if radio == 1 else "com2_khz"
+        asking = self._asked_of[key] = object()
         self.bridge.write(key, khz)
         deadline = self.clock.monotonic() + TUNE_WAIT_S
-        while True:  # looked at once more when the wait is over: a report that came just then is not a failure
+        while self._asked_of[key] is asking:  # another frequency since: there is nothing more to say of this one
+            # Looked at once more when the wait is over: a report that came just then is not a failure.
             reported = self.bridge.snapshot().get(key)
-            if same_channel(khz, reported):  # the sim may report the name of the 8.33 kHz channel it snapped to
+            # The sim may report the name of the 8.33 kHz channel it snapped to.
+            if reported is not None and same_channel(khz, reported):
                 self.emit({"type": "info", "text": f"COM{radio} tuned to {int(reported) / 1000:.3f}"})
                 return
             if self.clock.monotonic() >= deadline:
-                break
+                raise SimUnavailable(
+                    f"The aircraft did not take {khz / 1000:.3f} on COM{radio}. Some add-on aircraft manage their own radios; tune it in the cockpit."
+                )
             self.clock.sleep(0.1)
-        raise SimUnavailable(
-            f"The aircraft did not take {khz / 1000:.3f} on COM{radio}. Some add-on aircraft manage their own radios; tune it in the cockpit."
-        )
 
     def submit(self, text: str, intent: Intent | None = None, label: str = "") -> bool:
         """Queue a transmission that was typed, or clicked from the suggested calls (which carry their intent). A call
@@ -969,7 +1006,7 @@ class Session:
             records = list(self.log.records)
             if self.log.journal is not None:
                 records = load_log(self.log.journal)["events"]  # the trace is only on disk
-            findings = check(records, self._locate if self.ready else None)
+            findings = check(this_flight(records), self._locate if self.ready else None)
         except Exception as error:  # the report must never break the debrief
             self.emit({"type": "error", "text": f"health report: {type(error).__name__}: {error}"})
             return []
@@ -981,11 +1018,11 @@ class Session:
         return (airport.lat, airport.lon) if airport else None
 
     def save_log(self) -> None:
-        extra = {"flight": self.engine.summary() if self.ready else None, "openrouter_usage": dict(self.usage),
+        extra: dict[str, Any] = {"flight": self.engine.summary() if self.ready else None, "openrouter_usage": dict(self.usage),
                  "model": self.config.llm.model}  # fmt: skip
         if self.ready:
             extra["seed"] = self.engine.seed
-        extra["debrief"] = review(self.log.entries())
+        extra["debrief"] = review(this_flight(self.log.entries()))
         extra["debrief_text"] = "\n" + as_text(extra["debrief"])
         if self.ready and self.engine.flight.plan:
             extra["plan"] = self.engine.flight.plan.summary()
@@ -1110,9 +1147,10 @@ class Session:
                     self.player.stop()
                     try:
                         if kind == "voice":
-                            if text.recording or self._microphone_again(text):
-                                if not self.clock.wait(text.ended, MAX_TRANSMISSION_S):
-                                    self.ptt.release()  # a key the system never let go: _too_long did not come either
+                            recorded = text.recording or self._microphone_again(text)
+                            if not self.clock.wait(text.ended, MAX_TRANSMISSION_S):
+                                self.ptt.release()  # a key the system never let go: _too_long did not come either
+                            if recorded:
                                 _exchange(self.config, self.bridge, self.db, self.book, self.stt, self.tts,
                                           self.controller, self.player, self.ptt, text, self.engine,
                                           self.parser, self.emit)  # fmt: skip
@@ -1163,13 +1201,13 @@ class Session:
 
     # ---- the copilot --------------------------------------------------------
 
-    def _station_and_issue(self):
+    def _station_and_issue(self) -> tuple:
         raw = self.bridge.snapshot()
         _, station = current_station(self.db, raw)
         issue = None
         if station is not None and station.airport is not None:
             weather = observe(self.db, station.airport, raw)
-            issue = self.book.current(station.airport, weather, raw.get("zulu_seconds", 0.0)) if weather else None
+            issue = self.book.current(station.airport, weather, raw.get("zulu_seconds") or 0.0) if weather else None
         return raw, station, issue
 
     # The copilot looks at the flight afresh each time something happens (a call was made, a controller has
@@ -1199,7 +1237,8 @@ class Session:
         if station is None or station.kind == "atis":
             return None
         with self.engine.lock:
-            pending, reminded, handoff = flight.pending, flight.reminded, flight.next_frequency
+            pending, reminded = flight.pending, flight.reminded
+            handoff, _ = self.engine.heard_handoff()
             waiting = self.engine.waiting_on(station, raw)
         if waiting:
             if self._read_back == (pending, reminded):
@@ -1209,7 +1248,7 @@ class Session:
             return self._suggested("Check in", station, issue, raw)
         return None
 
-    def _suggested(self, label: str, station, issue, raw) -> dict | None:
+    def _suggested(self, label: str, station: AnyStation, issue: Issue | None, raw: SimState) -> dict | None:
         return next((call for call in self.engine.suggestions(station, issue, raw) if call["label"] == label), None)
 
     def _follow_handoff(self) -> None:
@@ -1220,9 +1259,12 @@ class Session:
             return
         raw, station, _ = self._station_and_issue()
         with self.engine.lock:
-            handoff, pending, given = flight.next_frequency, flight.pending, flight.handoffs
-            # A hand-off the controller has decided and not said yet is not followed: nobody has heard it.
-            waiting = (station is not None and self.engine.waiting_on(station, raw)) or self.engine.not_yet_said()
+            # A hand-off the controller has decided and not said yet is not followed: nobody has heard it. Nor is the one
+            # before it while that controller, still tuned, has something to say.
+            (handoff, given), pending = self.engine.heard_handoff(), flight.pending
+            if pending is not None and self.engine.not_yet_said() and not (station and self.engine.given_here(station, raw)):
+                pending = None  # and will not be heard: the flight has left who decided it
+            waiting = station is not None and pending is not None and self.engine.given_here(station, raw)
             waiting = waiting or (pending is not None and pending is flight.linked)  # by datalink: not before the wilco
         if not handoff or _same_frequency(handoff, tuned_khz(raw)) or self._followed == (handoff, given):
             return
@@ -1244,7 +1286,7 @@ class Session:
             self.jobs.put(("after", None, None))  # then look again: something may have been said meanwhile
 
     def _keyed(self) -> bool:
-        ptt = getattr(self, "ptt", None)  # none before load()
+        ptt = getattr(self, "ptt", None)  # allowed(own attribute): none before load()
         return ptt is not None and ptt.pressed.is_set()
 
     def _wait_for_quiet(self, longest: float = 30.0) -> bool:
@@ -1282,7 +1324,8 @@ class Session:
     def _instructor(self, kind: str) -> None:
         """'What does that mean?' and 'what do I say now?', answered in the log, not on the radio."""
         if kind == "what_next":
-            calls, asked = [], None
+            calls: list[dict] = []
+            asked: questions.Question | None = None
             if self.bridge.connected:
                 raw, station, issue = self._station_and_issue()
                 if station is not None and station.kind != "atis":
@@ -1331,7 +1374,10 @@ def run(config: Config) -> None:
     session.run_forever()
 
 
-def _exchange(config, bridge, db, book, stt, tts, controller, player, ptt, call: Keyed, engine=None, parser=None,
+CHANGED = "the frequency was changed during the call: nobody heard all of it"
+
+
+def _exchange(config: Config, bridge: XPBridge, db: AirportDB, book: AtisBook, stt: Any, tts: Any, controller: Any, player: Any, ptt: PushToTalk, call: Keyed, engine: Engine | None=None, parser: Any=None,
               emit: Emit = console) -> None:  # fmt: skip
     """One voice transmission, once the key is let go: transcribed, then answered."""
     on_khz, started = call.khz, call.ended_at or time.perf_counter()
@@ -1343,9 +1389,12 @@ def _exchange(config, bridge, db, book, stt, tts, controller, player, ptt, call:
     if level < 0.01:
         emit({"type": "info", "text": f"microphone is silent, peak level {level:.3f}: check the input device"})
         return
+    if on_khz is not None and call.ended_khz is not None and not _same_khz(call.ended_khz, on_khz):
+        emit({"type": "info", "text": CHANGED})  # even when the pilot is back on it by now
+        return
     if not _someone_listening(bridge, db, emit):
         return
-    raw = bridge.snapshot() if bridge.connected else {}
+    raw: SimState = bridge.snapshot() if bridge.connected else {}
     hints = engine._callsign(raw) if engine and raw else describe(raw).get("callsign_spoken", "")
     if engine and raw:
         _, station = current_station(db, raw)
@@ -1383,7 +1432,7 @@ def _fields(intent: Intent) -> dict:
     return {key: value for key, value in asdict(intent).items() if value is not None and value is not False}
 
 
-def known_names(engine) -> list[str]:
+def known_names(engine: Engine) -> list[str]:
     """Identifiers this flight is likely to mention: its airports, its route's waypoints, its procedures."""
     flight, plan = engine.flight, engine.flight.plan
     names: list[str] = []
@@ -1400,7 +1449,7 @@ def known_names(engine) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def hearing_hints(engine, callsign: str, station) -> str:
+def hearing_hints(engine: Engine, callsign: str, station: AnyStation | None) -> str:
     """Words the speech recogniser should expect: the callsign, who is being called, and the flight's own names.
 
     Waypoints are five-letter inventions that no recogniser knows; seeing them written makes it far
@@ -1428,7 +1477,7 @@ def _same_khz(one: int | None, other: int | None) -> bool:
     return one is not None and other is not None and abs(one - other) <= 5
 
 
-def _someone_listening(bridge, db, emit: Emit) -> bool:
+def _someone_listening(bridge: XPBridge, db: AirportDB, emit: Emit) -> bool:
     """False, with a note, when the tuned frequency has no controller in range."""
     if not bridge.connected:
         return True  # no sim: free-talk mode
@@ -1441,19 +1490,19 @@ def _someone_listening(bridge, db, emit: Emit) -> bool:
     if station is None:
         emit({"type": "info", "text": f"nobody answers: no station in range on {tuned}"})
         return False
-    if station.kind == "atis":
+    if is_atis(station):
         emit({"type": "info", "text": f"{tuned} is the {station.airport.ident} ATIS: nobody is listening on it"})
         return False
     return True
 
 
-def _respond(transcript, source, intent, started, config, bridge, db, book, tts, controller, player, ptt,
-             engine=None, parser=None, emit: Emit = console, on_khz: int | None = None) -> bool:  # fmt: skip
+def _respond(transcript: str, source: str, intent: Intent | None, started: float, config: Config, bridge: XPBridge, db: AirportDB, book: AtisBook, tts: Any, controller: Any, player: Any, ptt: Any,
+             engine: Engine | None=None, parser: Any=None, emit: Emit = console, on_khz: int | None = None) -> bool:  # fmt: skip
     """Answer one pilot transmission, whatever way it arrived. `on_khz`: the frequency it was begun on.
     True if a station heard it (whether or not it answered)."""
     if on_khz is not None and bridge.connected and not _same_khz(tuned_khz(bridge.snapshot()), on_khz):
         # Retuned in the middle of the call: the station it was meant for heard half of it, the new one the rest.
-        emit({"type": "info", "text": "the frequency was changed during the call: nobody heard all of it"})
+        emit({"type": "info", "text": CHANGED})
         return False
     if not bridge.connected and engine is not None and engine.last_raw:
         # The sim was there and is gone (closed after landing, or the link dropped): nobody is on the frequency. Free
@@ -1462,21 +1511,22 @@ def _respond(transcript, source, intent, started, config, bridge, db, book, tts,
         return False
     if source != "voice" and not _someone_listening(bridge, db, emit):
         return False
-    raw = bridge.snapshot() if bridge.connected else {}
+    raw: SimState = bridge.snapshot() if bridge.connected else {}
     context = dict(describe(raw))
     if engine is not None and "callsign_spoken" in context:
         # The language model is given the callsign the controllers use: the one given in the app, or the plan's.
         context["callsign"] = engine.filed_callsign(raw) or context["callsign"]
         context["callsign_spoken"] = engine._callsign(raw)
     station_key = "free"
-    station = issue = None
+    station: AnyStation | None = None
+    issue: Issue | None = None
     if raw:
         _, station = current_station(db, raw)
         if station is None or station.kind == "atis":
             return False  # retuned while transmitting
         weather = observe(db, station.airport, raw) if station.airport else None
         # The controller works from the same observation the ATIS is broadcasting.
-        issue = book.current(station.airport, weather, raw.get("zulu_seconds", 0.0)) if weather else None
+        issue = book.current(station.airport, weather, raw.get("zulu_seconds") or 0.0) if weather and station.airport else None
         context["station"] = briefing(
             station, issue.weather if issue else None, issue.letter if issue else None, magnetic_variation(raw)
         )
@@ -1519,12 +1569,28 @@ def _respond(transcript, source, intent, started, config, bridge, db, book, tts,
         emit({"type": "timings", "listen": heard - started, "think": thought - heard, "voice": voiced - thought,
               "total": voiced - started, "source": source})  # fmt: skip
 
-    ticket = transmit(tts, player, answer, station_voice(tts, station), config.radio, timings)
-    player.wait(ticket, should_stop=ptt.pressed.is_set)  # pressing the key again cuts the controller off
+    khz = tuned_khz(raw) if raw else None
+
+    def tuned_away() -> bool:
+        return khz is not None and bridge.connected and not _same_khz(tuned_khz(bridge.snapshot()), khz)
+
+    ticket = transmit(tts, player, answer, station_voice(tts, station), config.radio, timings, go=lambda: not tuned_away())
+    # Pressing the key again cuts the controller off, and the rest is not heard on another frequency.
+    if ticket is not None:
+        player.wait(ticket, should_stop=lambda: ptt.pressed.is_set() or tuned_away())
     return True
 
 
-def _second_reading(transcript, station_key, station, issue, raw, controller, engine, emit: Emit):
+def _second_reading(
+    transcript: str,
+    station_key: str,
+    station: AnyStation,
+    issue: Issue | None,
+    raw: SimState,
+    controller: Any,
+    engine: Engine,
+    emit: Emit,
+) -> Reply | None:
     """A call the first reading could not place, read again with the whole conversation and the flight's state
     (resolver.py). The engine still decides the answer: the reading only says what the pilot asked for."""
     history = controller.histories.get(station_key, [])
@@ -1548,7 +1614,16 @@ def _second_reading(transcript, station_key, station, issue, raw, controller, en
     return engine.handle(reading.intent, station, issue, raw, magnetic_variation(raw))
 
 
-def _read(transcript, station_key, station, issue, raw, controller, engine, parser) -> tuple[Intent | None, str]:
+def _read(
+    transcript: str,
+    station_key: str,
+    station: AnyStation,
+    issue: Issue | None,
+    raw: SimState,
+    controller: Any,
+    engine: Engine,
+    parser: SmallParser | None,
+) -> tuple[Intent | None, str]:
     """What the pilot meant, and who told: "words" when the words of the call are enough, else "model". None when they are
     not and there is no model."""
     flight, known = engine.flight, known_names(engine)
@@ -1558,11 +1633,12 @@ def _read(transcript, station_key, station, issue, raw, controller, engine, pars
         log.exception("could not list the calls that fit, to read one against")
         offers = []
     waiting = engine.waiting_on(station, raw)
-    said = flight.pending.text if waiting else flight.last_said.get(station_key, "")
+    pending = flight.pending if waiting else None
+    said = pending.text if pending is not None else flight.last_said.get(station_key, "")
     question = any(offer.get("answers") for offer in offers)
     names = {"callsign": engine._callsign(raw), "station": station.callsign}
     data = heard.plainly(
-        transcript, offers, said, flight.pending.expect if waiting else None, known=known, question=question, **names
+        transcript, offers, said, pending.expect if pending is not None else None, known=known, question=question, **names
     )
     if data is None and parser is None:
         kind = heard.likely(transcript, said, waiting, question, **names)
@@ -1588,7 +1664,19 @@ def _read(transcript, station_key, station, issue, raw, controller, engine, pars
     return intent, "model"
 
 
-def _answer(transcript, intent, context, station_key, station, issue, raw, controller, engine, parser, emit: Emit) -> str:
+def _answer(
+    transcript: str,
+    intent: Intent | None,
+    context: dict,
+    station_key: str,
+    station: AnyStation | None,
+    issue: Issue | None,
+    raw: SimState,
+    controller: Any,
+    engine: Engine | None,
+    parser: SmallParser | None,
+    emit: Emit,
+) -> str:
     """The controller's words: from the rules engine when it covers the request, else a free-form reply."""
     # A clicked call carries its own intent: it needs no language model at all.
     read_by, builtin = "", getattr(controller, "builtin", False)

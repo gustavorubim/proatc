@@ -28,9 +28,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .navfix import FOLDERS
 from .system_check import item
+
+if TYPE_CHECKING:
+    from .flightplan import FlightPlan
 
 DAYS = 28
 EPOCH = date(2026, 1, 22)  # the day cycle 2601 took effect; every cycle starts a whole number of cycles from it
@@ -175,6 +179,7 @@ def computer_check(nav: NavData | None, day: date | None = None) -> dict | None:
                 'while starting, with "Loading navigational data failed".')  # fmt: skip
         return item("navdata", label, False, text, FAA_FIX)
     late, now = behind(nav.cycle, day), on(day)
+    assert late is not None, "the cycle has a name (above), so it can be counted from"
     text = f"AIRAC {nav.cycle}, {_where(nav)}"
     if late == 0:
         text += f": in force until {day_text(cycle.end)}."
@@ -202,12 +207,12 @@ def status(nav: NavData, day: date | None = None) -> dict:
     }
 
 
-def plan_warning(nav: NavData | None, plan, procedures: Callable | None = None) -> str:
+def plan_warning(nav: NavData | None, plan: FlightPlan | None, procedures: Callable | None = None) -> str:
     """What to know about a flight plan made on another cycle than the sim's data; empty when there is nothing to
     say (the same cycle, or a plan or data that does not say). `procedures(ident)` gives an airport's procedures
     as the sim has them: a filed departure or arrival that is not among them is named."""
     planned = getattr(plan, "airac", None)
-    if nav is None or not planned or planned == nav.cycle:
+    if nav is None or plan is None or not planned or planned == nav.cycle:
         return ""
     theirs, ours = named(planned), named(nav.cycle)
     if theirs is None or ours is None:

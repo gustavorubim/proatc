@@ -23,9 +23,19 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .intents import FIELDS, INTENTS, Intent, in_words, parse_json
 from .llm import LlmError
+from .outside import read_json
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from .atis import Issue
+    from .centers import AnyStation
+    from .engine import Engine
+    from .simstate import SimState
 
 CONVERSATION = 12  # the last few exchanges on this frequency
 CALLS_SHOWN = 24
@@ -88,7 +98,7 @@ class Reading:
 UNCLEAR = Reading("unclear")
 
 
-def situation(engine, station, issue, raw: dict, history: list[dict]) -> dict:
+def situation(engine: Engine, station: AnyStation, issue: Issue | None, raw: SimState, history: list[dict]) -> dict:
     """What a controller would have in mind when the call came: everything the second reading may use."""
     from . import questions
 
@@ -104,7 +114,7 @@ def situation(engine, station, issue, raw: dict, history: list[dict]) -> dict:
         "flight": engine.summary(),
         "plan": plan,
         "on_ground": bool(raw.get("on_ground", True)),
-        "altitude_ft": round(raw.get("elevation_m", 0.0) / 0.3048, -1),
+        "altitude_ft": round((raw.get("elevation_m") or 0.0) / 0.3048, -1),
         "open_question": question.text if question else None,
         "calls_that_fit": calls,
     }
@@ -133,7 +143,7 @@ def brief(about: dict) -> str:
     return "Flight situation (for context only): " + "\n".join(lines)
 
 
-def read(controller, about: dict, transcript: str) -> Reading:
+def read(controller: Any, about: dict, transcript: str) -> Reading:
     """The second reading. Anything the model gets wrong in form (no JSON, an unknown intent, a call with no
     meaning) is "unclear": the caller then answers as it did before there was a second reading."""
     user = f"Situation: {json.dumps(about, default=str)}\nPilot transmission: {transcript}"
@@ -144,7 +154,7 @@ def read(controller, about: dict, transcript: str) -> Reading:
     answer = _json(text)
     decision, call = answer.get("decision"), answer.get("call")
     why = re.sub(r"\s+", " ", str(answer.get("why") or "")).strip()[:240]
-    if decision not in ("act", "confirm") or not isinstance(call, dict) or call.get("intent") not in INTENTS:
+    if decision not in ("act", "confirm") or not isinstance(call, dict) or str(call.get("intent")) not in INTENTS:
         return Reading("unclear", None, why)
     intent = in_words(parse_json(json.dumps(call)), transcript)
     if intent.intent in NOT_A_CALL:
@@ -157,7 +167,7 @@ def read(controller, about: dict, transcript: str) -> Reading:
 def _json(text: str) -> dict:
     found = re.search(r"\{.*\}", text or "", re.S)
     try:
-        data = json.loads(found.group(0)) if found else {}
-    except json.JSONDecodeError:
+        data = read_json(found.group(0)) if found else {}
+    except ValueError:
         return {}
     return data if isinstance(data, dict) else {}

@@ -9,10 +9,22 @@ in four) the way a busy airport would. The hold before an approach is the publis
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from . import emergency
 from . import phraseology as say
 from .navdata import bearing, distance_nm
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .centers import AirportStation, AnyStation
+    from .engine import Engine, Reply
+    from .ifr import Arrival
+    from .intents import Intent
+    from .navdata import Airport
+    from .navfix import Hold
+    from .simstate import SimState
 
 ENTRY_NM = 6  # the hold's clock starts when the aircraft gets this close to the fix
 DELAYS_MIN = (5, 8, 10)
@@ -30,7 +42,7 @@ class HoldState:
     until: float = 0.0  # a hold on the way: when its further clearance is due, on the engine's clock
 
 
-def candidate(engine, airport, raw):
+def candidate(engine: Engine, airport: Airport, raw: SimState) -> tuple[str, tuple[float, float], Hold] | None:
     """(fix, position, published hold) for the hold at the end of the arrival, if the aircraft has not passed it."""
     flight, navfix = engine.flight, engine.navfix
     if not navfix or "lat" not in raw:
@@ -46,7 +58,7 @@ def candidate(engine, airport, raw):
     return None
 
 
-def wanted(engine, arrival) -> bool:
+def wanted(engine: Engine, arrival: Arrival) -> bool:
     """Whether approach delays this arrival. Decided once per arrival."""
     if arrival.delay_decided:
         return False
@@ -58,13 +70,23 @@ def wanted(engine, arrival) -> bool:
     return engine.holding == "sometimes" and engine._rng.random() < CHANCE
 
 
-def issue(engine, station, raw, callsign, lead: str, found, minutes: int | None, level_text):
+def issue(
+    engine: Engine,
+    station: AirportStation,
+    raw: SimState,
+    callsign: str,
+    lead: str,
+    found: tuple[str, tuple[float, float], Hold],
+    minutes: int | None,
+    level_text: Callable[[int], str],
+) -> Reply:
     """The holding instruction. `level_text(feet)` renders a level for this airport."""
     from .engine import Reply
 
     flight, arrival = engine.flight, engine.flight.arrival
+    assert arrival is not None, "it is an arrival that is held"
     name, position, published = found
-    feet = raw.get("elevation_m", 0.0) / 0.3048
+    feet = (raw.get("elevation_m") or 0.0) / 0.3048
     wanted_ft = round((flight.cleared_ft if flight.cleared_ft is not None else feet) / 1000) * 1000
     level = int(min(max(wanted_ft, published.min_ft), published.max_ft or 60000))
     level = int(-(-level // 1000) * 1000) if level % 1000 else level
@@ -75,11 +97,11 @@ def issue(engine, station, raw, callsign, lead: str, found, minutes: int | None,
     if level < feet - 500:
         flight.descent_given = True
     word = name.title() if len(name) > 3 else " ".join(say.PHONETIC[c] for c in name)
-    after = "advise when ready for the approach"
-    if minutes and "zulu_seconds" in raw:
+    after, zulu = "advise when ready for the approach", raw.get("zulu_seconds")
+    if minutes and zulu is not None:
         from .atis import uses_faa_style
 
-        time = say.zulu_time(raw["zulu_seconds"] + minutes * 60)
+        time = say.zulu_time(zulu + minutes * 60)
         faa = uses_faa_style(station.airport.ident)
         after = f"expect further clearance at {time}" if faa else f"expected approach time {time}"
     elif minutes:
@@ -87,9 +109,11 @@ def issue(engine, station, raw, callsign, lead: str, found, minutes: int | None,
     return Reply(f"{callsign}, {lead}hold at {word} as published, {verb} {level_text(level)}, {after}", {"altitude": level})
 
 
-def progress(engine, raw) -> str:
+def progress(engine: Engine, raw: SimState) -> str:
     """'holding' while the hold continues, 'release' when its time is up."""
-    hold = engine.flight.arrival.hold
+    arrival = engine.flight.arrival
+    assert arrival is not None and arrival.hold is not None, "asked for only while the arrival is held"
+    hold = arrival.hold
     if hold.entered_at is None and distance_nm(raw["lat"], raw["lon"], hold.lat, hold.lon) <= ENTRY_NM:
         hold.entered_at = engine.now()
     if hold.minutes and hold.entered_at is not None and engine.now() - hold.entered_at >= hold.minutes * 60:
@@ -108,10 +132,10 @@ LEG_HIGH_FT = 14000  # above this the outbound leg of an unpublished hold is a m
 POINTS = ("north", "north east", "east", "south east", "south", "south west", "west", "north west")
 
 
-def _fix(engine, intent, raw):
+def _fix(engine: Engine, intent: Intent, raw: SimState) -> tuple[str, float, float, tuple[float, float]] | None:
     """(name, lat, lon, the waypoint before it or the aircraft) to hold at: the one named, else the next on the route."""
     here = (raw["lat"], raw["lon"])
-    points = [tuple(point[:3]) for point in engine.route()]
+    points = engine.route()
     name = (intent.fix or "").upper()
     if name:
         index = next((i for i, point in enumerate(points) if point[0] == name), None)
@@ -122,15 +146,17 @@ def _fix(engine, intent, raw):
     from .airways import next_point
 
     ahead = next_point(points, *here)
-    if ahead is None or tuple(ahead) not in points:
+    if ahead is None or ahead not in points:
         return None
-    for index in range(points.index(tuple(ahead)), len(points)):
+    for index in range(points.index(ahead), len(points)):
         if distance_nm(*here, *points[index][1:]) >= NOT_BEFORE_NM:
             return (*points[index], points[index - 1][1:] if index else here)
     return None
 
 
-def en_route(engine, intent, station, raw, variation, callsign: str, lead: str):
+def en_route(
+    engine: Engine, intent: Intent, station: AnyStation, raw: SimState, variation: float, callsign: str, lead: str
+) -> Reply | None:
     """'Request hold at BIBAX': the published hold there, or one on the track to it, with the time a further clearance
     is to be expected. None when there is nowhere to hold: no such waypoint near, or no route and none named."""
     from . import ifr
@@ -144,13 +170,13 @@ def en_route(engine, intent, station, raw, variation, callsign: str, lead: str):
     faa, feet = ifr._faa(station), ifr._feet(raw)
     level = int(flight.cleared_ft if flight.cleared_ft is not None else round(feet / 1000) * 1000)
     published = engine.navfix.hold(name, None, level) if engine.navfix else None
-    if published and not published.min_ft <= level <= (published.max_ft or 60000):
+    if published and not published.min_ft <= level <= (published.max_ft or 60000):  # allowed(zero): 0 is no upper limit
         published = None
-    inbound = bearing(*before, lat, lon) if before != (lat, lon) else raw.get("heading_true", 0.0)
+    inbound = bearing(*before, lat, lon) if before != (lat, lon) else raw.get("heading_true") or 0.0
     course = published.inbound_course if published else (inbound + variation) % 360
     side = POINTS[round(((course + 180) % 360) / 45) % 8]
     minutes = min(int(intent.minutes), LONGEST_MIN) if intent.minutes else None
-    speed_kt = max(raw.get("groundspeed_ms", 0.0) * 1.944, 120.0)
+    speed_kt = max((raw.get("groundspeed_ms") or 0.0) * 1.944, 120.0)
     until = engine.now() + miles / speed_kt * 3600 + (minutes or FURTHER_MIN) * 60
     flight.hold = HoldState(name, lat, lon, level, minutes, until=until)
     flight.direct_to, flight.heading_assigned = name, None
@@ -166,19 +192,21 @@ def en_route(engine, intent, station, raw, variation, callsign: str, lead: str):
     return ifr._reply(engine, text, {"altitude": level})
 
 
-def _further(engine, raw, hold) -> str:
+def _further(engine: Engine, raw: SimState, hold: HoldState) -> str:
     left = max(hold.until - engine.now(), 0.0)
-    if "zulu_seconds" in raw:
-        return f"expect further clearance at {say.zulu_time(raw['zulu_seconds'] + left)}"
+    zulu = raw.get("zulu_seconds")
+    if zulu is not None:
+        return f"expect further clearance at {say.zulu_time(zulu + left)}"
     return f"expect further clearance in {say.digits(round(left / 60))} minutes"
 
 
-def progress_en_route(engine, station, raw, callsign: str):
+def progress_en_route(engine: Engine, station: AnyStation, raw: SimState, callsign: str) -> Reply | None:
     """The further clearance when its time comes: on its way for a hold asked for by the minute, a later time for one
     with no length given, which lasts until the pilot is ready."""
     from . import ifr
 
     hold = engine.flight.hold
+    assert hold is not None, "asked for only while the flight holds"
     if engine.now() < hold.until:
         return None
     if hold.minutes:
@@ -187,19 +215,20 @@ def progress_en_route(engine, station, raw, callsign: str):
     return ifr._reply(engine, f"{callsign}, {_further(engine, raw, hold)}, advise when ready to proceed")
 
 
-def leave(engine, station, raw, callsign: str, lead: str):
+def leave(engine: Engine, station: AnyStation, raw: SimState, callsign: str, lead: str) -> Reply:
     """Out of the hold and on with the route: direct to the waypoint after the one it was at, or to that one when the
     aircraft never got there."""
     from . import ifr
     from .airways import next_point
 
     flight, hold = engine.flight, engine.flight.hold
+    assert hold is not None, "there is a hold to leave"
     flight.hold, flight.heading_assigned, flight.direct_to = None, None, None
-    points = [tuple(point[:3]) for point in engine.route()]
+    points = engine.route()
     at = next((i for i, point in enumerate(points) if point[0] == hold.fix), None)
     reached = "lat" not in raw or distance_nm(raw["lat"], raw["lon"], hold.lat, hold.lon) <= HOLD_SPACE_NM
     if at is not None:
-        onward = (points[at:] + [None])[1 if reached else 0]
+        onward = [*points[at:], None][1 if reached else 0]
     else:
         onward = next_point(points, raw["lat"], raw["lon"]) if points and "lat" in raw else None
         # A hold off the route: never back to a waypoint of it that is further from the destination than the aircraft is.

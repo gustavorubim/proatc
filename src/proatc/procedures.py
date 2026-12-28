@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import phraseology as say
+from .navdata import end_key, wrap_lon
 
 CIFP_DIRS = ("Custom Data/CIFP", "Resources/default data/CIFP")
 NAV_FILES = ("Custom Data/earth_nav.dat", "Resources/default data/earth_nav.dat")
@@ -113,10 +114,10 @@ class Procedure:
         """
         runway_parts, common, enroute = [], [], []
         # The procedure data writes "RW01R", the airport data "1R", a flight plan either: compared without the zero.
-        wanted_runway = runway.strip().upper().lstrip("0") if runway else None
+        wanted_runway = end_key(runway) if runway else None
         for name, legs in self.transitions.items():
             if name.startswith("RW"):
-                ident = name[2:].lstrip("0")
+                ident = end_key(name[2:])
                 ends = {ident[:-1] + side for side in "LRC"} | {ident[:-1]} if ident.endswith("B") else {ident}
                 if wanted_runway is None or wanted_runway in ends:
                     runway_parts.append(legs)
@@ -180,7 +181,7 @@ class Approach:
         match = APPROACH_IDENT.fullmatch(self.ident)
         return match.group(3) if match else None
 
-    def starts_at(self, fixes) -> list[str]:
+    def starts_at(self, fixes: set | tuple) -> list[str]:
         """Its initial approach fixes among `fixes`: where an arrival through those fixes joins it."""
         return [fix for fix, _ in self.initial_fixes() if fix in fixes]
 
@@ -230,7 +231,7 @@ def _altitude(text: str) -> int | None:
     return int(text) if text.isdigit() else None
 
 
-def parse_cifp(lines) -> Procedures:
+def parse_cifp(lines: list) -> Procedures:
     found = Procedures()
     finals: dict[str, list[int]] = {}
     past_runway: set[str] = set()  # approaches whose final segment has reached the runway: the rest is the missed approach
@@ -339,7 +340,7 @@ def choose_star(procedures: Procedures, route: list[str], filed: str | None = No
 
 
 def choose_approach(
-    procedures: Procedures, runway: str, family: str | None = None, variant: str | None = None, arrival_fixes=()
+    procedures: Procedures, runway: str, family: str | None = None, variant: str | None = None, arrival_fixes: set | tuple = ()
 ) -> Approach | None:
     """The most precise approach published for this runway, or the best of one family ('RNAV', 'VOR', ...).
 
@@ -355,7 +356,12 @@ def choose_approach(
 
 
 def given_approach(
-    procedures: Procedures, runway: str, wanted: str | None, variant: str | None, in_use: str | None, arrival_fixes=()
+    procedures: Procedures,
+    runway: str,
+    wanted: str | None,
+    variant: str | None,
+    in_use: str | None,
+    arrival_fixes: set | tuple = (),
 ) -> Approach | None:
     """The approach a controller gives to this runway: of the family the pilot asked for (`wanted`), when one is
     published; else of the one the airport's real ATIS gives as in use to it (`in_use`); else the most precise.
@@ -379,7 +385,7 @@ def circling_approach(procedures: Procedures, runways: list[str]) -> Approach | 
 class NavaidNames:
     """Names of radio navaids, to say 'Brookmans Park' for BPK. Loaded on first use."""
 
-    def __init__(self, xplane_root: Path | None):
+    def __init__(self, xplane_root: Path | None) -> None:
         self.root = xplane_root
         self._names: dict[str, list[tuple[float, float, str]]] | None = None
 
@@ -403,11 +409,12 @@ class NavaidNames:
         """The navaid with this ident nearest the given position, if it is within about 200 NM."""
         if self._names is None:
             self._load()
+        assert self._names is not None, "loaded above"
         options = self._names.get(ident, [])
         if not options:
             return None
-        nearest = min(options, key=lambda o: (o[0] - lat) ** 2 + (o[1] - lon) ** 2)
-        if abs(nearest[0] - lat) > 3.5 or abs(nearest[1] - lon) > 6:
+        nearest = min(options, key=lambda o: (o[0] - lat) ** 2 + wrap_lon(o[1] - lon) ** 2)
+        if abs(nearest[0] - lat) > 3.5 or abs(wrap_lon(nearest[1] - lon)) > 6:
             return None
         return nearest[2].title()
 

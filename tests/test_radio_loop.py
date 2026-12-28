@@ -181,7 +181,8 @@ def test_a_sim_that_was_there_and_is_gone_gets_no_answer(tmp_path):
     said, controller, player = [], FakeController(), FakePlayer()
 
     class SeenTheSim:
-        last_raw = {"lat": 51.88, "lon": -0.37}
+        def __init__(self) -> None:
+            self.last_raw = {"lat": 51.88, "lon": -0.37}
 
     heard = voice_loop._respond(
         "Vacate at the next exit, G-TEST", "copilot", None, 0.0, Config(), FakeBridge({}, connected=False),

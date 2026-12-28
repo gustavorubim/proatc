@@ -9,12 +9,14 @@ three seven two decimal four two five", a military UHF frequency listed before t
 
 import pytest
 
-from proatc import flights
+from proatc import flights, ifr, realtraffic, taxi, traffic
+from proatc.arrivalplan import Ways
 from proatc.centers import CenterIndex, parse_atc
+from proatc.chart import project
 from proatc.engine import Engine
 from proatc.flights import _moved, fly
-from proatc.navdata import AirportDB, airband, build_index, lon_bands, prefer_airports, wrap_lon
-from proatc.procedures import parse_cifp
+from proatc.navdata import AirportDB, airband, between, build_index, lon_bands, prefer_airports, wrap_lon
+from proatc.procedures import NavaidNames, parse_cifp
 
 
 def centre(name: str, facility: str, freq: str, west: float, east: float) -> list[str]:
@@ -120,3 +122,67 @@ def test_a_civil_aircraft_is_sent_only_to_vhf_frequencies(bering):
     engine = Engine(db, seed=1, **shared)
     target = engine._handoff(field, "approach", to_aircraft=True)
     assert target is not None and target[2] == "119.275" and "three seven two" not in target[1]
+
+
+def coasting(lon):
+    """An aircraft flying east at 60 north, moved on by its own speed."""
+    return realtraffic.move(60.0, lon(-0.02), 90.0, 3.0)
+
+
+def halfway(lon):
+    return between(60.0, lon(-0.02), 60.0, lon(0.04))
+
+
+def looked_ahead(lon):
+    """Where the aircraft will be, by which the next centre and the terrain are looked up."""
+    return ifr._ahead({"lat": 60.0, "lon": lon(-0.02), "heading_true": 90.0}, 3.0)
+
+
+def drawn_twice(lon):
+    """The same aircraft from the real traffic and from the sim, a little behind it."""
+    real = {"lat": 60.0, "lon": lon(-0.01), "heading_true": 270.0, "on_ground": False, "altitude_ft": 9000.0, "speed_kt": 300.0}
+    return realtraffic._in_sim(real, [(60.0, lon(0.01), 9000.0, 270.0)])
+
+
+def head_on(lon):
+    """An aircraft coming the other way, six miles ahead."""
+    own = {"lat": 60.0, "lon": lon(-0.1), "heading_true": 90.0, "groundspeed_ms": 200.0}
+    return traffic.converging(own, traffic.Target(1, 60.0, lon(0.1), 9000.0, 270.0, 0.0, False, speed_kt=400.0), 6.0)
+
+
+def side_of_the_runway(lon):
+    """How far a taxiway is from the centreline of a runway that lies across the line."""
+    return (taxi._side_m(((60.0, lon(-0.02)), (60.0, lon(0.02))), (60.001, lon(0.01))),)
+
+
+def along_the_arrival(lon):
+    """The place halfway down a leg of the arrival drawn on the map."""
+    return Ways(((60.0, lon(-0.1)), (60.0, lon(0.2))), (), ("left",), (60.0, lon(0.3)), 90.0).positions(2.0)[-1]
+
+
+def drawn_on_the_map(lon):
+    return (*project((60.0, lon(-0.01)), 60.001, lon(0.01)), 0.0)
+
+
+def beacon_by_name(lon):
+    navaids = NavaidNames(None)
+    navaids._names = {"XYZ": [(60.0, lon(0.02), "NORTHPORT")]}
+    return navaids.name("XYZ", 60.0, lon(-0.02)) == "Northport"
+
+
+SEEN = [coasting, halfway, looked_ahead, drawn_twice, head_on, side_of_the_runway, along_the_arrival, drawn_on_the_map]
+
+
+@pytest.mark.parametrize("seen", [*SEEN, beacon_by_name])
+def test_across_the_date_line_all_is_as_it_is_anywhere_else(seen):
+    """Before: 179.98 and -179.98 were taken for 360 degrees apart: a conflict was not called, an aircraft was drawn
+    twice, and what lay ahead was looked for on the other side of the Earth."""
+    here = seen(lambda east: east)
+    there = seen(lambda east: wrap_lon(180.0 + east))
+    if isinstance(here, bool):
+        assert here is True and there is True
+        return
+    if len(here) == 2:  # a place
+        assert -180.0 <= there[1] <= 180.0
+        there = (there[0], wrap_lon(there[1] - 180.0))
+    assert there == pytest.approx(here, abs=1e-6)

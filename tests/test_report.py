@@ -294,3 +294,26 @@ def test_the_report_hides_a_token_in_the_address_of_a_local_model_set_only_in_co
     assert report.safe_settings(config)["llm"]["local_url"] == "https://gateway.example"
     # An ordinary address hides nothing: there is nothing in it to hide.
     assert config_module.url_secrets("http://localhost:11434/v1/chat/completions") == set()
+
+
+def hidden_copy(folder, *entries) -> list[dict]:
+    """These journal entries as they are in a report with the callsign hidden."""
+    journal = folder / "session-20261117-130000.jsonl"
+    journal.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+    return [json.loads(line) for line in report.journal_copy(journal, True, []).splitlines()]
+
+
+OWN = {"t": 1.0, "type": "trace", "context": {"raw": {"tail_number": "G-ABCD"}}}
+
+
+def test_a_report_hides_the_callsign_where_the_pilot_said_only_part_of_it(tmp_path):
+    """Before: 'Charlie Delta, ready' stayed in a report meant to hide who was flying."""
+    copy = hidden_copy(tmp_path, OWN, {"t": 2.0, "type": "pilot", "text": "Charlie Delta, ready"})
+    assert copy[1]["text"] == "[callsign], ready"
+
+
+def test_a_report_keeps_the_callsigns_of_the_aircraft_around(tmp_path):
+    """Before: they were taken for the pilot's own, and hidden wherever they were said."""
+    around = {"t": 2.0, "type": "trace", "context": {"raw": {"real_traffic": [{"callsign": "G-WXYZ"}]}}}
+    copy = hidden_copy(tmp_path, OWN, around, {"t": 3.0, "type": "info", "text": "G-WXYZ is behind G-ABCD"})
+    assert copy[1] == around and copy[2]["text"] == "G-WXYZ is behind [callsign]"

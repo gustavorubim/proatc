@@ -37,7 +37,7 @@ jobs:
   # job below, which runs it on the real installer's contents.
   checks:
     name: Checks
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
     with:
       skip-packaged-app: true
 
@@ -125,6 +125,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+          package-manager-cache: false
 
       - name: System libraries (Linux)
         if: runner.os == 'Linux'

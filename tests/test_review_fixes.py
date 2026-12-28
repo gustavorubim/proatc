@@ -2,11 +2,12 @@
 
 import pytest
 
+from proatc.config import Config
 from proatc.engine import NOTHING_TO_READ_BACK, READBACK_CORRECT, Engine, Phase
 from proatc.flightplan import FlightPlan, PlanError, cruise_level, manual
 from proatc.intents import Intent
 from proatc.navdata import AirportDB, build_index
-from proatc.voice_loop import NEW_FLIGHT, this_flight
+from proatc.voice_loop import NEW_FLIGHT, Session, this_flight
 from tests.test_phase3 import FIELD, ISSUE, STAND, state
 
 # A second airport, far enough to fly to, whose name is said without its code: "Eastfield".
@@ -184,3 +185,15 @@ def test_a_cruise_level_that_is_not_one_is_refused_not_read_in_part(typed):
         cruise_level(typed)
     with pytest.raises(PlanError):
         manual("LFXY", typed)
+
+
+def test_the_debrief_does_not_count_the_calls_of_the_flight_before(tmp_path, monkeypatch):
+    """Before: it counted every call since the app was opened."""
+    monkeypatch.setattr("proatc.config.PROJECT_DIR", tmp_path)
+    monkeypatch.setattr("proatc.voice_loop.PROJECT_DIR", tmp_path)
+    session = Session(Config(), emit=lambda event: None)
+    for _ in range(3):
+        session.emit({"type": "pilot", "text": "radio check", "source": "typed"})
+    session.emit({"type": "info", "text": NEW_FLIGHT})
+    session.emit({"type": "pilot", "text": "request taxi", "source": "typed"})
+    assert session.debrief()["transmissions"] == 1

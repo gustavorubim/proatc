@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 from scipy.signal import butter, sosfilt
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
 
 
 def radio_effect(samples: np.ndarray, sample_rate: int, noise: float = 0.012, seed: int | None = None) -> np.ndarray:
@@ -36,7 +41,7 @@ class RadioStream:
     The loudness cannot be measured over the whole sentence before it starts, so it is taken from what has
     been heard so far, starting from a typical level."""
 
-    def __init__(self, sample_rate: int, noise: float = 0.012, seed: int | None = None):
+    def __init__(self, sample_rate: int, noise: float = 0.012, seed: int | None = None) -> None:
         self.sample_rate, self.noise = sample_rate, noise
         self.rng = np.random.default_rng(seed)
         self.sos = butter(4, [300, 3000], btype="bandpass", fs=sample_rate, output="sos")
@@ -60,7 +65,7 @@ class RadioStream:
         return np.clip(sosfilt(self.sos, tail), -1, 1).astype(np.float32)
 
 
-def radio_stream(pieces, sample_rate: int, noise: float = 0.012, seed: int | None = None):
+def radio_stream(pieces: Iterable, sample_rate: int, noise: float = 0.012, seed: int | None = None) -> Iterator:
     """`pieces` of clean speech, through the radio, as they come."""
     effect = RadioStream(sample_rate, noise, seed)
     try:

@@ -1,7 +1,7 @@
 // What the controllers call the flight, typed by the pilot. With none typed it is the flight plan's callsign, and with
 // no plan the registration in the aircraft's file.
 
-import { type FormEvent, useState } from 'react'
+import { type SubmitEvent, useState } from 'react'
 import type { Command, EngineState } from '../../shared/protocol'
 
 interface CallsignFormProps {
@@ -17,7 +17,7 @@ export function CallsignForm({ engine, send, onClose }: CallsignFormProps) {
     send({ cmd: 'callsign', callsign: next })
     onClose()
   }
-  const submit = (event: FormEvent): void => {
+  const submit = (event: SubmitEvent): void => {
     event.preventDefault()
     if (callsign.trim()) give(callsign.trim())
   }

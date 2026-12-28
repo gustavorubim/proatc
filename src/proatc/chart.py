@@ -7,9 +7,13 @@ The map never decides anything: it shows the taxi route the engine already gave.
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
-from .navdata import Airport, latlon
+from .navdata import Airport, latlon, wrap_lon
 from .taxi import TaxiNetwork
+
+if TYPE_CHECKING:
+    from typing import Any
 
 HOLD_BACK_M = 75  # the hold-short mark is drawn this far before the runway's centreline
 OFF_ROUTE_M = 250  # further than this from the highlighted route, it is worked out again
@@ -21,7 +25,7 @@ Point = tuple[float, float]
 
 def project(origin: Point, lat: float, lon: float) -> Point:
     """(metres east, metres north) of `origin`."""
-    east = (lon - origin[1]) * math.cos(math.radians(origin[0])) * 111_320
+    east = wrap_lon(lon - origin[1]) * math.cos(math.radians(origin[0])) * 111_320
     north = (lat - origin[0]) * 110_574
     return round(east, 1), round(north, 1)
 
@@ -95,7 +99,7 @@ def build_chart(airport: Airport, lines: list[str], net: TaxiNetwork) -> dict:
                 break
     runways = _runways(lines, origin)
     pavement = _pavement(lines, origin)
-    stands = [{"name": p.name, "at": list(project(origin, p.lat, p.lon))} for p in net.parking]
+    stands: list[dict[str, Any]] = [{"name": p.name, "at": list(project(origin, p.lat, p.lon))} for p in net.parking]
     xs: list[float] = []
     ys: list[float] = []
     for runway in runways:
@@ -148,12 +152,13 @@ def split_route(path: list[Point], position: Point, hold_index: int | None) -> t
     if hold_index is None or hold_index < ahead:
         return rest, [], None
     k = hold_index - ahead + 1  # the runway's point, in `rest`
-    need = HOLD_BACK_M
+    need: float = HOLD_BACK_M
     while k > 0:
         a, b = rest[k - 1], rest[k]
         length = math.dist(a, b)
         if length >= need:
             part = need / length if length else 0.0
+            # allowed(longitude): metres on the drawing
             stop = (round(b[0] + (a[0] - b[0]) * part, 1), round(b[1] + (a[1] - b[1]) * part, 1))
             return [*rest[:k], stop], [stop, *rest[k:]], stop
         need -= length

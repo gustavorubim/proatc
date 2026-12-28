@@ -30,16 +30,17 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from multiprocessing import get_context
+from typing import TYPE_CHECKING
 
 from . import flown, heard, ifr, restrictions, vfr
 from . import phraseology as say
 from .airways import open_airways
 from .atis import Issue
-from .centers import CenterIndex
+from .centers import CenterIndex, oceanic
 from .engine import ON_RUNWAY_NM, RUNWAY_END_NM, Engine
 from .flightplan import FlightPlan
 from .intents import Intent
-from .navdata import AirportDB, bearing, distance_nm, wrap_lon
+from .navdata import AirportDB, bearing, distance_nm, end_key, wrap_lon
 from .navfix import open_navfix
 from .procedures import NavaidNames
 from .radio import current_station
@@ -48,6 +49,18 @@ from .vectors import locate
 from .verify import BAD_TEXT, Report
 from .vfr import INFORMATION
 from .weather import Cloud, Weather
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from typing import Any
+
+    from .arrivalplan import Plan
+    from .centers import AnyStation
+    from .engine import Reply
+    from .navdata import Airport, Station
+    from .simstate import SimState
+    from .taxi import TaxiNetwork
+    from .vectors import Position
 
 SPEED_MS = 230.0
 WEATHER = Weather(wind_dir_true=270, wind_kt=9, clouds=[Cloud(0.4, 3500)], qnh_hpa=1009)
@@ -90,12 +103,18 @@ def shared_data(db: AirportDB) -> dict:
     return {"centers": db.centers, "navaids": NavaidNames(root), "navfix": open_navfix(root), "airways": open_airways(root)}
 
 
+def _known(db: AirportDB, ident: str) -> Airport:
+    airport = db.airport(ident)
+    assert airport is not None, f"{ident} is not in X-Plane's data"
+    return airport
+
+
 def fly(db: AirportDB, shared: dict, origin_ident: str, destination_ident: str) -> tuple[list[tuple[str, str]], list[str]]:
     """One flight from the climb to the destination controller's first instruction.
 
     Each hand-off is tuned and checked in on, as a copilot does. Returns (problems as (kind, detail),
     the radio work as lines of text)."""
-    origin, destination = db.airport(origin_ident), db.airport(destination_ident)
+    origin, destination = _known(db, origin_ident), _known(db, destination_ident)
     engine = Engine(db, seed=1, **shared)
     total = distance_nm(origin.lat, origin.lon, destination.lat, destination.lon)
     cruise = 36000 if total > 300 else 24000 if total > 160 else 12000
@@ -104,7 +123,8 @@ def fly(db: AirportDB, shared: dict, origin_ident: str, destination_ident: str) 
     heading = bearing(origin.lat, origin.lon, destination.lat, destination.lon)
     problems: list[tuple[str, str]] = []
     said: list[str] = []
-    feet, khz, silent, handoffs, in_contact = float(cruise), None, 0, 0, False
+    khz: int | None = None
+    feet, silent, handoffs, in_contact = float(cruise), 0, 0, False
     sent_to: Counter = Counter()
     last_sent: dict[str, float] = {}
     # The short way round: from Alaska (-163) to Anadyr (+177) is 20 degrees west across the date line, not
@@ -117,7 +137,7 @@ def fly(db: AirportDB, shared: dict, origin_ident: str, destination_ident: str) 
         remaining = total - step
         cleared = engine.flight.cleared_ft or cruise
         feet = max(cleared, feet - 320) if feet > cleared else feet
-        raw = {
+        raw: SimState = {
             "tail_number": "N123AB", "lat": lat, "lon": lon, "on_ground": 0, "elevation_m": feet * 0.3048,
             "agl_m": max(feet - destination.elev_ft, 500) * 0.3048, "groundspeed_ms": SPEED_MS, "heading_true": heading,
             "heading_mag": heading, "ias_kt": 280.0 if feet > 12000 else 240.0, "aircraft_type": "A20N", "zulu_seconds": 43200.0,
@@ -208,7 +228,7 @@ def how_far(done: int, total: int, problems: int, seconds: float) -> str:
     return f"{done} of {total} flights ({100 * done // total}%), {problems} with a problem, {ahead}"
 
 
-def sweep_flights(db: AirportDB, pairs: list[tuple[str, str]], progress=None, workers: int = 1) -> Report:
+def sweep_flights(db: AirportDB, pairs: list[tuple[str, str]], progress: Callable | None = None, workers: int = 1) -> Report:
     """Fly each pair and collect what broke, in the same shape of report as the airport sweep. `workers`: see
     `flights_flown`."""
     report = Report()
@@ -230,7 +250,7 @@ def sweep_flights(db: AirportDB, pairs: list[tuple[str, str]], progress=None, wo
     return report
 
 
-def _caught(fly, db: AirportDB, shared: dict, origin: str, destination: str):
+def _caught(fly: Callable, db: AirportDB, shared: dict, origin: str, destination: str) -> tuple | str:
     """`fly`, or the end of the traceback of what it raised."""
     try:
         return fly(db, shared, origin, destination)
@@ -243,7 +263,9 @@ def default_workers() -> int:
     return max(1, (os.cpu_count() or 1) - 2)
 
 
-def flights_flown(db: AirportDB, pairs: list[tuple[str, str]], fly, workers: int = 1, share=None):
+def flights_flown(
+    db: AirportDB, pairs: list[tuple[str, str]], fly: Callable, workers: int = 1, share: Callable | None = None
+) -> Iterator:
     """(origin, destination, what `fly(db, shared, origin, destination)` returned) for each pair, in the order of
     `pairs`, flown `workers` at once (`in_parallel`)."""
     outcomes = in_parallel(db, pairs, partial(_between, fly), workers, share)
@@ -251,11 +273,11 @@ def flights_flown(db: AirportDB, pairs: list[tuple[str, str]], fly, workers: int
         yield origin, destination, outcome
 
 
-def _between(fly, db: AirportDB, shared: dict, pair: tuple[str, str]):
+def _between(fly: Callable, db: AirportDB, shared: dict, pair: tuple[str, str]) -> tuple:
     return fly(db, shared, *pair)
 
 
-def in_parallel(db: AirportDB, items: list, work, workers: int = 1, share=None):
+def in_parallel(db: AirportDB, items: list, work: Callable, workers: int = 1, share: Callable | None = None) -> Iterator:
     """What `work(db, shared, item)` returned for each item, in the order of `items`. With `workers` above one the
     items are worked that many at once, each process with its own connection to the index and its own `shared_data`:
     a flight starts afresh (`Engine` forgets the last one's stations), so a flight flies the same in any process and
@@ -276,12 +298,12 @@ def in_parallel(db: AirportDB, items: list, work, workers: int = 1, share=None):
 _WORKER: dict = {}  # in a worker process of `in_parallel`: its index, shared data and work
 
 
-def _start_worker(path, work, share) -> None:
+def _start_worker(path: Any, work: Any, share: Any) -> None:
     db = AirportDB(path)
     _WORKER.update(db=db, shared=share(db), work=work)
 
 
-def _work_in_worker(item):
+def _work_in_worker(item: Any) -> Any:
     return _WORKER["work"](_WORKER["db"], _WORKER["shared"], item)
 
 
@@ -393,7 +415,7 @@ def _turned(current: float, wanted: float, most: float) -> float:
     return (current + max(-most, min(most, change))) % 360
 
 
-def _runway_course(airport, ident: str | None) -> float | None:
+def _runway_course(airport: Airport, ident: str | None) -> float | None:
     return next((heading for runway in airport.runways for end, heading in runway.ends() if end == ident), None)
 
 
@@ -401,7 +423,7 @@ def _on_centreline(threshold: tuple[float, float], course: float, miles_out: flo
     return _moved(*threshold, (course + 180) % 360, miles_out)
 
 
-def _listed_khz(db: AirportDB, airport, kind: str, lat: float, lon: float) -> int | None:
+def _listed_khz(db: AirportDB, airport: Airport, kind: str, lat: float, lon: float) -> int | None:
     """The frequency a pilot reads off the chart for this airport's station of this kind (the sector for where the
     aircraft is): tuned by hand, which tells the engine nothing about who should answer."""
     station = db.station_of(airport, kind, bearing(airport.lat, airport.lon, lat, lon))
@@ -416,7 +438,7 @@ def _number(words: str) -> int:
     return int("".join(DIGIT_WORDS[word] for word in words.split()))
 
 
-def _runway_said(text: str, airport, lead: str) -> str | None:
+def _runway_said(text: str, airport: Airport, lead: str) -> str | None:
     """The runway of this airport named in `text` right after `lead` ("approach runway", "cleared to land"...)."""
     found = []
     for end in (end for runway in airport.runways for end in (runway.end1, runway.end2)):
@@ -436,7 +458,7 @@ def _weathers(origin: str, destination: str) -> tuple[Weather, Weather | None]:
     return weather(first), (weather(second) if second and second != first else None)
 
 
-def _main_taxiways(network) -> set[int]:
+def _main_taxiways(network: TaxiNetwork) -> set[int]:
     """The nodes of the largest group of taxiways connected to each other."""
     seen: set[int] = set()
     best: set[int] = set()
@@ -468,7 +490,7 @@ class GateToGate:
         stream: int = 0, stars: bool = False, aircraft: str = AIRCRAFT, cruise: int | None = None,
         route: list[str] | None = None, wind: tuple[float, float] | None = None, low_fpm: float | None = None,
         jet: bool = False,
-    ):  # fmt: skip
+    ) -> None:  # fmt: skip
         """`aircraft`: the ICAO type the flight says it is ("mixed": one of several, by the city pair). `cruise`,
         `route` ([first waypoint, arrival]) and `wind` ((from, knots), the same for the whole flight) fly one given
         flight instead of the sweep's own: `proatc bench-real`. `jet`: the pilot comes down at a real jet's rates
@@ -479,12 +501,15 @@ class GateToGate:
         self.aircraft = MIXED_AIRCRAFT[zlib.crc32(pair.encode()) % len(MIXED_AIRCRAFT)] if aircraft == "mixed" else aircraft
         # A flight that files an arrival (STAR) where the destination has one from its side, and flies it as
         # published, to the runway it is told to expect, until it is given a heading.
-        self.stars, self.star_seen = stars, None
+        self.stars = stars
+        self.star_seen: list[tuple[float, float]] | None = None
         # A sky that is not empty: this many aircraft kept on final for the runway the arrival is vectored to.
-        self.stream, self.stream_nm, self.stream_t = stream, None, 0.0
+        self.stream, self.stream_t = stream, 0.0
+        self.stream_nm: list[float] | None = None
         # A pilot who asks: for a short approach and for normal speed, once each, when the engine offers the call.
-        self.asks, self.asked = ASKS if asks else (), set()
-        self.origin, self.destination = db.airport(origin_ident), db.airport(destination_ident)
+        self.asks = ASKS if asks else ()
+        self.asked: set[str] = set()
+        self.origin, self.destination = _known(db, origin_ident), _known(db, destination_ident)
         self.t = 0.0
         # The seed decides what differs from one flight to the next: the squawk, the stand, where final is joined
         # and where the arrival is slowed down. The same seed flies the same flight.
@@ -505,7 +530,7 @@ class GateToGate:
         self.stopped = False
         self.step = GROUND_STEP_S
         self.khz: int | None = None
-        self.station = None  # the last station that answered
+        self.station: AnyStation | None = None  # the last station that answered
         self.handed_to = ""  # the station named in the last hand-off, until somebody answers
         self.cleared: float | None = None  # the level read back last
         self.speed_kt: float | None = None  # the last speed limit given
@@ -542,7 +567,7 @@ class GateToGate:
         # What the flight looked like, for the measures (`flown.py`): none of it changes what the pilot does.
         self.track: list[tuple[float, float, float]] = []  # (seconds, feet, miles flown) while airborne
         self.planned: list[tuple[float, float]] = []  # (miles flown, the plan's miles to run) at each new plan
-        self._plan_seen = None
+        self._plan_seen: Plan | None = None
         self.flown_nm = 0.0
         # (kind of station, feet when said, level given, level held before, seconds)
         self.descents: list[tuple[str, float, float, float, float]] = []
@@ -586,7 +611,7 @@ class GateToGate:
         approach, a flight that has flown its arrival does not turn for the airport: see `_wanted_heading`.)"""
         flight = self.engine.flight
         points = [point for point in flight.sid_path[1:]] if flight.sid_path else []
-        if not self.stars or not flight.plan.star:
+        if not self.stars or not flight.plan or not flight.plan.star:
             return [*points, (self.destination.lat, self.destination.lon)]
         ifr._star(self.engine, self.destination)
         self.star_seen = flight.star_path
@@ -667,11 +692,11 @@ class GateToGate:
         if self.stage == "parked":
             self._check_parked()
 
-    def _first_station(self):
+    def _first_station(self) -> Station | None:
         """The station that gives the clearance; None: nobody to start with."""
         return next((s for s in (self.db.station_of(self.origin, k) for k in ("delivery", "ground", "tower")) if s), None)
 
-    def _starts_on(self, first) -> int:
+    def _starts_on(self, first: Station) -> int:
         """The frequency the radio is on when the flight starts: the station that gives the clearance."""
         return first.khz
 
@@ -691,9 +716,9 @@ class GateToGate:
         to_destination = distance_nm(plane.lat, plane.lon, self.destination.lat, self.destination.lon)
         return self.origin.elev_ft if to_origin < to_destination else self.destination.elev_ft
 
-    def _raw(self) -> dict:
+    def _raw(self) -> SimState:
         plane, flight = self.plane, self.engine.flight
-        raw = {
+        raw: SimState = {
             "tail_number": "N123AB", "lat": plane.lat, "lon": plane.lon, "on_ground": int(plane.on_ground),
             "elevation_m": plane.feet * 0.3048, "agl_m": max(plane.feet - self._ground_elevation(), 0.0) * 0.3048,
             "groundspeed_ms": plane.knots / 1.944, "heading_true": plane.heading, "heading_mag": plane.heading,
@@ -708,7 +733,7 @@ class GateToGate:
             self._add_stream(raw)
         return raw
 
-    def _add_stream(self, raw: dict) -> None:
+    def _add_stream(self, raw: SimState) -> None:
         """The sim's other aircraft: a stream on final for the runway the arrival is being vectored to, STREAM_GAP_NM
         apart and flying down to it. One that lands is followed by another further out, until the pilot is cleared
         for the approach: from then on those ahead land and nobody joins final behind them."""
@@ -742,14 +767,14 @@ class GateToGate:
         plane = self.plane
         return distance_nm(plane.lat, plane.lon, self.destination.lat, self.destination.lon) < self.total / 2
 
-    def _issue(self, station):
+    def _issue(self, station: AnyStation) -> Issue | None:
         if station.airport is None:
             return None
-        if self._shifted():
+        if self._shifted() and self.second_weather is not None:
             return Issue("L", self.second_weather, 43200.0)
         return Issue("K", self.first_weather, 43200.0)
 
-    def _radio(self, raw: dict) -> None:
+    def _radio(self, raw: SimState) -> None:
         _, station = current_station(self.db, raw) if self.khz else (None, None)
         if station is None:
             if not self.plane.on_ground and self.plane.feet > UNWORKED_ABOVE_FT:
@@ -770,7 +795,7 @@ class GateToGate:
         if call is not None:
             self._transmit(station, issue, raw, call)
 
-    def _answered(self, station) -> None:
+    def _answered(self, station: AnyStation) -> None:
         """A station answers on the tuned frequency: it must be the one the flight was sent to."""
         self.silent_nm, self.in_contact, self.station = 0.0, True, station
         if self.handed_to and not self.handed_to.startswith(station.callsign):
@@ -788,7 +813,7 @@ class GateToGate:
             elif station.kind == "center" and self.stage == "departure":
                 self.set_stage("en route")
 
-    def _silent(self, raw: dict) -> None:
+    def _silent(self, raw: SimState) -> None:
         """Nobody on the tuned frequency. After a hand-off that is a fault, and the flight stops there. In a gap the
         sim's data leaves between controllers, the pilot looks for whoever works this airspace, from the side panel."""
         plane = self.plane
@@ -827,7 +852,7 @@ class GateToGate:
         if here and here.freqs_khz:
             self.khz = here.freqs_khz[0]
 
-    def _calls(self, station, issue, raw) -> dict[str, dict]:
+    def _calls(self, station: AnyStation, issue: Issue | None, raw: SimState) -> dict[str, dict]:
         calls = self.engine.suggestions(station, issue, raw)
         for call in calls:
             if BAD_TEXT.search(call["text"].replace(f"{{{call.get('needs')}}}", "")):  # {fix}: filled in by the pilot
@@ -835,31 +860,33 @@ class GateToGate:
         self._said_aloud(calls, station, raw)
         return {call["label"]: call for call in calls}
 
-    def _said_aloud(self, calls: list[dict], station, raw) -> None:
+    def _said_aloud(self, calls: list[dict], station: AnyStation, raw: SimState) -> None:
         """What the words of these calls say by themselves (heard.py), when the pilot speaks them and does not click. They
         may be too little, and are then left to a language model; they must not be taken for another call."""
-        names = {"callsign": self.engine._callsign(raw), "station": station.callsign}
+        callsign = self.engine._callsign(raw)
         question = any(call.get("answers") for call in calls)
         for call in calls:
             kind = (call.get("intent") or {}).get("intent")
             if call.get("needs") or kind in (None, "readback") or (kind, call["label"], question) in self.spoken:
                 continue
             self.spoken.add((kind, call["label"], question))
-            read = heard.plainly(call["text"], calls, question=question, known=[], **names)
+            read = heard.plainly(call["text"], calls, question=question, known=[], callsign=callsign, station=station.callsign)
             if read is not None and read["intent"] != kind:
                 self.problem("a spoken call is taken for another", f"'{call['text']}': {read['intent']}, not {kind}")
 
-    def _read_aloud(self, text: str, reply, station, raw) -> None:
+    def _read_aloud(self, text: str, reply: Reply, station: AnyStation, raw: SimState) -> None:
         """A readback spoken: never taken for a right one when one item in it is wrong."""
-        names = {"callsign": self.engine._callsign(raw), "station": station.callsign}
-        read = heard.plainly(text, (), reply.text, reply.expect, known=[], **names)
+        read_as = partial(
+            heard.plainly, text, (), reply.text, known=[], callsign=self.engine._callsign(raw), station=station.callsign
+        )
+        read = read_as(expect=reply.expect)
         if read is not None and read["intent"] != "readback":
             self.problem("a spoken call is taken for another", f"'{text}': {read['intent']}, not a readback")
         for key, wrong in misheard(reply.expect):
-            if heard.plainly(text, (), reply.text, {**reply.expect, key: wrong}, known=[], **names) is not None:
+            if read_as(expect={**reply.expect, key: wrong}) is not None:
                 self.problem("a wrong readback is taken for a right one", f"{key} {wrong}: {text}")
 
-    def _transmit(self, station, issue, raw, call: dict) -> None:
+    def _transmit(self, station: AnyStation, issue: Issue | None, raw: SimState, call: dict) -> None:
         self.note("pilot", call["text"])
         reply = self.watch.handle(Intent.from_dict(call["intent"]), station, issue, raw)
         if reply is None:
@@ -868,7 +895,7 @@ class GateToGate:
         if reply.text:
             self._heard(station, issue, raw, reply)
 
-    def _heard(self, station, issue, raw, reply) -> None:
+    def _heard(self, station: AnyStation, issue: Issue | None, raw: SimState, reply: Reply) -> None:
         """A controller's transmission: checked, read back if it must be, and done."""
         flight = self.engine.flight
         self.note(station.callsign, reply.text)
@@ -888,7 +915,7 @@ class GateToGate:
                 return
         self._follow(station, reply)
 
-    def _read_back(self, station, issue, raw, reply) -> None:
+    def _read_back(self, station: AnyStation, issue: Issue | None, raw: SimState, reply: Reply) -> None:
         readback = self._calls(station, issue, raw).get("Read back")
         if readback is None:
             self.problem("no way forward", f"no 'Read back' offered for: {reply.text}", stop=True)
@@ -904,7 +931,7 @@ class GateToGate:
 
     # ---- doing what was said --------------------------------------------------------------------------------------
 
-    def _follow(self, station, reply) -> None:
+    def _follow(self, station: AnyStation, reply: Reply) -> None:
         expect, text, plane = reply.expect, reply.text, self.plane
         self.cleared_now = float(expect["altitude"]) if "altitude" in expect else None
         if self.cleared_now is not None:
@@ -930,8 +957,8 @@ class GateToGate:
             limit = float(_number(next(group for group in speed.groups() if group)))
             # "Or less" is a ceiling: it never speeds up an aircraft already slowed for a lower limit further on (a
             # descent given to Lohni at 250 knots, then "cross Busac at two niner zero knots or less" before it).
-            ceiling = "knots or less" in text and self.speed_kt is not None
-            self.speed_kt = min(limit, self.speed_kt) if ceiling else limit
+            ceiling = "knots or less" in text
+            self.speed_kt = min(limit, self.speed_kt) if ceiling and self.speed_kt is not None else limit
         elif "resume normal speed" in text or "no speed restrictions" in text:
             self.speed_kt = None
         if "heading" in expect and not plane.on_ground:
@@ -951,7 +978,7 @@ class GateToGate:
             self.handed_to = text.split("contact ", 1)[-1]
         self._ground_instruction(reply)
 
-    def _approach_words(self, station, text: str) -> None:
+    def _approach_words(self, station: AnyStation, text: str) -> None:
         """The approach and the runways, as the controller names them."""
         airport = self.destination
         expected = _runway_said(text, airport, r"expect [^,]*approach runway")
@@ -989,10 +1016,10 @@ class GateToGate:
                     if found is None or f"cleared {named} approach" in text:
                         found = (approach, fix)
         where = engine.navfix.position(found[1], airport.lat, airport.lon, 80) if found and engine.navfix else None
-        if where is None:
+        if where is None or found is None:
             self.problem("approach fix not on the chart", f"via {fix_words} for runway {runway}", stop=True)
             return
-        threshold, course = engine._threshold(airport, runway), _runway_course(airport, runway)
+        threshold, course = engine._threshold(airport, runway), self._course(airport, runway)
         legs = ifr.procedure_points(engine, found[0], found[1], airport)
         legs = legs if legs and legs[0] == where else [where, _on_centreline(threshold, course, JOIN_NM)]
         self.past_iaf, self.iaf, self.windows = False, where, []
@@ -1015,7 +1042,8 @@ class GateToGate:
             self.problem("sent down long before the approach begins", f"{given:,.0f} ft with {spare:.0f} NM to spare: {text}")
 
     def _miles_to_iaf(self) -> float:
-        miles, here = 0.0, (self.plane.lat, self.plane.lon)
+        miles = 0.0
+        here: tuple[float, float] = (self.plane.lat, self.plane.lon)
         for point in self.lateral[1]:
             miles, here = miles + distance_nm(*here, *point), point
             if point == self.iaf:
@@ -1026,20 +1054,22 @@ class GateToGate:
         """Cleared to "descend via the arrival": on along it to the fix the approach begins at, at the altitudes the
         chart has at its waypoints. Returns the waypoints still to fly before the fix."""
         engine, plane, plan = self.engine, self.plane, self.engine.flight.plan
-        star = engine.flight.star_procedure
+        star, navfix = engine.flight.star_procedure, engine.navfix
+        assert navfix is not None, "the approach's first fix was found with it (`_fly_procedure`)"
         if self.lateral[0] == "route":
             self._arrival_to_the_runway()  # the runway may have been given with this very clearance
-            if not any(distance_nm(*point, *fix) < 1.0 for point in self.lateral[1]):
+            ahead: list[tuple[float, float]] = self.lateral[1]
+            if not any(distance_nm(*point, *fix) < 1.0 for point in ahead):
                 # Told the runway before the arrival's first waypoint, when its new part could not be laid yet.
                 self.star_seen = None
                 self._arrival_to_the_runway()
-        route = list(self.lateral[1]) if self.lateral[0] == "route" else []
+        route: list[tuple[float, float]] = list(self.lateral[1]) if self.lateral[0] == "route" else []
         at_fix = next((index for index, point in enumerate(route) if distance_nm(*point, *fix) < 1.0), None)
         legs = star.chain("STAR", self.approach_runway, plan.route or []) if star and plan else []
         before = route[:at_fix] if at_fix is not None else []
         for point in [*before, fix]:
             for leg in legs:
-                where = engine.navfix.position(leg.fix, self.destination.lat, self.destination.lon, 300) if leg.fix else None
+                where = navfix.position(leg.fix, self.destination.lat, self.destination.lon, 300) if leg.fix else None
                 if not where or not leg.altitude_ft or distance_nm(*where, *point) > 1.0:
                     continue
                 lowest = {"-": None, "B": leg.altitude2_ft}.get(leg.alt_descr, leg.altitude_ft)
@@ -1069,7 +1099,9 @@ class GateToGate:
             floor = max(floor, lower or 0.0)
             if upper is not None:
                 highest = min(highest, upper + max(miles - WAYPOINT_NM, 0.0) * slope)
-        after = [*self.lateral[1], self._final()[0]]
+        final = self._final()
+        assert final is not None, "an approach is flown to a runway"
+        after = [*self.lateral[1], final[0]]
         after = after[after.index(last) :] if last in after else after
         to_run = miles + sum(distance_nm(*a, *b) for a, b in zip(after, after[1:]))
         highest = min(highest, self.destination.elev_ft + 50 + to_run * slope)
@@ -1095,11 +1127,11 @@ class GateToGate:
             # The lowest altitude an approach to the runway publishes before it: at its final approach fix.
             heights = [a.faf_ft or a.platform_ft for a in approaches if a.runway == runway and a.platform_ft]
             published = min(heights) if heights else None  # any approach to that runway publishes it
-            floor = min(sector, published) if published and sector else (sector or published or 0)
+            floor: float = min(sector, published) if published and sector else (sector or published or 0)
             floor = max(floor, airport.elev_ft + 1000)
         else:
             floor = (navfix.grid_safe_ft(plane.lat, plane.lon) if navfix else None) or 0
-            if self.engine.flight.has_been_airborne and self.destination:
+            if self.engine.flight.has_been_airborne:
                 # On its arrival, the altitude the arrival publishes at its next waypoint, where the data gives one:
                 # the grid's cell can hold mountains far from the arrival's track.
                 published = ifr._published_floor_ft(engine, self.destination, {"lat": plane.lat, "lon": plane.lon})
@@ -1129,7 +1161,7 @@ class GateToGate:
         if joins < 4 or above > 1000:
             self.problem("intercept too close or too high", f"joins final {joins:.1f} NM out, {above:,.0f} ft above the path")
 
-    def _ground_instruction(self, reply) -> None:
+    def _ground_instruction(self, reply: Reply) -> None:
         """What the pilot does on the ground with what was said: push, taxi, cross, line up, vacate."""
         text, airport = reply.text, self._ground_airport()
         for end in [end for runway in airport.runways for end in (runway.end1, runway.end2)]:
@@ -1163,11 +1195,17 @@ class GateToGate:
             self._start_taxi("stand")
 
     @staticmethod
-    def _runway_name(airport, end: str) -> str:
+    def _course(airport: Airport, runway: str) -> float:
+        course = _runway_course(airport, runway)
+        assert course is not None, f"{airport.ident} has a runway {runway}: it was named by its own runways"
+        return course
+
+    @staticmethod
+    def _runway_name(airport: Airport, end: str) -> str:
         runway = next(runway for runway in airport.runways if end in (runway.end1, runway.end2))
         return f"{runway.end1}/{runway.end2}"
 
-    def _next_call(self, station, issue, raw) -> dict | None:
+    def _next_call(self, station: AnyStation, issue: Issue | None, raw: SimState) -> dict | None:
         """The call that moves the flight on from here, from the engine's menu; None when there is nothing to say."""
         flight, plane = self.engine.flight, self.plane
         wanted: str | None = None
@@ -1209,7 +1247,7 @@ class GateToGate:
                     self.problem("no way forward", f"no call to check in with {station.callsign}", stop=True)
                 return found
             # Oceanic airspace has no radar: the first call there is a position report.
-            wanted = "Position report" if station.kind == "center" and station.center.oceanic else "Check in"
+            wanted = "Position report" if oceanic(station) else "Check in"
         elif not plane.on_ground and station.kind == "tower" and self._ready_to_report_final():
             wanted = "Final"
         if wanted is None:
@@ -1219,7 +1257,7 @@ class GateToGate:
             self.problem("no way forward", f"no '{wanted}' call offered by {station.callsign}", stop=True)
         return calls.get(wanted)
 
-    def _asks(self, station, issue, raw) -> dict | None:
+    def _asks(self, station: AnyStation, issue: Issue | None, raw: SimState) -> dict | None:
         """A request the pilot makes because it may: the first of `asks` on the engine's menu here, once a flight."""
         if station.key not in self.engine.flight.contacted or len(self.asked) == len(self.asks):
             return None
@@ -1250,7 +1288,12 @@ class GateToGate:
 
     # ---- on the ground --------------------------------------------------------------------------------------------
 
-    def _ground_airport(self):
+    def _runway_out(self) -> str:
+        """The departure runway, for what is done only once it is known."""
+        assert self.departure_runway is not None, "said in the taxi clearance: without it the flight stops there"
+        return self.departure_runway
+
+    def _ground_airport(self) -> Airport:
         return self.origin if not self.engine.flight.has_been_airborne else self.destination
 
     def _start_taxi(self, goal: str) -> None:
@@ -1285,8 +1328,8 @@ class GateToGate:
         self.lateral, self.holding_short = ("path", points), None
         self.hold_short_said, self.crossing_cleared = set(self.hold_short_said), set()  # this airport's, from now on
 
-    def _check_reaches_runway(self, airport, end: tuple[float, float]) -> None:
-        runway = self.departure_runway
+    def _check_reaches_runway(self, airport: Airport, end: tuple[float, float]) -> None:
+        runway = self._runway_out()
         offset = self.engine._offset_nm(airport, runway, {"lat": end[0], "lon": end[1]})
         if offset is None or offset > 0.03:
             far = distance_nm(*end, *self.engine._threshold(airport, runway)) * 1852
@@ -1336,7 +1379,7 @@ class GateToGate:
             plane.lat, plane.lon, plane.heading = lat, lon, heading
             budget -= piece
         plane.knots = 0.0 if self.holding_short or not points else TAXI_KT
-        departure = self.stage == "taxi out" and self._runway_name(self.origin, self.departure_runway)
+        departure = self.stage == "taxi out" and self._runway_name(self.origin, self._runway_out())
         if self.stage == "taxi out" and (not points or self.holding_short == departure):
             self.holding_short = None
             self.set_stage("ready")
@@ -1351,18 +1394,18 @@ class GateToGate:
 
     def _backtrack(self) -> None:
         """Cleared to backtrack: onto the runway and along it to the threshold, then turned round to wait."""
-        runway = self.departure_runway
+        runway = self._runway_out()
         self.crossing_cleared.add(self._runway_name(self.origin, runway))
         # Turned round on the runway a little way in from its end, as on a turn pad: not exactly on the threshold.
         threshold = self.engine._threshold(self.origin, runway)
-        turn = _moved(*threshold, _runway_course(self.origin, runway), TURN_PAD_NM)
+        turn = _moved(*threshold, self._course(self.origin, runway), TURN_PAD_NM)
         self.lateral = ("path", [turn])
         self.set_stage("backtracking")
 
     def _line_up(self) -> None:
         """At the end of the taxi route, on the runway: turned onto its heading, where the aircraft is."""
-        plane, runway = self.plane, self.departure_runway
-        course = _runway_course(self.origin, runway)
+        plane, runway = self.plane, self._runway_out()
+        course = self._course(self.origin, runway)
         if self.engine._offset_nm(self.origin, runway, {"lat": plane.lat, "lon": plane.lon}) is None:
             self.problem("lined up off the runway", f"runway {runway}", stop=True)
             return
@@ -1396,8 +1439,9 @@ class GateToGate:
     def _backtrack_to_exit(self) -> None:
         """Turned round on the runway and back along it to the nearest taxiway that leaves it behind the aircraft."""
         plane, network = self.plane, self.engine.network(self.destination)
-        name = next((n for n in network.runway_nodes if self.landing_cleared in n.split("/")
-                     or any(end.lstrip("0") == self.landing_cleared.lstrip("0") for end in n.split("/"))), None)  # fmt: skip
+        runway = self.landing_cleared
+        assert runway is not None, "it was cleared to land by the tower that tells it to backtrack"
+        name = next((n for n in network.runway_nodes if end_key(runway) in map(end_key, n.split("/"))), "")
         nodes = [n for n in network.runway_nodes.get(name, ()) if n in network.taxi_nodes()]
         if isinstance(self.backtrack_said, str):  # only where the taxiway the tower named leaves the runway
             nodes = [n for n in nodes if any(say.taxiway(e.name) == self.backtrack_said for e in network.both_ways.get(n, []))]
@@ -1482,13 +1526,23 @@ class GateToGate:
         an approach of the pilot's own, the runway the tower gave."""
         runway = self.approach_runway or self.landing_runway
         course = _runway_course(self.destination, runway)
-        if course is None:
+        if runway is None or course is None:
             return None
         return self.engine._threshold(self.destination, runway), course
 
-    def _final_position(self):
+    def _final_position(self) -> Position | None:
         final = self._final()
         return locate(self.plane.lat, self.plane.lon, *final) if final else None
+
+    def _to_final(self) -> tuple[tuple[float, float], float]:
+        """`_final`, for a flight that is on an approach: it has a runway."""
+        final = self._final()
+        assert final is not None, "an approach is flown to a runway"
+        return final
+
+    def _from_final(self) -> Position:
+        """`_final_position`, for a flight that is on an approach."""
+        return locate(self.plane.lat, self.plane.lon, *self._to_final())
 
     def _wanted_heading(self) -> float:
         if self.lateral[0] == "route":
@@ -1525,7 +1579,7 @@ class GateToGate:
         if mode == "heading":
             return value
         if mode == "intercept":
-            position = self._final_position()
+            position = self._from_final()
             if position.cross_nm < CAPTURE_NM or (self.side is not None and position.side != self.side):
                 self.lateral = ("final", None)
                 return self._wanted_heading()
@@ -1534,20 +1588,20 @@ class GateToGate:
         if mode == "own":
             return self._own_approach_heading()
         if mode == "final":
-            final, position = self._final(), self._final_position()
+            final, position = self._to_final(), self._from_final()
             toward = 1 if position.side == "left" else -1
             return (final[1] + toward * min(30.0, position.cross_nm * 40)) % 360
         return plane.heading
 
     def _joins_final(self) -> bool:
-        final, position = self._final(), self._final_position()
+        final, position = self._to_final(), self._from_final()
         inbound = abs((self.plane.heading - final[1] + 180) % 360 - 180) < 90  # not crossing it outbound
         return inbound and position.cross_nm < 3 and 2 < position.along_nm <= JOIN_NM + 0.5
 
     def _own_approach_heading(self) -> float:
         """No vectors: to a point on the extended centreline, then down final."""
         final, position = self._final(), self._final_position()
-        if final is None:
+        if final is None or position is None:
             return self.plane.heading
         inbound = abs((self.plane.heading - final[1] + 180) % 360 - 180) < 60  # not flying out along it
         if position.along_nm >= 4 and position.cross_nm < 1.5 and inbound:
@@ -1594,16 +1648,16 @@ class GateToGate:
         elif self.lateral[0] == "procedure" and self.past_iaf:
             # Past the initial fix, cleared for the approach: down the procedure's profile, about three degrees, over
             # the track miles of its legs still to fly.
-            path = [(plane.lat, plane.lon), *self.lateral[1], self._final()[0]]
+            path = [(plane.lat, plane.lon), *self.lateral[1], self._to_final()[0]]
             remaining = sum(distance_nm(*a, *b) for a, b in zip(path, path[1:]))
             target = min(target, elevation + 50 + remaining * GLIDE_FT_PER_NM)
         elif self.lateral[0] == "final":
-            position = self._final_position()
+            position = self._from_final()
             if position.cross_nm < 1.0:
                 target = min(target, elevation + 50 + max(position.along_nm, 0.0) * GLIDE_FT_PER_NM)
             elif self.past_iaf:
                 # Off a procedure's curved legs onto a short final at an angle: still down the path to the runway.
-                remaining = distance_nm(plane.lat, plane.lon, *self._final()[0])
+                remaining = distance_nm(plane.lat, plane.lon, *self._to_final()[0])
                 target = min(target, elevation + 50 + remaining * GLIDE_FT_PER_NM)
             elif self.approach_runway is None:
                 target = min(target, elevation + 3000)
@@ -1677,7 +1731,7 @@ class GateToGate:
         self.problem("never handed to the destination", f"still with {where} {remaining:.0f} NM out", stop=True)
 
     def _check_final(self) -> None:
-        position = self._final_position()
+        position = self._from_final()
         station = self.station
         if position.along_nm < 4 and position.cross_nm < 1 and station is not None and station.kind != "tower":
             self.problem("not handed to tower", f"{position.along_nm:.1f} NM out, still with {station.callsign}", stop=True)
@@ -1706,7 +1760,7 @@ class GateToGate:
             self.problem("landed without a landing clearance", f"runway {runway}", stop=True)
             return
         course = _runway_course(self.destination, runway)
-        if course is None:
+        if runway is None or course is None:
             self.problem("no runway to land on", f"runway {runway} at {self.destination.ident}", stop=True)
             return
         if runway != self.approach_runway and self.approach_runway:
@@ -1721,9 +1775,9 @@ class GateToGate:
 
     # ---- what the flight looked like --------------------------------------------------------------------------------
 
-    def record(self) -> dict:
+    def record(self) -> dict[str, Any]:
         """The flight in one line: its problems by kind and, when it landed, its measures and findings (`flown.py`)."""
-        found = {
+        found: dict[str, Any] = {
             "flight": f"{self.origin.ident}-{self.destination.ident}", "aircraft": self.aircraft, "cruise": self.cruise,
             "problems": sorted({kind for kind, _ in self.problems}), "landed": self.landed,
         }  # fmt: skip
@@ -1758,7 +1812,9 @@ def fly_full(
     return GateToGate(db, shared, origin_ident, destination_ident, seed, asks, stream, stars).run()
 
 
-def fly_recorded(db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, **how) -> tuple[list, list[str], dict]:
+def fly_recorded(
+    db: AirportDB, shared: dict, origin_ident: str, destination_ident: str, **how: Any
+) -> tuple[list, list[str], dict]:
     """`fly_full`, and the flight's record with it: (problems, radio work, record). `how` is what `GateToGate` takes."""
     flight = GateToGate(db, shared, origin_ident, destination_ident, **how)
     problems, said = flight.run()
@@ -1766,14 +1822,19 @@ def fly_recorded(db: AirportDB, shared: dict, origin_ident: str, destination_ide
 
 
 def sweep_full(
-    db: AirportDB, pairs: list[tuple[str, str]], progress=None, fly=None, records: list[dict] | None = None, workers: int = 1
+    db: AirportDB,
+    pairs: list[tuple[str, str]],
+    progress: Callable | None = None,
+    fly: Callable | None = None,
+    records: list[dict] | None = None,
+    workers: int = 1,
 ) -> tuple[list[tuple[str, list, list]], float]:
     """Fly each pair gate to gate. Returns ([(flight, problems, radio work)], seconds). `fly` flies one flight:
     `fly_full`, `fly_recorded`, or `mistakes.fly_mistaken` for a pilot who makes mistakes. `records` is filled with
     one record a flight (`GateToGate.record`; the problems alone from a `fly` that gives no record). `workers`: see
     `flights_flown`."""
     started = time.perf_counter()
-    results = []
+    results: list[tuple[str, list, list]] = []
     for number, (origin, destination, outcome) in enumerate(flights_flown(db, pairs, fly or fly_full, workers)):
         if progress and number and number % PROGRESS_EVERY == 0:
             failed = sum(1 for _, problems, _ in results if problems)

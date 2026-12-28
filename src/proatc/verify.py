@@ -19,20 +19,29 @@ import time
 import traceback
 from collections import Counter
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from . import chatter, restrictions, vfr
 from .airspace import open_airspace
 from .airways import open_airways
 from .atis import Issue, compose, runways_in_use
 from .centers import CenterIndex
-from .engine import Engine
+from .engine import Engine, Reply
 from .flightplan import FlightPlan
 from .intents import Intent
-from .navdata import AirportDB
+from .navdata import AirportDB, wrap_lon
 from .navfix import open_navfix
 from .procedures import NavaidNames, choose_approach, route_fixes, spoken_name
 from .taxi import assign_stand, route_to_point, route_to_runway
 from .weather import Cloud, Weather
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .navdata import Airport
+    from .procedures import Procedures
+    from .simstate import SimState
+    from .taxi import TaxiNetwork
 
 WINDS = (0, 90, 180, 270)
 # What a controller's sentence must never contain: a value that was not filled in, or broken joins.
@@ -70,9 +79,9 @@ def pick_airports(db: AirportDB, count: int, seed: int = 1) -> list[str]:
     return big + rest[: count - len(big)]
 
 
-def _raw(airport, north_nm: float, east_nm: float, feet: float, heading: float, ground: bool = False) -> dict:
+def _raw(airport: Airport, north_nm: float, east_nm: float, feet: float, heading: float, ground: bool = False) -> SimState:
     lat = airport.lat + north_nm / 60
-    lon = airport.lon + east_nm / (60 * max(math.cos(math.radians(airport.lat)), 0.05))
+    lon = wrap_lon(airport.lon + east_nm / (60 * max(math.cos(math.radians(airport.lat)), 0.05)))
     return {
         "tail_number": "N123AB", "lat": lat, "lon": lon, "on_ground": int(ground), "elevation_m": feet * 0.3048,
         "agl_m": 0.0 if ground else max(feet - airport.elev_ft, 100) * 0.3048, "groundspeed_ms": 0.0 if ground else 90.0,
@@ -81,16 +90,17 @@ def _raw(airport, north_nm: float, east_nm: float, feet: float, heading: float, 
     }  # fmt: skip
 
 
-def sweep(db: AirportDB, idents: list[str], progress=None) -> Report:
+def sweep(db: AirportDB, idents: list[str], progress: Callable[[str], None] | None = None) -> Report:
     report = Report()
     root = db.xplane_root
-    shared = {
-        "centers": CenterIndex.open(root), "navaids": NavaidNames(root), "navfix": open_navfix(root),
-        "airspace": open_airspace(root), "airways": open_airways(root),
-    }  # fmt: skip
+    centers, navaids, navfix = CenterIndex.open(root), NavaidNames(root), open_navfix(root)
+    airspace, airways = open_airspace(root), open_airways(root)
     started = time.perf_counter()
 
-    def check(ident: str, name: str, action) -> object:
+    def new_engine(seed: int) -> Engine:
+        return Engine(db, seed=seed, centers=centers, navaids=navaids, navfix=navfix, airspace=airspace, airways=airways)
+
+    def check[Found](ident: str, name: str, action: Callable[[], Found]) -> Found | None:
         report.checks[name] += 1
         try:
             return action()
@@ -98,15 +108,16 @@ def sweep(db: AirportDB, idents: list[str], progress=None) -> Report:
             report.failures.append((ident, name, traceback.format_exc(limit=4).strip()))
             return None
 
-    def said(ident: str, name: str, reply) -> None:
-        text = getattr(reply, "text", reply) or ""
+    def said(ident: str, name: str, reply: Reply | str | None) -> None:
+        text = (reply.text if isinstance(reply, Reply) else reply) or ""
         if text and BAD_TEXT.search(text):
             report.failures.append((ident, name, f"reads wrong: {text}"))
 
     for number, ident in enumerate(idents):
-        airport = check(ident, "airport", lambda ident=ident: db.airport(ident))
-        if airport is None or not airport.runways:
+        found_airport = check(ident, "airport", lambda: db.airport(ident))
+        if found_airport is None or not found_airport.runways:
             continue
+        airport: Airport = found_airport
         report.airports += 1
         if progress and number % 50 == 0:
             progress(f"{number}/{len(idents)} {ident}")
@@ -115,71 +126,73 @@ def sweep(db: AirportDB, idents: list[str], progress=None) -> Report:
         weather = Weather(wind_dir_true=wind, wind_kt=9, clouds=[Cloud(0.4, 3500)], qnh_hpa=1009)
         issue = Issue("K", weather, 43200.0)
         for direction in WINDS:
-            check(ident, "runways in use", lambda d=direction: runways_in_use(airport, d, 12) or 1 / 0)
+            check(ident, "runways in use", lambda: runways_in_use(airport, direction, 12) or 1 / 0)
         said(ident, "atis", check(ident, "atis", lambda: compose(airport, weather, "K", 43200.0, 0.0)))
 
-        engine = Engine(db, seed=1, **shared)
+        engine = new_engine(1)
         drawn = check(ident, "map", lambda: json.loads(json.dumps(engine.chart(ident))))
         if drawn is not None and not all(math.isfinite(value) and abs(value) < 30_000 for value in drawn["bounds"]):
             report.failures.append((ident, "map", f"bounds {drawn['bounds']}"))
-        procedures = check(ident, "procedures", lambda: engine.procedures(ident))
+        found_procedures = check(ident, "procedures", lambda: engine.procedures(ident))
         active = runways_in_use(airport, wind, 9)
-        if procedures is not None:
+        if found_procedures is not None:
+            procedures: Procedures = found_procedures
             for kind, table in (("SID", procedures.sids), ("STAR", procedures.stars)):
                 for procedure in list(table.values())[:5]:
                     route = sorted(procedure.end_fixes() | procedure.start_fixes())
                     for runway in active[:2]:
-                        check(ident, f"{kind} legs", lambda p=procedure, k=kind, r=runway, rt=route: p.chain(k, r, rt))
+                        check(ident, f"{kind} legs", lambda: procedure.chain(kind, runway, route))
                         build = restrictions.build_sid if kind == "SID" else restrictions.build
                         check(
                             ident,
                             f"{kind} restrictions",
-                            lambda b=build, p=procedure, r=runway, rt=route: b(engine, p, airport, r, rt),
+                            lambda: build(engine, procedure, airport, runway, route),
                         )
                     said(
                         ident,
                         f"{kind} name",
-                        check(
-                            ident, f"{kind} name", lambda p=procedure: spoken_name(p, shared["navaids"], airport.lat, airport.lon)
-                        ),
+                        check(ident, f"{kind} name", lambda: spoken_name(procedure, navaids, airport.lat, airport.lon)),
                     )
             for runway in active[:2]:
-                approach = check(ident, "approach", lambda r=runway: choose_approach(procedures, r))
+                approach = check(ident, "approach", lambda: choose_approach(procedures, runway))
                 if approach is not None:
                     check(ident, "approach fixes", approach.initial_fixes)
 
-        network = check(ident, "taxi network", lambda: engine.network(airport))
-        if network is not None and network.usable and network.parking:
+        found_network = check(ident, "taxi network", lambda: engine.network(airport))
+        if found_network is not None and found_network.usable and found_network.parking:
+            network: TaxiNetwork = found_network
             for stand in rng.sample(network.parking, min(2, len(network.parking))):
                 for runway in active[:2]:
                     check(
                         ident,
                         "taxi route",
-                        lambda s=stand, r=runway: route_to_runway(network, s.lat, s.lon, r, engine._threshold(airport, r)),
+                        lambda: route_to_runway(network, stand.lat, stand.lon, runway, engine._threshold(airport, runway)),
                     )
-                check(ident, "taxi to stand", lambda s=stand: route_to_point(network, airport.lat, airport.lon, (s.lat, s.lon)))
+                check(ident, "taxi to stand", lambda: route_to_point(network, airport.lat, airport.lon, (stand.lat, stand.lon)))
             check(ident, "stand", lambda: assign_stand(network, "jets", "BAW", (airport.lat, airport.lon), rng))
         check(ident, "zone", lambda: vfr.zone(engine, airport))
         for runway in active[:1]:
-            check(ident, "circuit", lambda r=runway: vfr.pattern_side(engine, airport, r))
+            check(ident, "circuit", lambda: vfr.pattern_side(engine, airport, runway))
 
         # A departure and an arrival through whatever stations the airport has, IFR then VFR.
         far = db.airport("EGLL" if ident != "EGLL" else "LFPG")
         stations = {
-            kind: db.station_of(airport, kind) for kind in ("delivery", "ground", "tower", "approach", "departure", "unicom")
+            kind: works
+            for kind in ("delivery", "ground", "tower", "approach", "departure", "unicom")
+            if (works := db.station_of(airport, kind)) is not None
         }
         parked = _raw(airport, 0.0, 0.0, airport.elev_ft, 0.0, ground=True)
-        if network is not None and network.parking:
-            stand = network.parking[0]
+        if found_network is not None and found_network.parking:
+            stand = found_network.parking[0]
             parked["lat"], parked["lon"] = stand.lat, stand.lon
         for rules in ("IFR", "VFR"):
-            engine = Engine(db, seed=2, **shared)
+            engine = new_engine(2)
             if rules == "IFR" and far is not None:
                 engine.set_plan(FlightPlan(ident, far.ident, [], 34000, callsign="BAW123"))
             for kind in ("delivery", "ground", "tower", "unicom"):
-                station = stations[kind]
-                if station is None:
+                if kind not in stations:
                     continue
+                station = stations[kind]
                 for name in (
                     "request_clearance",
                     "request_pushback",
@@ -188,22 +201,20 @@ def sweep(db: AirportDB, idents: list[str], progress=None) -> Report:
                     "ready_for_departure",
                 ):
                     intent = Intent(name, flight_rules=rules)
-                    reply = check(
-                        ident, f"{rules} ground calls", lambda s=station, i=intent: engine.handle(i, s, issue, parked, 0.0)
-                    )
+                    reply = check(ident, f"{rules} ground calls", lambda: engine.handle(intent, station, issue, parked, 0.0))
                     said(ident, f"{rules} ground calls", reply)
                     engine.flight.pending = None
-                    check(ident, "suggestions", lambda s=station: engine.suggestions(s, issue, parked))
-                    said(ident, "unprompted", check(ident, "unprompted", lambda s=station: engine.tick(s, issue, parked)))
-            airborne = Engine(db, seed=3, **shared)
+                    check(ident, "suggestions", lambda: engine.suggestions(station, issue, parked))
+                    said(ident, "unprompted", check(ident, "unprompted", lambda: engine.tick(station, issue, parked)))
+            airborne = new_engine(3)
             airborne.flight.has_been_airborne = True
             if rules == "IFR" and far is not None:
                 airborne.set_plan(FlightPlan(far.ident, ident, [], 34000, callsign="BAW123"))
                 airborne.flight.origin_ident, airborne.flight.rules, airborne.flight.cleared_ft = far.ident, "IFR", 9000
             for kind in ("approach", "tower", "unicom"):
-                station = stations[kind]
-                if station is None:
+                if kind not in stations:
                     continue
+                station = stations[kind]
                 for north, east, feet, heading, name in (
                     (-28.0, 6.0, airport.elev_ft + 8000, 350.0, "check_in"),
                     (-20.0, 6.0, airport.elev_ft + 6000, 350.0, "inbound"),
@@ -214,23 +225,18 @@ def sweep(db: AirportDB, idents: list[str], progress=None) -> Report:
                 ):
                     raw = _raw(airport, north, east, feet, heading)
                     intent = Intent(name, flight_rules=rules, position="final" if name == "position_report" else None)
-                    reply = check(
-                        ident, f"{rules} air calls", lambda s=station, i=intent, r=raw: airborne.handle(i, s, issue, r, 0.0)
-                    )
+                    reply = check(ident, f"{rules} air calls", lambda: airborne.handle(intent, station, issue, raw, 0.0))
                     said(ident, f"{rules} air calls", reply)
                     airborne.flight.pending = None
-                    said(ident, "unprompted", check(ident, "unprompted", lambda s=station, r=raw: airborne.tick(s, issue, r)))
+                    said(ident, "unprompted", check(ident, "unprompted", lambda: airborne.tick(station, issue, raw)))
                     airborne.flight.pending = None
-                    check(ident, "suggestions", lambda s=station, r=raw: airborne.suggestions(s, issue, r))
+                    check(ident, "suggestions", lambda: airborne.suggestions(station, issue, raw))
                     check(ident, "summary", airborne.summary)
         for station in stations.values():
-            if station is not None:
-                found = check(
-                    ident, "chatter", lambda s=station: chatter.exchange(s, issue, engine, rng, "Speedbird one two three")
-                )
-                if found:
-                    said(ident, "chatter", found[1])
-                    said(ident, "chatter", found[2])
+            found = check(ident, "chatter", lambda: chatter.exchange(station, issue, engine, rng, "Speedbird one two three"))
+            if found:
+                said(ident, "chatter", found[1])
+                said(ident, "chatter", found[2])
     report.seconds = time.perf_counter() - started
     return report
 

@@ -75,7 +75,7 @@ def home(tmp_path):
     return db, engine
 
 
-def call(home, khz, name, where=STAND, **state):  # noqa: F811
+def call(home, khz, name, where=STAND, **state):
     db, engine = home
     raw = {**taxiing(*where), "groundspeed_ms": 0.0, "com1_khz": khz, **state}
     reply = engine.handle(Intent(name), current_station(db, raw)[1], ISSUE, raw)

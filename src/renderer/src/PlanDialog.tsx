@@ -163,14 +163,14 @@ function Weather({ plan }: { plan: Briefing }) {
           : 'The plan came without weather reports.'}
       </p>
       {airports.map(([label, airport]) => (
-        <AirportWeather key={`${label}${airport.ident}`} label={label} airport={airport} />
+        <AirportWeather key={`${label}${airport.ident ?? ''}`} label={label} airport={airport} />
       ))}
     </>
   )
 }
 
 function end(airport: BriefingAirport): string {
-  return airport.runway ? `${airport.ident} / ${airport.runway}` : (airport.ident ?? '')
+  return [airport.ident, airport.runway].filter(Boolean).join(' / ')
 }
 
 /** The flight plan to read during the flight: what SimBrief worked out, and the FAA's charts. Nothing in it changes the
@@ -201,7 +201,7 @@ export function PlanDialog({
   const chartsId = engine?.plan?.charts ?? ''
   const briefed = Boolean(plan || engine?.plan?.briefing)
   const tabs = TABS.filter(([name]) => (name === 'charts' ? chartsId !== '' : briefed || !chartsId))
-  const tab = tabs.some(([name]) => name === chosen) ? chosen : tabs[0][0]
+  const tab = tabs.some(([name]) => name === chosen) ? chosen : (tabs[0]?.[0] ?? first)
   const notes = plan ? [planChanged(plan, engine), planAge(plan, now)].filter(Boolean) : []
   return (
     <div className="scrim" onClick={onClose}>

@@ -5,11 +5,15 @@ The model only interprets speech here. What the controller answers is decided by
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, fields
+from typing import TYPE_CHECKING
 
 from .emergency import NATURES, said
+from .outside import number, read_json
+
+if TYPE_CHECKING:
+    from typing import Any
 
 INTENTS = {
     "radio_check": "radio check or test call",
@@ -200,7 +204,7 @@ def _clean(data: dict) -> Intent:
     intent = Intent()
     known = {f.name for f in fields(Intent)}
     data = {k: v for k, v in data.items() if k in known and v not in (None, "", "null")}
-    if data.get("intent") in INTENTS:
+    if isinstance(data.get("intent"), str) and data["intent"] in INTENTS:
         intent.intent = data["intent"]
     for key in ("callsign", "destination", "fix"):
         if isinstance(data.get(key), str):  # one line of ordinary text, as it would be said
@@ -225,10 +229,7 @@ def _clean(data: dict) -> Intent:
     intent.flight_rules = rules if rules in ("IFR", "VFR") else None
     squawk = re.sub(r"\D", "", str(data.get("squawk", "")))
     intent.squawk = squawk if len(squawk) == 4 else None
-    try:
-        intent.qnh = float(data["qnh"]) if "qnh" in data else None
-    except (TypeError, ValueError):
-        intent.qnh = None
+    intent.qnh = number(data.get("qnh"))
     if intent.qnh is not None and not (20 <= intent.qnh <= 1100):  # inches or hectopascals; never NaN or infinite
         intent.qnh = None
     frequency = re.fullmatch(r"(1[123]\d)[.,]?(\d{0,3})", str(data.get("frequency", "")).replace(" ", ""))
@@ -237,7 +238,7 @@ def _clean(data: dict) -> Intent:
     if isinstance(data.get("route"), str):
         tokens = [token for token in re.split(r"[^A-Z0-9]+", data["route"].upper()[:ROUTE_MAX]) if 2 <= len(token) <= 7]
         intent.route = " ".join(token for token in tokens if token not in ("DCT", "DIRECT", "VIA")) or None
-    if data.get("nature") in NATURES:
+    if isinstance(data.get("nature"), str) and data["nature"] in NATURES:
         intent.nature = data["nature"]
     for key, most in (("minutes", 24 * 60), ("people", 999)):
         value = data.get(key)
@@ -280,10 +281,7 @@ def _clean(data: dict) -> Intent:
             "approach transition": "transition", "join": "transition"}.get(item, item)  # fmt: skip
     intent.item = item if item in ITEMS else None
     for key, low, high in (("altitude", 0, 60000), ("heading", 0, 360), ("speed", 60, 400)):
-        try:
-            value = float(data[key]) if key in data else None
-        except (TypeError, ValueError):
-            value = None
+        value = number(data.get(key))
         setattr(intent, key, value if value is not None and low <= value <= high else None)
     return intent
 
@@ -293,14 +291,14 @@ def parse_json(text: str) -> Intent:
     if not match:
         return Intent()
     try:
-        data = json.loads(match.group(0))
-    except json.JSONDecodeError:
+        data = read_json(match.group(0))
+    except ValueError:
         return Intent()
     return _clean(data) if isinstance(data, dict) else Intent()
 
 
 class IntentParser:
-    def __init__(self, controller):
+    def __init__(self, controller: Any) -> None:
         self.controller = controller  # reuses the OpenRouter client, retries and fallback models
 
     def parse(self, transcript: str, last_instruction: str = "", known: list[str] | None = None, situation: str = "") -> Intent:

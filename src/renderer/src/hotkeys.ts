@@ -26,5 +26,5 @@ export function writes(element: Element | null): boolean {
   const name = element.tagName.toLowerCase()
   if (name === 'textarea' || name === 'select') return true
   if (name === 'input') return !NOT_WRITTEN_IN.includes((element.getAttribute('type') ?? 'text').toLowerCase())
-  return (element as HTMLElement).isContentEditable === true
+  return (element as Partial<HTMLElement>).isContentEditable === true
 }

@@ -24,9 +24,16 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .navdata import Airport, distance_nm
 from .vectors import locate
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from .partyline import _Craft
+    from .realtraffic import Aircraft
 
 WINDOW_S = 3600.0  # what was seen longer ago than this is forgotten
 SURE = 2  # aircraft: this many say what the airport is doing, whatever the wind
@@ -78,12 +85,12 @@ def _off(a: float, b: float) -> float:
     return abs((a - b + 180) % 360 - 180)
 
 
-def _height(one) -> float | None:
+def _height(one: Aircraft | _Craft) -> float | None:
     """Feet above sea level, as near as the feed gives it without the pressure: good to a few hundred feet."""
     return one.baro_ft if one.baro_ft is not None else one.geom_ft
 
 
-def uses(airport: Airport, one) -> tuple[str, str] | None:
+def uses(airport: Airport, one: Aircraft | _Craft) -> tuple[str, str] | None:
     """(use, runway end) when this aircraft is landing on or has just left one of the airport's runways."""
     if one.on_ground or one.track is None:
         return None
@@ -142,9 +149,9 @@ def read(airport: Airport, seen: dict[tuple[str, str, str], float], now: float) 
                 by_end.setdefault(end, {})[craft] = at
         ends: list[tuple[int, str]] = []
         counted[use] = set()
-        for end, craft in by_end.items():
+        for end, seen_at in by_end.items():
             turned = max(by_end.get(opposite[end], {}).values(), default=-1e18)  # when the other end was last used
-            since = {name for name, at in craft.items() if at > turned}
+            since = {name for name, at in seen_at.items() if at > turned}
             if since:
                 ends.append((len(since), end))
                 counted[use] |= since
@@ -167,7 +174,7 @@ def read(airport: Airport, seen: dict[tuple[str, str, str], float], now: float) 
 class RunwayWatch:
     """The airports being watched, and what real aircraft have been seen doing at each."""
 
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock: Callable = time.monotonic) -> None:
         self._clock = clock
         self._lock = threading.Lock()
         self._airports: dict[str, Airport] = {}  # the last asked about last
@@ -194,7 +201,7 @@ class RunwayWatch:
         with self._lock:
             return read(airport, self._seen.get(ident, {}), self._clock())
 
-    def ahead(self, idents) -> None:
+    def ahead(self, idents: list | tuple) -> None:
         """The airports to be watched from far out are these and no others: a new flight plan."""
         with self._lock:
             self._ahead = {ident for ident in idents if ident}

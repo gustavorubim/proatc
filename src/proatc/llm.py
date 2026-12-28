@@ -12,11 +12,17 @@ import re
 import threading
 import time
 from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
 import httpx
 
 from .builtin import FREE_SLOT
 from .config import Llm, safe_url
+from .outside import number
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from typing import Any
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
 KEY_URL = "https://openrouter.ai/api/v1/key"  # what OpenRouter says about a key: costs nothing to ask
@@ -70,7 +76,7 @@ _call = threading.local()
 
 
 @contextmanager
-def one_call(local: bool = False):
+def one_call(local: bool = False) -> Iterator:
     """Every question asked in here is for one call by the pilot: they share one limit. A call may be read, read again
     with the conversation, and answered freely, and the pilot waits for all three."""
     before = getattr(_call, "until", None)
@@ -81,7 +87,7 @@ def one_call(local: bool = False):
         _call.until = before
 
 
-def _within(seconds: float, work):
+def _within(seconds: float, work: Callable) -> Any:
     """What `work` returns, if it is done in time. httpx's own limits are between one byte and the next, and do not
     cover looking up the address: a connection lost, or an answer that drips, was waited for without end."""
     done, result = threading.Event(), {}
@@ -101,14 +107,15 @@ def _within(seconds: float, work):
     return result["value"]
 
 
-def _answered(response, name: str) -> dict:
+def _answered(response: Any, name: str) -> dict:
     """The answer as data. A service can report its own trouble in an answer that says all is well (status 200)."""
     try:
         payload = response.json()
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise LlmError(f"{name} sent an answer that could not be read: {response.text[:200]}") from error
     problem = payload.get("error") if isinstance(payload, dict) else None
     choices = payload.get("choices") if isinstance(payload, dict) else None
+    choices = choices if isinstance(choices, list) else None
     if not problem and choices and isinstance(choices[0], dict):
         problem = choices[0].get("error")
     if problem:
@@ -134,6 +141,7 @@ def trouble(status: int, name: str, text: str) -> str:
 def check_key(key: str) -> tuple[bool | None, str]:
     """Whether OpenRouter takes this key, and what to tell the person who entered it. None: could not be asked."""
     try:
+        # allowed(whole answer): OpenRouter's few words on a key, within LIMIT_S
         response = _within(LIMIT_S, lambda: httpx.get(KEY_URL, headers={"Authorization": f"Bearer {key}"}, timeout=10))
     except (httpx.HTTPError, LlmSlow):
         return None, "OpenRouter could not be reached, so the key was saved without being tested."
@@ -145,7 +153,7 @@ def check_key(key: str) -> tuple[bool | None, str]:
         return None, f"OpenRouter could not test the key (it answered {response.status_code}), so it was saved untested."
     try:
         left = (response.json().get("data") or {}).get("limit_remaining")
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         left = None
     if isinstance(left, int | float) and left <= 0:
         return True, "The key works, but its spending limit is used up: raise it at OpenRouter."
@@ -153,7 +161,9 @@ def check_key(key: str) -> tuple[bool | None, str]:
 
 
 class Controller:
-    def __init__(self, settings: Llm, api_key: str | None, usage: dict | None = None, builtin: tuple[str, str] | None = None):
+    def __init__(
+        self, settings: Llm, api_key: str | None, usage: dict | None = None, builtin: tuple[str, str] | None = None
+    ) -> None:
         """`builtin`: the address and the key of the built-in model's server (builtin.py), when that is the one to ask."""
         self.settings = settings
         self.builtin = builtin is not None
@@ -189,7 +199,9 @@ class Controller:
         told = (choice.get("logprobs") or {}).get("content") or []
         return text, math.exp(sum(float(token.get("logprob") or 0.0) for token in told)) if told else 1.0
 
-    def _ask(self, system, user, history, max_tokens, temperature, answer) -> tuple[str, dict]:
+    def _ask(
+        self, system: str, user: str, history: Any, max_tokens: int | None, temperature: float, answer: dict | None
+    ) -> tuple[str, dict]:
         body = {
             # OpenRouter tries these in order when a provider is rate-limited or down.
             "models": [self.settings.model, *self.settings.fallback_models],
@@ -210,6 +222,7 @@ class Controller:
             if answer and not self.formless:
                 body.update(answer)
         until = getattr(_call, "until", None) or time.monotonic() + (LOCAL_LIMIT_S if self.local else LIMIT_S)
+        response: httpx.Response | None = None
         for attempt in range(3):
             try:
                 response = _within(until - time.monotonic(), lambda: self.client.post(url, json=body))
@@ -232,21 +245,24 @@ class Controller:
             if response.status_code not in (429, 502, 503) or attempt == 2:
                 break
             time.sleep(min(0.6 * (attempt + 1), max(until - time.monotonic(), 0.0)))
+        assert response is not None, "it was asked, and what went wrong was raised"
         if response.status_code != 200:
             raise LlmError(trouble(response.status_code, name, response.text))
         payload = _answered(response, name)
-        self._count(payload.get("usage") or {})
+        self._count(payload.get("usage"))
         choice = payload["choices"][0]
-        text = (choice["message"]["content"] or "").strip()
+        said = choice["message"].get("content")
+        text = said.strip() if isinstance(said, str) else ""
         if not text:
             raise LlmError(f"The model returned no text (finish reason: {choice.get('finish_reason')}).")
         return text, choice
 
-    def _count(self, used: dict) -> None:
+    def _count(self, used: Any) -> None:
+        used = used if isinstance(used, dict) else {}
         self.usage["calls"] += 1
-        self.usage["prompt_tokens"] += int(used.get("prompt_tokens") or 0)
-        self.usage["completion_tokens"] += int(used.get("completion_tokens") or 0)
-        self.usage["cost"] += float(used.get("cost") or 0.0)
+        self.usage["prompt_tokens"] += int(number(used.get("prompt_tokens")) or 0)
+        self.usage["completion_tokens"] += int(number(used.get("completion_tokens")) or 0)
+        self.usage["cost"] += number(used.get("cost")) or 0.0
 
     def reply(self, transcript: str, state: dict, station_key: str = "free", inform_only: bool = False) -> str:
         """Free-form controller reply, used where the rules engine has no answer.

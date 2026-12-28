@@ -16,6 +16,11 @@ import queue
 import sys
 import threading
 import time
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from typing import Any, TypeGuard
 
 log = logging.getLogger(__name__)
 
@@ -27,12 +32,12 @@ PLACES = 9
 
 # Every call that has one fixed name, by when it is made. A name may stand for the labels one call has in different
 # countries or phases, tried in this order; one that ends in " *" is any that begins so ("Divert to KDEN"). tests/test_hotkeys.py holds the list to the calls there are.
-CALLS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
+CALLS: dict[str, tuple[tuple[str, Sequence[str]], ...]] = {
     "Answers": tuple(
-        (name, labels or (name,))
-        for name, *labels in (
-            ("Read back",), ("Say again",), ("Affirm",), ("Negative",), ("Unable",), ("Able now",), ("Stand by",),
-            ("Correcting",), ("Confirm level",), ("Verify altitude",), ("Set in error",),
+        (name, (name,))
+        for name in (
+            "Read back", "Say again", "Affirm", "Negative", "Unable", "Able now", "Stand by",
+            "Correcting", "Confirm level", "Verify altitude", "Set in error",
         )
     ),
     "On the ground": tuple(
@@ -99,7 +104,7 @@ NUMPAD = {**{0x60 + n: f"Num {n}" for n in range(10)},
 MAC_DIGITS = {18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0"}
 
 
-def modifier(key) -> str | None:
+def modifier(key: Any) -> str | None:
     """ "ctrl", "alt", "shift" or "cmd" for one of those keys, left or right; None for any other."""
     name = getattr(key, "name", None) or ""
     family = name.split("_")[0]
@@ -112,7 +117,7 @@ def modifier_label(family: str, system: str) -> str:
     return "Option" if family == "alt" and system == "darwin" else family.capitalize()
 
 
-def key_name(key, system: str | None = None) -> tuple[str, str] | None:
+def key_name(key: Any, system: str | None = None) -> tuple[str, str] | None:
     """One key, not a modifier: how it is kept, and what it is called. None for one the system cannot tell apart.
 
     Windows and macOS give each key a number of its own, whatever is held with it. X11 gives the character the key makes
@@ -123,7 +128,7 @@ def key_name(key, system: str | None = None) -> tuple[str, str] | None:
         return name, KEY_LABELS.get(name, name.replace("_", " ").title())
     vk, char = getattr(key, "vk", None), getattr(key, "char", None)
     shown = char.upper() if char and char.isprintable() and not char.isspace() else None
-    if system.startswith("linux") and shown:
+    if system.startswith("linux") and char and shown:
         return f"={char.lower()}", shown
     if vk is not None:
         if system == "win32":
@@ -131,7 +136,7 @@ def key_name(key, system: str | None = None) -> tuple[str, str] | None:
         elif system == "darwin":
             shown = MAC_DIGITS.get(vk) or shown
         return f"vk{vk}", shown or f"Key {vk}"
-    return (f"={char.lower()}", shown) if shown else None
+    return (f"={char.lower()}", shown) if char and shown else None
 
 
 def is_function_key(name: str) -> bool:
@@ -158,7 +163,7 @@ def button_of(on: str) -> tuple[str, int] | None:
     return device, int(number)
 
 
-def _good(on) -> bool:
+def _good(on: object) -> TypeGuard[str]:
     if not isinstance(on, str) or len(on) > 200 or on.count(":") < 2:
         return False
     kind, middle, last = on.split(":", 2)
@@ -168,7 +173,7 @@ def _good(on) -> bool:
     return kind == "key" and held == [name for name in MODIFIERS if name in held] and bool(last)
 
 
-def readable(entries) -> list[dict]:
+def readable(entries: list | str) -> list[dict]:
     """The mappings that can be used, as they are kept. One that cannot be read (another version's action, a file changed by
     hand) is left out by itself; so is a second one on the same key."""
     kept: dict[str, dict] = {}
@@ -181,21 +186,22 @@ def readable(entries) -> list[dict]:
     return list(kept.values())[:MAX_HOTKEYS]
 
 
-def valid(entries) -> bool:
+def valid(entries: list) -> bool:
     return isinstance(entries, list) and readable(entries) == entries
 
 
-def _still_down(key) -> bool:
+def _still_down(key: Any) -> bool:
     """Windows: whether a modifier reported as pressed is down now. Its release goes unseen when it comes on the lock
     screen or in a program run as administrator, and every later press would be taken for a combination."""
-    if sys.platform != "win32":
+    system: str = sys.platform
+    if system != "win32":
         return True
     vk = getattr(getattr(key, "value", None), "vk", None)
     if vk is None:
         return True
     import ctypes
 
-    return bool(ctypes.windll.user32.GetAsyncKeyState(int(vk)) & 0x8000)
+    return bool(ctypes.windll.user32.GetAsyncKeyState(int(vk)) & 0x8000)  # type: ignore[attr-defined]  # Windows only
 
 
 class Hotkeys:
@@ -204,8 +210,8 @@ class Hotkeys:
     Keys come in on the keyboard listener's thread, which Windows takes away from a program that is slow in it, and buttons
     on the joystick's: both only put the press in a queue. The rest is done on a thread of its own."""
 
-    def __init__(self, act, save, tell, talk_key=lambda key: False, talk_button=lambda: None, talking=lambda: False,
-                 still_down=_still_down, clock=time.monotonic, system: str | None = None):  # fmt: skip
+    def __init__(self, act: Callable, save: Callable, tell: Callable, talk_key: Callable=lambda key: False, talk_button: Callable=lambda: None, talking: Callable=lambda: False,
+                 still_down: Callable=_still_down, clock: Callable=time.monotonic, system: str | None = None) -> None:  # fmt: skip
         self.act = act  # (action, call): do it; `call` is the suggested call for one that is a call
         self.save = save  # (entries): keep them, and use them from now on
         self.tell = tell  # (text): a line in the window
@@ -237,7 +243,7 @@ class Hotkeys:
     def stop(self) -> None:
         self._put(None)
 
-    def _put(self, item) -> None:
+    def _put(self, item: tuple | None) -> None:
         try:
             self._queue.put_nowait(item)
         except queue.Full:
@@ -254,7 +260,7 @@ class Hotkeys:
                 return
             self.do(item)
 
-    def do(self, item) -> None:
+    def do(self, item: tuple) -> None:
         kind, *rest = item
         try:
             if kind == "press":
@@ -274,7 +280,7 @@ class Hotkeys:
 
     # ---- what is pressed --------------------------------------------------------
 
-    def key_down(self, key) -> bool:
+    def key_down(self, key: Any) -> bool:
         """A key went down, or is held and reported again. True when it was taken for a recording: it is not to talk."""
         if key is None:
             return self.recording is not None
@@ -304,7 +310,7 @@ class Hotkeys:
         self._fire(on)
         return False
 
-    def key_up(self, key) -> None:
+    def key_up(self, key: Any) -> None:
         with self._lock:
             if modifier(key):
                 self._held.pop(key, None)
@@ -374,7 +380,7 @@ class Hotkeys:
         if len(entries) > MAX_HOTKEYS:
             return self.cancel(f"{MAX_HOTKEYS} hotkeys are the most there can be.")
         moved = had is not None and had["action"] != action
-        note = f"{label} was “{NAMES[had['action']]}” and is now “{NAMES[action]}”." if moved else ""
+        note = f"{label} was “{NAMES[had['action']]}” and is now “{NAMES[action]}”." if had is not None and moved else ""
         try:
             self.save(entries)
         except Exception as error:
@@ -388,7 +394,7 @@ class Hotkeys:
     def use(self, entries: list[dict]) -> None:
         self.entries = readable(entries)
 
-    def uses_key(self, key) -> str | None:
+    def uses_key(self, key: Any) -> str | None:
         """The name of what this key is mapped to, alone or in a combination: it cannot be the push-to-talk key too."""
         named = None if modifier(key) else key_name(key, self.system)
         return self._name_where(lambda on: on.startswith("key:") and on.split(":", 2)[2] == named[0]) if named else None
@@ -396,7 +402,7 @@ class Hotkeys:
     def uses_button(self, device: str, number: int) -> str | None:
         return self._name_where(lambda on: on == button_on(device, number))
 
-    def _name_where(self, fits) -> str | None:
+    def _name_where(self, fits: Callable) -> str | None:
         return next((NAMES[entry["action"]] for entry in self.entries if fits(entry["on"])), None)
 
     # ---- the calls on the screen ------------------------------------------------------

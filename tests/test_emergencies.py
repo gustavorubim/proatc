@@ -13,6 +13,7 @@ from proatc.weather import Cloud, Weather
 from tests.test_backtrack import THRESHOLD_27L, TOWER, airport, jet
 from tests.test_gate import ISSUE as GATE_ISSUE
 from tests.test_ifr import CALLSIGN, ISSUE
+from tests.test_realism import ground_world, taxiing
 from tests.test_unusual import FIXES, cruise, en_route  # noqa: F401 - a fixture
 
 
@@ -391,3 +392,15 @@ def test_lined_up_on_another_runway_than_its_own_is_no_takeoff_clearance(tmp_pat
     said = engine.handle(Intent("ready_for_departure"), tower, GATE_ISSUE, on_27l).text
     assert "runway change, taxi to holding point runway two seven right" in said and "cleared for takeoff" not in said
     assert "hold short runway two seven left" not in said  # it stands on it
+
+
+@pytest.mark.parametrize("off_nm", [0.0, 0.003], ids=["on the centreline", "five metres from it"])
+def test_sent_to_another_runway_an_aircraft_is_told_to_cross_the_one_it_stands_on(tmp_path, monkeypatch, off_nm):
+    """Before: it was told to hold short of the runway it was on. The first fix left out an aircraft exactly on the
+    centreline."""
+    _, engine, ground = ground_world(tmp_path)
+    engine.flight.runway = "27R"
+    monkeypatch.setattr(engine, "_offset_nm", lambda *_, **__: off_nm)
+    said = engine.handle(Intent("request_taxi"), ground, ISSUE, taxiing(51.0)).text
+    assert "cross runway zero niner right" in said and "hold short" not in said
+    assert engine.flight.crossings == []

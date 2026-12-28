@@ -18,10 +18,14 @@ import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import cache as cached
 from .config import PROJECT_DIR
-from .navdata import bearing, distance_nm
+from .navdata import bearing, distance_nm, wrap_lon
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 FOLDERS = ("Custom Data", "Resources/default data")
 CACHE = PROJECT_DIR / "data" / "airspace-v1.pickle"
@@ -43,7 +47,7 @@ class Airspace:
     points: list[tuple[float, float]]
     box: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # min lat, max lat, min lon, max lon
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.points and self.box == (0.0, 0.0, 0.0, 0.0):
             lats, lons = [p[0] for p in self.points], [p[1] for p in self.points]
             self.box = (min(lats), max(lats), min(lons), max(lons))
@@ -64,6 +68,7 @@ class Airspace:
         previous = self.points[-1]
         for point in self.points:
             (lat1, lon1), (lat2, lon2) = previous, point
+            # allowed(longitude): inside one boundary; one across the date line is not looked at (`AirspaceIndex`)
             if (lon1 > lon) != (lon2 > lon) and lat < (lat2 - lat1) * (lon - lon1) / (lon2 - lon1) + lat1:
                 inside = not inside
             previous = point
@@ -94,13 +99,15 @@ def _limit(text: str) -> tuple[float, bool]:
     return value, "AGL" in text or "AGND" in text
 
 
-def parse_openair(lines) -> list[Airspace]:
+def parse_openair(lines: Iterable[str]) -> list[Airspace]:
     found: list[Airspace] = []
-    kind = name = None
-    floor, ceiling, points = (0.0, False), (UNLIMITED_FT, False), []
+    kind: str | None = None
+    name: str | None = None
+    floor, ceiling = (0.0, False), (UNLIMITED_FT, False)
+    points: list[tuple[float, float]] = []
 
     def finish() -> None:
-        if kind in (*CONTROLLED, *SPECIAL) and len(points) >= 3:
+        if kind is not None and kind in (*CONTROLLED, *SPECIAL) and len(points) >= 3:
             found.append(Airspace(kind, name or "", floor[0], ceiling[0], floor[1], list(points)))
 
     for line in lines:
@@ -131,6 +138,7 @@ def parse_openair(lines) -> list[Airspace]:
 def circle(lat: float, lon: float, radius_nm: float, steps: int = 36) -> list[tuple[float, float]]:
     scale = max(math.cos(math.radians(lat)), 0.05)
     return [
+        # allowed(longitude): a boundary, which goes on past 180
         (lat + radius_nm / 60 * math.cos(math.radians(a)), lon + radius_nm / 60 * math.sin(math.radians(a)) / scale)
         for a in range(0, 360, 360 // steps)
     ]
@@ -141,7 +149,7 @@ class AirspaceIndex:
     spaces: list[Airspace] = field(default_factory=list)
     grid: dict[tuple[int, int], list[int]] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.spaces and not self.grid:
             for number, space in enumerate(self.spaces):
                 south, north, west, east = space.box
@@ -168,14 +176,17 @@ class AirspaceIndex:
         ]
         return min(zones, key=lambda space: space.area, default=None)
 
-    def ahead(self, lat: float, lon: float, track: float, altitude_ft: float, within_nm: float, kinds, skip=()) -> tuple:
+    def ahead(
+        self, lat: float, lon: float, track: float, altitude_ft: float, within_nm: float, kinds: tuple[str, ...],
+        skip: set[str] | tuple[str, ...] = (),
+    ) -> tuple[Airspace, int] | tuple[None, None]:  # fmt: skip
         """(airspace, miles) for the first airspace of these kinds on the present track that the aircraft
         is not already in, or (None, None)."""
         scale = max(math.cos(math.radians(lat)), 0.05)
         here = {id(space) for space in self.at(lat, lon, altitude_ft)}
         for step in range(1, int(within_nm) + 1):
             there_lat = lat + step / 60 * math.cos(math.radians(track))
-            there_lon = lon + step / 60 * math.sin(math.radians(track)) / scale
+            there_lon = wrap_lon(lon + step / 60 * math.sin(math.radians(track)) / scale)
             for space in self.near(there_lat, there_lon):
                 if space.kind in kinds and id(space) not in here and space.name not in skip:
                     if space.contains(there_lat, there_lon, altitude_ft):
@@ -214,9 +225,9 @@ def open_airspace(xplane_root: Path | None, cache: Path = CACHE) -> AirspaceInde
     if path is None:
         return AirspaceIndex()
     stamp = f"{path}:{path.stat().st_size}:{int(path.stat().st_mtime)}"
-    spaces = cached.load(cache, stamp, Airspace)
-    if spaces is not None:
-        return AirspaceIndex(spaces)
+    kept: list[Airspace] | None = cached.load(cache, stamp, Airspace)
+    if kept is not None:
+        return AirspaceIndex(kept)
     with open(path, encoding="utf-8", errors="ignore") as handle:
         spaces = parse_openair(handle)
     cached.save(cache, stamp, spaces)

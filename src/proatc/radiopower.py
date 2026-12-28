@@ -17,6 +17,15 @@ import math
 import threading
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from .outside import read_json
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
+
+    from .simstate import SimState
 
 log = logging.getLogger(__name__)
 LIVE_VOLTS = 5.0  # a bus below this feeds nothing: starting an engine takes a battery down to 8 or 9
@@ -27,32 +36,32 @@ OFF_FOR_S = 2.0  # a bus that changes from one source to another is dead for a m
 KNOWN = 200  # aircraft remembered
 
 
-def _number(value) -> float | None:
+def _number(value: Any) -> float | None:
     """A value of the sim's as a number, or None for anything else, "not a number" included."""
     if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
         return float(value)
     return None
 
 
-def _volts(value) -> float | None:
+def _volts(value: Any) -> float | None:
     found = [one for one in map(_number, value if isinstance(value, list) else [value]) if one is not None]
     return max(found) if found else None
 
 
-def _alive(state: dict) -> bool:
+def _alive(state: SimState) -> bool:
     """Moving, or with an engine running: an aircraft that is not powered down."""
     flow = state.get("fuel_flow_kg_s")
     burning = [_number(one) or 0.0 for one in (flow if isinstance(flow, list) else [flow])]
     return (_number(state.get("groundspeed_ms")) or 0.0) >= MOVING_MS or max(burning, default=0.0) > BURNING_KG_S
 
 
-def aircraft_of(state: dict) -> str:
+def aircraft_of(state: SimState) -> str:
     """The aircraft as the sim files it; two makers' A320 are not the same one."""
     return str(state.get("aircraft_file") or state.get("aircraft_type") or "").replace("\\", "/").strip()
 
 
 class RadioPower:
-    def __init__(self, path: Path | None = None, clock=time.monotonic):
+    def __init__(self, path: Path | None = None, clock: Callable = time.monotonic) -> None:
         self.enabled = True
         self._path, self._clock, self._lock = path, clock, threading.Lock()
         self._off_since: dict[str, float] = {}  # "volts", "com1", "com2" -> since when it has been at nothing
@@ -60,20 +69,20 @@ class RadioPower:
         self._aircraft = ""
         self._shown: dict[str, list[str]] = {}  # aircraft -> which of the three it has shown as on
         try:
-            kept = json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else {}
+            kept = read_json(path.read_text(encoding="utf-8")) if path and path.exists() else {}
             self._shown = {str(name): [str(one) for one in seen] for name, seen in kept.items() if isinstance(seen, list)}
         except (OSError, ValueError, AttributeError):
             log.warning("what is known of the aircraft's radios could not be read: it is learned again")
 
-    def off(self, state: dict) -> list[int]:
+    def off(self, state: SimState) -> list[int]:
         """The COM radios (1, 2) that have no power now."""
         aircraft = aircraft_of(state)
         if not self.enabled or not aircraft:
             return []
         now, volts = self._clock(), _volts(state.get("bus_volts"))
         on = {"volts": None if volts is None else volts >= LIVE_VOLTS}
-        for number in (1, 2):
-            switch = _number(state.get(f"com{number}_power"))
+        for number, power in ((1, state.get("com1_power")), (2, state.get("com2_power"))):
+            switch = _number(power)
             on[f"com{number}"] = None if switch is None else switch != 0
         with self._lock:
             if aircraft != self._aircraft:

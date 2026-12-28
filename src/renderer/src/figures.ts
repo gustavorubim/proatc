@@ -51,7 +51,7 @@ const isDigit = (word: string): boolean => word.toLowerCase() in FIGURE
 
 function runway(said: string): string {
   const words = said.split(' ')
-  return read(words) + (SIDE[words[words.length - 1].toLowerCase()] ?? '')
+  return read(words) + (SIDE[words.at(-1)?.toLowerCase() ?? ''] ?? '')
 }
 
 /** The figures of one number, or null when the words are not one: "six thousand one zero". */
@@ -62,7 +62,7 @@ function figures(words: string[], before: string, after: string): string | null 
     const at = words.findIndex((word) => !isDigit(word))
     return `${read(words.slice(0, at))}.${read(words.slice(at + 1))}`
   }
-  if (/^(#{1,2}t)?(#h)?$/.test(shape) && !/^zero/i.test(words[0])) {
+  if (/^(#{1,2}t)?(#h)?$/.test(shape) && !/^zero/i.test(words[0] ?? '')) {
     const at = words.findIndex((word) => word.toLowerCase() === 'thousand')
     const thousands = at > 0 ? Number(read(words.slice(0, at))) * 1000 : 0
     const hundreds = shape.endsWith('h') ? Number(read(words.slice(-2))) * 100 : 0
@@ -90,9 +90,9 @@ export function inFigures(said: string): string {
       const words = found.split(' ')
       // "holding point one two", "to the point": a point only between digits belongs to a number.
       let start = 0
-      while (start < words.length && !isDigit(words[start])) start++
+      while (start < words.length && !isDigit(words[start] ?? '')) start++
       let end = words.length
-      while (end > start && /^(?:decimal|point)$/i.test(words[end - 1])) end--
+      while (end > start && /^(?:decimal|point)$/i.test(words[end - 1] ?? '')) end--
       if (start === end) return found
       const lead = words
         .slice(0, start)
@@ -104,7 +104,7 @@ export function inFigures(said: string): string {
         .join('')
       const before = whole.slice(0, at) + lead
       const after = trail + whole.slice(at + found.length)
-      const name = /^[A-Z]/.test(words[start]) && /[\w,] $/.test(before) // a name's own word: "Three Rivers"
+      const name = /^[A-Z]/.test(words[start] ?? '') && /[\w,] $/.test(before) // a name's own word: "Three Rivers"
       if (name || /[-'’\w]$/.test(before) || /^[-'’]/.test(after)) {
         return found
       }

@@ -16,8 +16,14 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from .navdata import distance_nm
+from .outside import number
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
 
 SILENT_AFTER_S = 60  # a frequency nobody answers on, for longer than this while airborne
 HANDOFF_WINDOW_S = 120  # time to tune a hand-off's frequency
@@ -58,11 +64,10 @@ TUNED_INFO = re.compile(r"^COM\d tuned to (\d{3}\.\d{1,3})")
 RADIO = ("pilot", "atc", "understood", "silent")
 
 
-def check(records, locate=None) -> list[dict]:
+def check(records: list, locate: Callable | None = None) -> list[dict]:
     """Findings for a flight. `records` are journal or FlightLog entries in time order; `locate(ident)`,
     when given, returns an airport's (lat, lon) so the distance to the destination can be judged."""
-    records = [r for r in records if isinstance(r, dict) and isinstance(r.get("t"), int | float)]
-    records.sort(key=lambda r: r["t"])
+    records = usable(records)
     clock = _active_clock(records)
     findings = (
         silent_frequencies(records, clock)
@@ -79,7 +84,7 @@ def check(records, locate=None) -> list[dict]:
 # ---- reading the records ----------------------------------------------------------------
 
 
-def _finding(kind: str, t: float, text: str, **detail) -> dict:
+def _finding(kind: str, t: float, text: str, **detail: Any) -> dict:
     return {"kind": kind, "t": t, "time": _clock(t), "text": text, "detail": detail}
 
 
@@ -105,11 +110,9 @@ def _paused(record: dict) -> bool:
     return bool(_raw(record).get("paused"))
 
 
-def _khz(mhz) -> int | None:
-    try:
-        return int(round(float(mhz) * 1000))
-    except (TypeError, ValueError):
-        return None
+def _khz(mhz: str | None) -> int | None:
+    found = number(mhz)
+    return None if found is None or abs(found) > 1000 else int(round(found * 1000))
 
 
 def _same(a: int | None, b: int | None) -> bool:
@@ -168,6 +171,35 @@ def _mhz(khz: int) -> str:
     return f"{khz / 1000:.3f}"
 
 
+# What is read of a record here and in flightreview.py, and the kind of thing it is.
+TEXTS = ("type", "text", "station", "intent", "event", "source", "why", "copilot", "phase", "flight_rules", "error", "origin",
+         "destination")  # fmt: skip
+PARTS = ("context", "raw", "aircraft", "flight", "traffic", "plan")
+NUMBERS = ("t", "lat", "lon", "elevation_m", "height_agl_ft", "seconds", "age_s")
+LATEST = 4e9  # in the year 2096
+
+
+def usable(records: list) -> list[dict]:
+    """The records that have a time, in its order, without whatever in them is not of its kind: a journal can be damaged,
+    and one line of it must not take the review of the whole flight with it."""
+    found = [_sound(record) for record in records if isinstance(record, dict)]
+    return sorted((record for record in found if 0 <= record.get("t", -1) < LATEST), key=lambda record: record["t"])
+
+
+def _sound(values: dict) -> dict:
+    kept: dict = {}
+    for name, value in values.items():
+        if name in PARTS:
+            if isinstance(value, dict):
+                kept[name] = _sound(value)
+        elif name in NUMBERS:
+            if isinstance(value, int | float) and abs(value) < 1e10:  # not without end, and not nan
+                kept[name] = value
+        elif name not in TEXTS or isinstance(value, str):
+            kept[name] = value
+    return kept
+
+
 # ---- the detectors --------------------------------------------------------------------
 
 
@@ -183,6 +215,7 @@ def silent_frequencies(records: list[dict], clock: dict) -> list[dict]:
         seconds = clock[id(last)] - clock[id(stretch[0])]
         if seconds > SILENT_AFTER_S:
             first, khz = stretch[0], _tuned(stretch[0])
+            assert khz is not None, "only records with a frequency are in it"
             findings.append(_finding(
                 "silent_frequency", first["t"],
                 f"Nobody answered on {_mhz(khz)} for {_duration(seconds)} while airborne.",
@@ -259,10 +292,14 @@ def station_changes(records: list[dict]) -> list[dict]:
     A station that changes as the aircraft flies past an airport nobody is talking to is the
     radio working as it should; only a change after the pilot has spoken on the frequency is reported."""
     findings: list[dict] = []
-    khz, names, talked, changes, start = None, [], False, 0, None
+    khz: int | None = None
+    start: dict | None = None
+    names: list[str] = []
+    talked, changes = False, 0
 
     def close() -> None:
         if changes:
+            assert khz is not None and start is not None, "both are noted before a change is"
             sequence = " -> ".join(names)  # plain characters: a Windows console cannot print every arrow
             findings.append(_finding(
                 "station_changed", start["t"],
@@ -309,7 +346,7 @@ def handoffs(records: list[dict], clock: dict) -> list[dict]:
             continue
         match = HANDOFF.search(record.get("text", ""))
         khz = _spoken_frequency(match.group("freq")) if match else None
-        if khz:
+        if match and khz:
             given.append((record, match.group("name"), khz))
     findings = []
     for index, (record, name, khz) in enumerate(given):
@@ -379,7 +416,7 @@ def _correction(record: dict) -> bool:
     return ", negative, " in text or ("I say again, " in text and "go around" not in text)
 
 
-def arrival_contact(records: list[dict], locate=None) -> list[dict]:
+def arrival_contact(records: list[dict], locate: Callable | None = None) -> list[dict]:
     """A flight that landed without ever talking to approach or tower, or that reached approach
     inside fifteen miles of its destination: the hand-off chain broke before the airport."""
     landing = _landing(records)
@@ -404,7 +441,9 @@ def arrival_contact(records: list[dict], locate=None) -> list[dict]:
         ))  # fmt: skip
     approach = [r for r in calls if r.get("type") == "pilot" and APPROACH.search(_station(r)) and near(r)]
     if approach and _came_from_afar(records, approach[0], destination):
-        miles = distance_nm(*_position(approach[0]), *destination)
+        place = _position(approach[0])
+        assert place is not None, "it was near the destination"
+        miles = distance_nm(*place, *destination)
         if miles < LATE_APPROACH_NM:
             findings.append(_finding(
                 "late_approach", approach[0]["t"],
@@ -437,10 +476,10 @@ def _landing(records: list[dict]) -> dict | None:
     return None
 
 
-def _destination(records: list[dict], locate) -> tuple[float, float] | None:
+def _destination(records: list[dict], locate: Callable | None) -> tuple[float, float] | None:
     if locate is None:
         return None
-    plans = [r.get("plan") for r in records if r.get("type") == "plan" and r.get("plan")]
+    plans = [r["plan"] for r in records if r.get("type") == "plan" and r.get("plan")]
     ident = plans[-1].get("destination") if plans else None
     try:
         return locate(ident) if ident else None

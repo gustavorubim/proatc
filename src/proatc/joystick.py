@@ -10,6 +10,11 @@ import logging
 import os
 import threading
 import time
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -24,12 +29,12 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 class JoystickButtons(threading.Thread):
     """Calls `on_change(pressed)` for one bound button, and can report the next button pressed."""
 
-    def __init__(self, on_change, device: str | None = None, button: int | None = None):
+    def __init__(self, on_change: Callable, device: str | None = None, button: int | None = None) -> None:
         super().__init__(name="joystick", daemon=True)
         self.on_change = on_change
         self.device, self.button = device, button
         self._halt = threading.Event()
-        self._capture = None  # callback(device name, button) for the next press
+        self._capture: Callable[[str, int], None] | None = None  # callback(device name, button) for the next press
         self._lock = threading.Lock()
         self._looked = False
         self.names: list[str] = []
@@ -42,11 +47,11 @@ class JoystickButtons(threading.Thread):
         with self._lock:
             self.device, self.button = device, button
 
-    def watch(self, buttons, on_button) -> None:
+    def watch(self, buttons: Callable, on_button: Callable) -> None:
         """Call `on_button(device, number)` when one of `buttons()` is pressed, beside the bound one."""
         self._on_button, self._buttons = on_button, buttons
 
-    def capture(self, callback) -> None:
+    def capture(self, callback: Callable[[str, int], None]) -> None:
         """Report the next button pressed on any joystick, once."""
         with self._lock:
             self._capture = callback
@@ -68,7 +73,7 @@ class JoystickButtons(threading.Thread):
             log.warning("joysticks cannot be read: %s: %s", type(error).__name__, error)
             self._found([], f"{type(error).__name__}: {error}")
             return
-        sticks: dict[str, object] = {}
+        sticks: dict[str, Any] = {}
         was_down = False
         previous: dict[tuple[str, int], bool] = {}
         last_scan = 0.0

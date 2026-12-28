@@ -51,6 +51,7 @@ function Page({ pdf, number, zoom, turn }: { pdf: PDFDocumentProxy; number: numb
       const drawing = page.render({ canvas, viewport })
       cancel = () => drawing.cancel()
       await drawing.promise
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- ended while it was drawn
       if (!ended) holder.current?.replaceChildren(canvas)
     }
     draw().then(
@@ -86,7 +87,7 @@ function Viewer({
   onSheet: (sheet: number) => void
   onBack: () => void
 }) {
-  const file = chart.files[Math.min(shown.sheet, chart.files.length - 1)]
+  const file = chart.files[Math.min(shown.sheet, chart.files.length - 1)] ?? ''
   const here = page?.file === file ? page : null
   const data = here?.pdf
   const [opened, setOpened] = useState<{ data: string; pdf: PDFDocumentProxy } | null>(null)
@@ -191,7 +192,7 @@ function Viewer({
         ) : broken !== null && broken === data ? (
           <p>This chart could not be opened.</p>
         ) : pdf ? (
-          <Page pdf={pdf} number={number} zoom={ZOOMS[zoom]} turn={turn} />
+          <Page pdf={pdf} number={number} zoom={ZOOMS[zoom] ?? 1} turn={turn} />
         ) : (
           <p>Loading the chart…</p>
         )}
@@ -234,13 +235,10 @@ function Airport({
       {none && <p>{none}</p>}
       {!none &&
         !searching &&
-        airport.needed.map((need, index) =>
-          need.chart === undefined ? (
-            <p key={index}>{need.note}</p>
-          ) : (
-            entry(airport.charts[need.chart], `needed${index}`, need.note)
-          )
-        )}
+        airport.needed.map((need, index) => {
+          const listed = need.chart === undefined ? undefined : airport.charts[need.chart]
+          return listed ? entry(listed, `needed${index}`, need.note) : <p key={index}>{need.note}</p>
+        })}
       {groups.map(([title, charts]) => (
         <div key={title}>
           <h4>{title}</h4>

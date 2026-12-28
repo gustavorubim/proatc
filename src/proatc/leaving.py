@@ -16,6 +16,10 @@ import signal
 import threading
 import time
 from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -45,13 +49,13 @@ def _wait_for(pid: int) -> bool:
         return True
     import ctypes
 
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]  # Windows only
     kernel.OpenProcess.restype = ctypes.c_void_p
     kernel.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
     kernel.WaitForSingleObject.restype = ctypes.c_uint32
     handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE: to wait on it, nothing more
     if not handle:
-        return ctypes.get_last_error() == 87  # ERROR_INVALID_PARAMETER: no such process, it has ended already
+        return ctypes.get_last_error() == 87  # type: ignore[attr-defined]  # ERROR_INVALID_PARAMETER: no such process, it has ended already
     return kernel.WaitForSingleObject(handle, 0xFFFFFFFF) == 0
 
 
@@ -73,7 +77,7 @@ def leave(close: Callable[[], None]) -> None:
 def on_stop(close: Callable[[], None]) -> None:
     """End on SIGTERM, and when the app that started the engine is gone. Called from the main thread."""
 
-    def told(*_) -> None:  # in a thread: the signal can come in the middle of anything, a held lock included
+    def told(*_: Any) -> None:  # in a thread: the signal can come in the middle of anything, a held lock included
         threading.Thread(target=leave, args=(close,), name="leaving", daemon=True).start()
 
     signal.signal(signal.SIGTERM, told)

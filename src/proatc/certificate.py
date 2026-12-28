@@ -142,9 +142,8 @@ def keep(made: Made, folder: Path) -> None:
     with os.fdopen(descriptor, "wb") as file:
         file.write(made.key)
     os.chmod(key, 0o600)
-    (folder / CHAIN).write_bytes(made.chain)
-    (folder / AUTHORITY_FILE).write_bytes(made.authority)
-    (folder / REVOKED_FILE).write_bytes(made.revoked)
+    for name, data in ((CHAIN, made.chain), (AUTHORITY_FILE, made.authority), (REVOKED_FILE, made.revoked)):
+        (folder / name).write_bytes(data)  # allowed(write): made anew each time the pilot asks for a certificate
 
 
 def forget(folder: Path) -> None:

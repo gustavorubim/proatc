@@ -11,15 +11,19 @@ runways, and anything not understood is left out: the wind and the flight plan t
 
 from __future__ import annotations
 
-import json
 import re
 import threading
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import httpx
 
-from .navdata import Airport
+from .navdata import Airport, end_key
+from .outside import read_json
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 URL = "https://atis.info/api/{ident}"
 TIMEOUT_S = 8.0
@@ -156,7 +160,9 @@ def read(text: str, kind: str = "combined") -> tuple[list[str], list[str], list[
                     waiting = []
                     continue
                 keyword_end = None
-                number, side = RUNWAY.fullmatch(word).groups()
+                runway = RUNWAY.fullmatch(word)
+                assert runway is not None, "WORD finds a keyword, a word to stop at, or a runway"
+                number, side = runway.groups()
                 name = f"{int(number)}{side or ''}"
                 introduced = bool(INTRODUCED.search(clause[max(0, found.start() - LOOK_BACK) : found.start()])) or (
                     list_end is not None and bool(JOINED.fullmatch(clause[list_end : found.start()]))
@@ -197,7 +203,7 @@ def notes(text: str) -> tuple[list[tuple[str, str]], tuple[str, bool] | None]:
         first.setdefault(name, family)  # the first said for a runway
     expected = EXPECTED.search(plain)
     named = _named(expected.group(2)) if expected else []  # none when the number is no runway's ("RY 88")
-    said = (named[0], bool(expected.group(1))) if named else None
+    said = (named[0], bool(expected.group(1))) if expected and named else None
     return list(first.items()), said
 
 
@@ -208,7 +214,7 @@ def _unique(names: list[str]) -> list[str]:
 def runways(airport: Airport, entries: list[dict], now_minutes: int | None = None) -> RealRunways | None:
     """What the airport's ATIS says of its runways, in the airport's own names. None when it says nothing that
     can be used: no ATIS, an old one, or runways that are not this airport's."""
-    own = {end.lstrip("0"): end for runway in airport.runways for end in (runway.end1, runway.end2)}
+    own = {end_key(end): end for runway in airport.runways for end in (runway.end1, runway.end2)}
     opposite = {runway.end1: runway.end2 for runway in airport.runways} | {runway.end2: runway.end1 for runway in airport.runways}
     landing: list[str] = []
     departing: list[str] = []
@@ -248,11 +254,11 @@ def runways(airport: Airport, entries: list[dict], now_minutes: int | None = Non
     for name, family in approaches:
         if name in own and own[name] in lands_at:
             on.setdefault(own[name], family)
-    told = own.get(expected[0]) if expected else None
-    told = told if told in lands_at else None
+    only = own.get(expected[0]) if expected else None
+    only = only if only in lands_at else None
     found = RealRunways(
-        lands_at, departing_ends or landing_ends, frozenset(closed_ends), tuple(on.items()), told,
-        bool(told and expected[1]),
+        lands_at, departing_ends or landing_ends, frozenset(closed_ends), tuple(on.items()), only,
+        bool(only and expected and expected[1]),
     )  # fmt: skip
     return found if found.in_use or found.closed else None
 
@@ -284,7 +290,7 @@ def fetch(ident: str) -> list[dict] | None:
                 body += chunk
                 if len(body) > MAX_BODY:
                     return None  # far more than an ATIS: not read any further
-        data = json.loads(body)
+        data = read_json(body)
     except (httpx.HTTPError, ValueError):
         return None
     if isinstance(data, dict):
@@ -296,7 +302,7 @@ class RealAtis:
     """The real runways of the airports asked about, kept and refreshed in the background. Asking never waits
     for the network: what is known is returned, and a look-up is started when it is missing or old."""
 
-    def __init__(self, fetch=fetch, background: bool = True, clock=time.monotonic):
+    def __init__(self, fetch: Callable = fetch, background: bool = True, clock: Callable = time.monotonic) -> None:
         self._fetch, self._background, self._clock = fetch, background, clock
         self._lock = threading.Lock()
         self._known: dict[str, RealRunways | None] = {}

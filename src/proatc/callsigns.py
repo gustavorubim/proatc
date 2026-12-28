@@ -56,7 +56,7 @@ class Partial:
     """Finds what was said of any of these callsigns: its flight number, its airline's name, two or more of its
     letters in order."""
 
-    def __init__(self, names: list[str]):
+    def __init__(self, names: list[str]) -> None:
         self.whole, self.airlines, self.numbers = set(), set(), set()
         for name in names:
             named = say.name_and_number(name)
@@ -113,7 +113,10 @@ class Partial:
             if not chars or between.strip(" -"):  # another word, or a comma: "via Charlie, Delta" is two taxiways
                 break
             said += chars
-            if self._is_part(said) and not NOT_A_CALLSIGN.match(text, words[last][1]):
+            round_ten = text[words[last][0] : words[last][1]].lower() in TENS  # 730 said "seven thirty"
+            if (self._is_part(said) or (round_ten and self._is_part(said + "0"))) and not NOT_A_CALLSIGN.match(
+                text, words[last][1]
+            ):
                 found = last
         return found
 
@@ -127,6 +130,7 @@ def _chars(word: str) -> str:
     if low in SAID or low in TENS:
         return SAID.get(low) or TENS[low]
     joined = [SAID.get(part) or TENS.get(part) for part in low.split("-")]
-    if len(joined) > 1 and all(joined):
-        return "".join(joined)  # "twenty-three"
-    return word if word.isupper() and len(word) <= 2 and low not in ("a", "i") else ""
+    digits = [part for part in joined if part]
+    if len(joined) > 1 and len(digits) == len(joined):
+        return "".join(digits)  # "twenty-three"
+    return word if word.isupper() and len(word) <= 8 and low not in ("a", "i") else ""

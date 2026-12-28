@@ -70,7 +70,9 @@ def _moved(lat: float, lon: float, heading: float, miles: float) -> tuple[float,
     return lat + miles / 60 * math.cos(track), wrap_lon(lon + east)
 
 
-def place(threshold: tuple[float, float], course_true: float, along_nm: float, cross_nm: float = 0.0, side: str = "left"):
+def place(
+    threshold: tuple[float, float], course_true: float, along_nm: float, cross_nm: float = 0.0, side: str = "left"
+) -> tuple[float, float]:
     """Where a position in the runway's frame of reference is on the ground: `locate` the other way round."""
     out = (course_true + 180) % 360
     on_centreline = _moved(*threshold, out, along_nm)

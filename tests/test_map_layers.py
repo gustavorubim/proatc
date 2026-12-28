@@ -35,6 +35,8 @@ from proatc.server import REMOTE_COMMANDS, AppServer, build_state
 from tests.test_realism import APRON
 from tests.test_traffic_view import a_session, answer, record
 
+from .whole_app import PATIENCE_S
+
 # ---- a 7z archive, as X-Plane packs a scenery tile -------------------------------------------------------------
 
 
@@ -494,7 +496,7 @@ class SlowData:
         return {"type": "map_lines", "box": list(box[:4])}
 
 
-def until(done, seconds: float = 5.0) -> bool:
+def until(done, seconds: float = PATIENCE_S) -> bool:
     limit = time.monotonic() + seconds
     while not done() and time.monotonic() < limit:
         time.sleep(0.005)

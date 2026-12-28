@@ -45,7 +45,7 @@ def _clock(stamp: float) -> str:
     return datetime.fromtimestamp(stamp).strftime("%H:%M:%S")
 
 
-def review(records) -> dict:
+def review(records: list) -> dict:
     """Count what happened on the radio. `records` are FlightLog entries."""
     records = list(records)
     pilot = [r for r in records if r.get("type") == "pilot"]

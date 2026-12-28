@@ -6,6 +6,10 @@ Accurate when the aircraft is at or near the airport, which is when ATIS and tow
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .simstate import SimState, Slots
 
 
 @dataclass
@@ -36,17 +40,18 @@ SAMPLE = Weather(
 )
 
 
-def _as_list(value) -> list:
+def _as_list(value: float | Slots | None) -> list:
     if value is None:
         return []
     return list(value) if isinstance(value, (list, tuple)) else [value]
 
 
-def from_snapshot(state: dict, field_elev_ft: float) -> Weather | None:
+def from_snapshot(state: SimState, field_elev_ft: float) -> Weather | None:
     """Build surface weather from raw bridge values; None until the weather datarefs have arrived."""
-    if "wx_qnh_pas" not in state:
+    qnh_pas = state.get("wx_qnh_pas")
+    if qnh_pas is None:
         return None
-    weather = Weather(qnh_hpa=state["wx_qnh_pas"] / 100.0)
+    weather = Weather(qnh_hpa=qnh_pas / 100.0)
     field_elev_m = field_elev_ft * 0.3048
 
     # Wind: the layer closest to field elevation (layers are listed by altitude).
@@ -57,7 +62,8 @@ def from_snapshot(state: dict, field_elev_ft: float) -> Weather | None:
     if layers:
         _, weather.wind_kt, weather.wind_dir_true = min(layers)
 
-    weather.visibility_sm = state.get("wx_visibility_sm", 10.0)
+    visibility_sm = state.get("wx_visibility_sm")
+    weather.visibility_sm = 10.0 if visibility_sm is None else visibility_sm
 
     for coverage, base_m, kind in zip(
         _as_list(state.get("wx_cloud_cover")),
@@ -70,13 +76,14 @@ def from_snapshot(state: dict, field_elev_ft: float) -> Weather | None:
     weather.clouds.sort(key=lambda cloud: cloud.base_ft_agl)
 
     # Temperature: outside air when the aircraft is near field level, otherwise a standard lapse from sea level.
-    aircraft_elev_ft = state.get("elevation_m", 0.0) / 0.3048
-    if "wx_oat_c" in state and abs(aircraft_elev_ft - field_elev_ft) < 1000:
-        weather.temperature_c = state["wx_oat_c"]
-    elif "wx_sealevel_temp_c" in state:
-        weather.temperature_c = state["wx_sealevel_temp_c"] - 1.98 * field_elev_ft / 1000
+    aircraft_elev_ft = (state.get("elevation_m") or 0.0) / 0.3048
+    oat_c, sealevel_c = state.get("wx_oat_c"), state.get("wx_sealevel_temp_c")
+    if oat_c is not None and abs(aircraft_elev_ft - field_elev_ft) < 1000:
+        weather.temperature_c = oat_c
+    elif sealevel_c is not None:
+        weather.temperature_c = sealevel_c - 1.98 * field_elev_ft / 1000
     dewpoints = _as_list(state.get("wx_dewpoint_c"))
     if dewpoints:
         weather.dewpoint_c = min(dewpoints[0], weather.temperature_c)
-    weather.rain = state.get("wx_rain", 0.0)
+    weather.rain = state.get("wx_rain") or 0.0
     return weather

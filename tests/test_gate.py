@@ -14,17 +14,17 @@ from proatc import ifr
 from proatc import phraseology as say
 from proatc.atis import Issue, runways_in_use
 from proatc.centers import CenterIndex, parse_atc
-from proatc.engine import Engine, Phase, _end
+from proatc.engine import Engine, Phase
 from proatc.flightplan import FlightPlan
 from proatc.intents import Intent
-from proatc.navdata import AirportDB, Station, build_index, expect_station, prefer_airports
+from proatc.navdata import AirportDB, Station, build_index, end_key, expect_station, prefer_airports
 from proatc.procedures import parse_cifp
 from proatc.radio import station_on
 from proatc.taxi import assign_stand, parse_taxi, route_to_point, route_to_runway
 from proatc.vectors import Position, joins_at, locate, next_vector
 from proatc.weather import Weather
 from tests.test_ifr import CALLSIGN, at, world  # noqa: F401  (a fixture)
-from tests.test_realism import APRON, CROSSING, taxiing
+from tests.test_realism import APRON, CROSSING, ground_world, taxiing
 
 ISSUE = Issue("C", Weather(wind_dir_true=270, wind_kt=10, qnh_hpa=1013.2), 12 * 3600)
 
@@ -185,7 +185,7 @@ def test_departures_avoid_a_runway_no_taxiway_joins_but_not_one_the_scenery_leav
         db = AirportDB(tmp_path / f"{name}.sqlite")
         engine = Engine(db, seed=1, procedures=lambda ident: parse_cifp([]))
         assert engine._departure_runway(db.airport("EGXX"), ISSUE, taxiing(*APRON)) == expected
-    assert _end("07L") == _end("7L") and _end("07") == "7"  # scenery that writes "7" for "07"
+    assert end_key("07L") == end_key("7L") and end_key("07") == "7"  # scenery that writes "7" for "07"
 
 
 def test_a_departure_runway_is_only_ever_one_in_use(tmp_path):
@@ -596,8 +596,8 @@ def test_a_runway_the_taxi_network_does_not_tag_is_still_a_crossing(tmp_path):
     assert engine.flight.crossings == ["09R/27L"] and "hold short runway zero niner right" in taxi.text  # was: nothing
 
 
-def test_after_landing_a_stand_is_given_that_the_taxiways_reach_from_the_exit(tmp_path):
-    rows = """1201 52.0000 -1.0000 both 0 exit
+# Two stands, and no taxiway from where the aircraft leaves the runway to the nearer one.
+ISLAND = """1201 52.0000 -1.0000 both 0 exit
 1201 52.0000 -0.9950 both 1 apron
 1201 52.0100 -1.0000 both 2 island
 1201 52.0100 -0.9950 both 3 island_apron
@@ -605,7 +605,10 @@ def test_after_landing_a_stand_is_given_that_the_taxiways_reach_from_the_exit(tm
 1202 2 3 twoway taxiway_E B
 1300 52.0100 -0.9949 0.0 gate jets NEAR
 1300 52.0000 -0.9949 0.0 gate jets REACHED""".splitlines()
-    network = parse_taxi(rows)
+
+
+def test_after_landing_a_stand_is_given_that_the_taxiways_reach_from_the_exit():
+    network = parse_taxi(ISLAND)
     engine = Engine(None, seed=1)
     near = next(stand for stand in network.parking if stand.name == "NEAR")
     stand, route = engine._reachable_stand(network, {"lat": 52.0, "lon": -1.0}, near, "jets")
@@ -649,3 +652,44 @@ def test_a_taxiway_passing_just_beyond_a_runway_end_does_not_cross_it():
     assert engine._passes_over(runway, [(51.998, -0.9896), *beyond]) is None
     on_it = [(51.999, -0.9902), (52.001, -0.9902), (52.002, -0.9902)]  # 14 m inside the end
     assert engine._passes_over(runway, [(51.998, -0.9902), *on_it]) is not None
+
+
+def test_an_oceanic_controller_sends_the_flight_to_the_controller_of_its_destination(fields):
+    """Before: it kept the flight all the way to the ground."""
+    db = fields
+    engine = engine_for(db)
+    engine.set_plan(FlightPlan("EGAA", "EGTT", [], 36000))
+    ocean = next(centre for centre in db.centers.centers if centre.oceanic)
+    radio = db.centers.station_for(ocean)
+    flight = engine.flight
+    flight.rules, flight.has_been_airborne, flight.origin_ident, flight.cleared_ft = "IFR", True, "EGAA", 13000
+    flight.descent_given = True
+    flight.contacted.add(radio.key)
+    landing = db.airport("EGTT")
+    close = at(landing.lat + 0.3, 0.0, feet=13000, heading=180, speed=230.0)  # eighteen miles out
+    reply = ifr.tick(engine, radio, None, close, 0.0, CALLSIGN)
+    assert reply.text.startswith(f"{CALLSIGN}, contact {landing.name}")
+
+
+def test_the_taxi_clearance_after_landing_is_to_a_stand_that_can_be_reached(tmp_path, monkeypatch):
+    """Before: the stand picked was named with no way to it, where the taxiways from the exit do not lead there."""
+    _, engine, ground = ground_world(tmp_path)
+    network = parse_taxi(ISLAND)
+    monkeypatch.setattr(engine, "network", lambda airport: network)
+    engine.flight.has_been_airborne = True
+    engine.flight.stand = next(stand for stand in network.parking if stand.name == "NEAR")  # given before it landed
+    vacated = {**taxiing(52.0), "aircraft_type": "A20N"}
+    said = engine._taxi_in(ground, vacated, CALLSIGN, "", False).text
+    assert engine.flight.stand.name == "REACHED" and engine.flight.taxi_route.taxiways == ["A"]
+    assert said.endswith("via Alfa")
+
+
+def test_a_clearance_asked_for_after_landing_begins_the_next_leg(tmp_path):
+    """Before: it was worked with what was left of the last one: its go-arounds, its squawk."""
+    _, engine, ground = ground_world(tmp_path)
+    parked = taxiing(*APRON)
+    engine.handle(Intent("request_taxi"), ground, ISSUE, parked)
+    last = engine.flight
+    last.has_been_airborne, last.go_arounds, last.squawk = True, 2, "1234"
+    engine.handle(Intent("request_clearance", flight_rules="IFR", destination="LFXX"), ground, ISSUE, parked)
+    assert engine.flight is not last and engine.flight.go_arounds == 0 and engine.flight.squawk != "1234"

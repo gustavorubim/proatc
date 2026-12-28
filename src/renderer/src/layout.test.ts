@@ -41,7 +41,7 @@ describe('the controllers heard from', () => {
     let contacts: Contact[] = []
     for (let index = 0; index < MAX_CONTACTS + 5; index++) contacts = withContact(contacts, `Centre ${index}`, null)
     expect(contacts).toHaveLength(MAX_CONTACTS)
-    expect(contacts[contacts.length - 1].station).toBe(`Centre ${MAX_CONTACTS + 4}`)
+    expect(contacts[contacts.length - 1]!.station).toBe(`Centre ${MAX_CONTACTS + 4}`)
   })
 })
 

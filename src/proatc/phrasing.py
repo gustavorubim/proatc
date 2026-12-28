@@ -11,8 +11,13 @@ the waypoint, the level) come from those calls, never from the model.
 
 from __future__ import annotations
 
-import json
 import re
+from typing import TYPE_CHECKING
+
+from .outside import read_json
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 PHRASER = """You help a pilot in a flight simulator say what they want to air traffic control in standard radio phraseology.
 You get what the pilot wants in their own words (in any language), the station they are tuned to, what that
@@ -74,8 +79,8 @@ def closest(wanted: str, calls: list[dict]) -> dict | None:
 def _answer(text: str) -> dict:
     match = re.search(r"\{.*\}", text or "", re.S)
     try:
-        data = json.loads(match.group(0)) if match else {}
-    except json.JSONDecodeError:
+        data = read_json(match.group(0)) if match else {}
+    except ValueError:
         data = {}
     return data if isinstance(data, dict) else {}
 
@@ -98,7 +103,9 @@ def _without_opening(call: str, opening: str) -> str:
     return call
 
 
-def phrase(wanted: str, station: str, opening: str, calls: list[dict], complete=None, last_said: str = "") -> dict:
+def phrase(
+    wanted: str, station: str, opening: str, calls: list[dict], complete: Callable | None = None, last_said: str = ""
+) -> dict:
     """{"text": the call, "intent": its intent or None} or {"note": why there is none}.
 
     `calls` are the engine's suggestions, the answers to the controller's question first; `opening` is how a

@@ -17,9 +17,20 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from . import phraseology as say
 from .navdata import bearing
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
+
+    from .atis import Issue
+    from .centers import AnyStation
+    from .engine import Engine, Reply
+    from .intents import Intent
+    from .simstate import SimState
 
 # The controller's words that make a question, most particular first. Matched on the text after the callsign.
 PATTERNS = (
@@ -108,7 +119,7 @@ def _why(body: str) -> str:
     return "weather"  # below V F R minima, or the field is I F R
 
 
-def record(engine, key: str, reply) -> None:
+def record(engine: Engine, key: str, reply: Reply | None) -> None:
     """Note a controller's transmission: a question opens; a new instruction from the same station closes one."""
     if reply is None or not reply.text:
         return
@@ -121,13 +132,13 @@ def record(engine, key: str, reply) -> None:
         flight.question = None  # the controller has moved on to something new to read back
 
 
-def open_question(engine, station) -> Question | None:
+def open_question(engine: Engine, station: AnyStation) -> Question | None:
     """The question this station asked and the pilot has not answered."""
     question = engine.flight.question
     return question if question and question.station == station.key else None
 
 
-def latest(engine, station) -> bool:
+def latest(engine: Engine, station: AnyStation) -> bool:
     """Whether the open question is the last thing this station said, with nothing waiting to be read back."""
     question, flight = open_question(engine, station), engine.flight
     if question is None or flight.last_said.get(station.key) != question.text:
@@ -135,7 +146,7 @@ def latest(engine, station) -> bool:
     return not (flight.pending and flight.pending_key == station.key)
 
 
-def settle(engine, intent, station) -> None:
+def settle(engine: Engine, intent: Intent, station: AnyStation) -> None:
     """A call that answers the open question in the usual way closes it."""
     question = open_question(engine, station)
     if question and intent.intent in ANSWERED_BY.get(question.kind, ()):
@@ -150,7 +161,7 @@ def settle(engine, intent, station) -> None:
 KEEPS_CONFIRM_OPEN = {"say_again", "acknowledge", "other"}
 
 
-def confirmed(engine, intent, station, callsign: str):
+def confirmed(engine: Engine, intent: Intent, station: AnyStation, callsign: str) -> tuple:
     """The pilot's answer to "confirm you request …" (asked after a second reading, resolver.py).
 
     Returns (the call to go on with, a reply to give instead). "Affirm" is the call that was asked about, as if the
@@ -178,7 +189,16 @@ def confirmed(engine, intent, station, callsign: str):
     return intent, None
 
 
-def answer(engine, intent, station, issue, raw, variation, callsign, hello):
+def answer(
+    engine: Engine,
+    intent: Intent,
+    station: AnyStation,
+    issue: Issue | None,
+    raw: SimState,
+    variation: float,
+    callsign: str,
+    hello: str,
+) -> Reply | None:
     """The controller's reply to an answer to its question, when the answer needs a rule of its own; else None."""
     question = open_question(engine, station)
     if question is None:
@@ -186,7 +206,7 @@ def answer(engine, intent, station, issue, raw, variation, callsign, hello):
     flight, name, kind = engine.flight, intent.intent, question.kind
     if flight.pending and flight.pending_key == station.key and name in ("readback", "unable", "acknowledge"):
         return None  # an instruction is waiting for its readback: that comes first
-    reply = None
+    reply: Reply | None = None
     if kind == "off_track":
         reply = _off_track(engine, question, intent, station, raw, variation, callsign, hello)
     elif kind in ("level_bust", "low_altitude") and name in ("affirm", "readback"):
@@ -222,13 +242,22 @@ def answer(engine, intent, station, issue, raw, variation, callsign, hello):
     return reply
 
 
-def _roger(engine, callsign, hello, tail: str = ""):
+def _roger(engine: Engine, callsign: str, hello: str, tail: str = "") -> Reply:
     from .engine import Reply
 
     return Reply(f"{callsign}, {hello}roger{tail}")
 
 
-def _off_track(engine, question, intent, station, raw, variation, callsign, hello):
+def _off_track(
+    engine: Engine,
+    question: Question,
+    intent: Intent,
+    station: AnyStation,
+    raw: SimState,
+    variation: float,
+    callsign: str,
+    hello: str,
+) -> Reply | None:
     """'Affirm, following the departure' is enough; 'negative' or a request for vectors or a direct gets a way back."""
     from . import ifr
 
@@ -248,7 +277,7 @@ def _off_track(engine, question, intent, station, raw, variation, callsign, hell
     return back
 
 
-def _keep_level(engine, station, raw, callsign, hello):
+def _keep_level(engine: Engine, station: AnyStation, raw: SimState, callsign: str, hello: str) -> Reply:
     """Cannot get back to the cleared level: the level the aircraft is at is cleared instead, until it can."""
     from . import answers, ifr
 
@@ -259,19 +288,19 @@ def _keep_level(engine, station, raw, callsign, hello):
     return ifr._reply(engine, f"{callsign}, {hello}roger, maintain {level}, advise when able", {"altitude": feet})
 
 
-def _level_again(engine, question, station, raw, callsign, hello):
+def _level_again(engine: Engine, question: Question, station: AnyStation, raw: SimState, callsign: str, hello: str) -> Reply:
     """Able now: the level that could not be flown is given again."""
     from . import answers, ifr
 
     faa, target = ifr._faa(station), int(question.data["altitude"])
-    engine.flight.cleared_ft = target
+    engine.flight.cleared_ft, engine.flight.level_held_until = target, 0.0
     climbing = target > ifr._feet(raw)
     verb = ("climb and maintain" if faa else "climb") if climbing else ("descend and maintain" if faa else "descend")
     level = ifr._level(engine, target, answers._level_ident(engine, station), faa)
     return ifr._reply(engine, f"{callsign}, {hello}{verb} {level}", {"altitude": target})
 
 
-def _heading_again(engine, question, raw, callsign, hello):
+def _heading_again(engine: Engine, question: Question, raw: SimState, callsign: str, hello: str) -> Reply:
     """Able to turn now: the heading that could not be flown is given again, and watched again."""
     from . import ifr
     from .vectors import turn_direction
@@ -280,16 +309,17 @@ def _heading_again(engine, question, raw, callsign, hello):
     arrival = engine.flight.arrival
     if arrival:
         arrival.heading, arrival.heading_at, arrival.heading_asked = heading, engine.now(), False
-    current = raw.get("heading_mag", heading)
+    magnetic = raw.get("heading_mag")
+    current = magnetic if magnetic is not None else heading
     turn = "fly" if abs((heading - current + 180) % 360 - 180) < 8 else f"turn {turn_direction(current, heading)}"
     return ifr._reply(engine, f"{callsign}, {hello}{turn} heading {say.heading(heading)}", {"heading": heading})
 
 
-def track_names(engine, track: str) -> set[str]:
+def track_names(engine: Engine, track: str) -> set[str]:
     return {name for name, _, _ in track_points(engine, track) if name}
 
 
-def track_points(engine, track: str) -> list[tuple[str | None, float, float]]:
+def track_points(engine: Engine, track: str) -> list[tuple[str | None, float, float]]:
     """The waypoints of the track the flight was asked about: its SID, its STAR, or its filed route."""
     flight = engine.flight
     if track == "departure":
@@ -299,7 +329,7 @@ def track_points(engine, track: str) -> list[tuple[str | None, float, float]]:
     return list(engine.route()) if flight.plan else []
 
 
-def heading_to(raw: dict, lat: float, lon: float, variation: float) -> int:
+def heading_to(raw: SimState, lat: float, lon: float, variation: float) -> int:
     """The magnetic heading, to the nearest five degrees, from the aircraft to a point."""
     return round(((bearing(raw["lat"], raw["lon"], lat, lon) + variation) % 360) / 5) * 5 % 360 or 360
 
@@ -307,14 +337,14 @@ def heading_to(raw: dict, lat: float, lon: float, variation: float) -> int:
 # ---- the calls the pilot can make -------------------------------------------------------
 
 
-def calls(engine, station, issue, raw, opening: str) -> list[dict]:
+def calls(engine: Engine, station: AnyStation, issue: Issue | None, raw: SimState, opening: str) -> list[dict]:
     """The answers to the open question, as suggested calls (label, text, intent), the most likely first."""
     question = open_question(engine, station)
     if question is None:
         return []
     found: list[dict] = []
 
-    def add(label: str, body: str, intent: str, **fields) -> None:
+    def add(label: str, body: str, intent: str, **fields: Any) -> None:
         needs = fields.pop("needs", None)
         item = {"label": label, "text": f"{opening}{body}", "intent": {"intent": intent, **fields}, "answers": True}
         if needs:
@@ -333,7 +363,9 @@ def calls(engine, station, issue, raw, opening: str) -> list[dict]:
     return found
 
 
-def arrange(engine, station, issue, raw, items: list[dict], opening: str) -> list[dict]:
+def arrange(
+    engine: Engine, station: AnyStation, issue: Issue | None, raw: SimState, items: list[dict], opening: str
+) -> list[dict]:
     """The suggested calls with the answers to the open question first (after a readback), primary while it is the latest."""
     answers = calls(engine, station, issue, raw, opening)
     if not answers:
@@ -354,7 +386,7 @@ def arrange(engine, station, issue, raw, items: list[dict], opening: str) -> lis
     return readback + first + rest
 
 
-def _procedure_words(engine, track: str, raw: dict) -> str:
+def _procedure_words(engine: Engine, track: str, raw: SimState) -> str:
     """'the Wesit two Alfa departure', 'the Inpip one Echo arrival', or the filed route."""
     from .procedures import spoken_name
 
@@ -371,7 +403,9 @@ def _procedure_words(engine, track: str, raw: dict) -> str:
     return f"following the {spoken_name(procedure, engine.navaids, raw.get('lat', 0.0), raw.get('lon', 0.0))} {track}"
 
 
-def _offer_off_track(engine, question, station, issue, raw, add) -> None:
+def _offer_off_track(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     from . import ifr
     from .airways import next_point
 
@@ -385,7 +419,9 @@ def _offer_off_track(engine, question, station, issue, raw, add) -> None:
         add(f"Request direct {ahead[0]}", f"negative, request direct {word}", "request_direct", fix=ahead[0])
 
 
-def _offer_intentions(engine, question, station, issue, raw, add) -> None:
+def _offer_intentions(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     flight, plan = engine.flight, engine.flight.plan
     why = question.data.get("why")
     on_ground = bool(raw.get("on_ground", True))
@@ -428,7 +464,9 @@ def _offer_intentions(engine, question, station, issue, raw, add) -> None:
         add("Remain outside", "will remain outside controlled airspace", "affirm")
 
 
-def _offer_details(engine, question, station, issue, raw, add) -> None:
+def _offer_details(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     """The reason for a diversion, with the fuel the sim says is left; in an emergency the fuel alone."""
     from . import emergency
 
@@ -447,11 +485,15 @@ def _offer_details(engine, question, station, issue, raw, add) -> None:
         add(label, f"{words}{tail}", "report_details", nature=nature, minutes=minutes)
 
 
-def _offer_proceed(engine, question, station, issue, raw, add) -> None:
+def _offer_proceed(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     add("Ready to proceed", "ready to proceed", "cancel_hold")
 
 
-def _offer_level(engine, question, station, issue, raw, add) -> None:
+def _offer_level(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     from . import answers, ifr
 
     cleared = engine.flight.cleared_ft
@@ -462,16 +504,22 @@ def _offer_level(engine, question, station, issue, raw, add) -> None:
     add("Unable", "unable", "unable")
 
 
-def _offer_low(engine, question, station, issue, raw, add) -> None:
+def _offer_low(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     add("Climbing", "climbing", "affirm")
 
 
-def _offer_confirm(engine, question, station, issue, raw, add) -> None:
+def _offer_confirm(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     add("Affirm", "affirm", "affirm")
     add("Negative", "negative", "negative")
 
 
-def _offer_able(engine, question, station, issue, raw, add) -> None:
+def _offer_able(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     from . import answers, ifr
 
     if question.kind == "able_level" and question.data.get("altitude"):
@@ -484,11 +532,15 @@ def _offer_able(engine, question, station, issue, raw, add) -> None:
         add("Able now", "now able", "affirm")
 
 
-def _offer_ready_approach(engine, question, station, issue, raw, add) -> None:
+def _offer_ready_approach(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     add("Ready for approach", "ready for the approach", "cancel_hold")
 
 
-def _offer_ready(engine, question, station, issue, raw, add) -> None:
+def _offer_ready(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     runway = engine.flight.runway
     holding = f"holding short runway {say.runway(runway)}, " if runway and station.kind == "tower" else ""
     standing = engine._standing_on(station.airport, raw) if station.airport else None
@@ -497,7 +549,9 @@ def _offer_ready(engine, question, station, issue, raw, add) -> None:
     add("Ready for departure", f"{holding}ready for departure", "ready_for_departure")
 
 
-def _offer_established(engine, question, station, issue, raw, add) -> None:
+def _offer_established(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     from .ifr import ON_APPROACH, on_the_approach
 
     arrival = engine.flight.arrival
@@ -507,7 +561,9 @@ def _offer_established(engine, question, station, issue, raw, add) -> None:
     add("Request vectors", "unable to establish, request vectors", "request_vectors")
 
 
-def _offer_destination(engine, question, station, issue, raw, add) -> None:
+def _offer_destination(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     if "diverting" in question.text:
         add("Divert to…", "request diversion to {destination}", "request_diversion", needs="destination")
     else:
@@ -515,7 +571,9 @@ def _offer_destination(engine, question, station, issue, raw, add) -> None:
             needs="destination")  # fmt: skip
 
 
-def _offer_runway(engine, question, station, issue, raw, add) -> None:
+def _offer_runway(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     from .answers import destination
 
     airport = station.airport or destination(engine)
@@ -525,7 +583,9 @@ def _offer_runway(engine, question, station, issue, raw, add) -> None:
         add(f"Request runway {end}", f"request runway {say.runway(end)}", "request_runway", runway=end)
 
 
-def _offer_report(engine, question, station, issue, raw, add) -> None:
+def _offer_report(
+    engine: Engine, question: Question, station: AnyStation, issue: Issue | None, raw: SimState, add: Callable[..., None]
+) -> None:
     """The report asked for: downwind, final, leaving the zone, clear of weather, a waypoint."""
     from . import ifr
 

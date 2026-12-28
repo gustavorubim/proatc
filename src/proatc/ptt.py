@@ -4,15 +4,24 @@ from __future__ import annotations
 
 import logging
 import threading
+from typing import TYPE_CHECKING
 
 from pynput import keyboard
 
 from .config import NO_KEY
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
+
+    from .hotkeys import Hotkeys
+
+    type Key = keyboard.Key | keyboard.KeyCode
+
 log = logging.getLogger(__name__)
 
 
-def _parse_key(name: str):
+def _parse_key(name: str) -> Key | None:
     """The key of this name; None for no key at all."""
     if name == NO_KEY:
         return None
@@ -24,7 +33,7 @@ def _parse_key(name: str):
         raise ValueError(f"Unknown push-to-talk key '{name}'. Use a pynput key name such as ctrl_r or f13.") from None
 
 
-def _same_key(one, other) -> bool:
+def _same_key(one: Any, other: Any) -> bool:
     """Whether two reports are of one key. A letter let go with Shift or Ctrl down is reported as another character
     than when it was pressed ("v", "V", a control character): the microphone stayed on."""
     if one == other:
@@ -37,7 +46,13 @@ def _same_key(one, other) -> bool:
 
 
 class PushToTalk:
-    def __init__(self, key_name: str, on_down=None, on_up=None, hotkeys=None):
+    def __init__(
+        self,
+        key_name: str,
+        on_down: Callable[[], Any] | None = None,
+        on_up: Callable[[], Any] | None = None,
+        hotkeys: Hotkeys | None = None,
+    ) -> None:
         self.key = _parse_key(key_name)
         self.hotkeys = hotkeys  # hears the same keys (hotkeys.py): one listener for both
         self.on_down = on_down  # called once each time transmission starts
@@ -49,7 +64,7 @@ class PushToTalk:
         # followed by the microphone opening for it.
         self.lock = threading.RLock()
         self.presses = 0  # which press this is: a job for an earlier one does not open the microphone
-        self._held = None  # the key as it was reported when it went down
+        self._held: Key | None = None  # the key as it was reported when it went down
         self._listener = keyboard.Listener(on_press=self._on_press, on_release=self._on_release)
 
     def set_key(self, key_name: str) -> None:
@@ -59,10 +74,10 @@ class PushToTalk:
             self.release()
         self.key = key
 
-    def is_key(self, key) -> bool:
+    def is_key(self, key: Any) -> bool:
         return self.key is not None and key is not None and _same_key(key, self.key)
 
-    def _on_press(self, key, injected: bool = False) -> None:
+    def _on_press(self, key: Any, injected: bool = False) -> None:
         try:
             if self.hotkeys is not None and self.hotkeys.key_down(key):
                 return  # a hotkey is being recorded
@@ -72,7 +87,7 @@ class PushToTalk:
             self._held = key
             self.press()
 
-    def _on_release(self, key, injected: bool = False) -> None:
+    def _on_release(self, key: Any, injected: bool = False) -> None:
         try:
             if self.hotkeys is not None:
                 self.hotkeys.key_up(key)

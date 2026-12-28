@@ -3,9 +3,11 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { inFigures, rememberNumbers, savedNumbers, shownAs } from './figures'
 
-const FORMS: { function: string; said: string; shown: string }[] = JSON.parse(
-  readFileSync(join('tests', 'figures.json'), 'utf8')
-)
+const FORMS = JSON.parse(readFileSync(join('tests', 'figures.json'), 'utf8')) as {
+  function: string
+  said: string
+  shown: string
+}[]
 
 describe('the numbers of a call in figures', () => {
   it.each(FORMS.map((form) => [form.said, form.shown]))('%s', (said, shown) => {

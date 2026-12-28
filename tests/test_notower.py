@@ -322,3 +322,12 @@ def test_an_instrument_flight_gets_none_of_the_circuit_calls(plains):
     tower = tower_of(world)
     assert not {"Orbit", "Extend downwind", "Join the circuit"} & set(labels(world, tower, DOWNWIND, ISSUE))
     assert "approved" not in world.says(tower, DOWNWIND, "request_orbit")
+
+
+def test_a_visual_flight_coming_in_in_bad_weather_is_answered_by_the_centre_that_works_the_airport(plains):
+    """Before: with no tower at the airport the engine failed on the call, and nobody answered."""
+    world = plains("KXBB", "KXAA")
+    raw = {**arriving(world, lon=-99.8, feet=3000), "wx_visibility_sm": 2.0}
+    world.flight.rules = None  # not said yet: the call says it
+    said = world.says(world.centre, raw, "inbound", None, flight_rules="VFR")
+    assert said == f"{WHO}, Plains Center, Smallville is I F R, say intentions"

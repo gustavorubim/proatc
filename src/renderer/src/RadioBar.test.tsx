@@ -16,8 +16,7 @@ const READY = {
     { label: 'Radio check', text: 'check', intent: {} }
   ]
 }
-const state = (over: Record<string, unknown> = {}): EngineMessage =>
-  ({ ...READY, ...over }) as unknown as EngineState as EngineMessage
+const state = (over: Record<string, unknown> = {}): EngineMessage => ({ ...READY, ...over }) as unknown as EngineState
 const heard = (...messages: unknown[]): Store =>
   [state(), ...(messages as EngineMessage[])].reduce<Store>(
     (store, message) => reduce(store, { type: 'message', message }),
