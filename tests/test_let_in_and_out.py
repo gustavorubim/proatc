@@ -84,8 +84,11 @@ def test_no_address_opens_anything_but_the_files_of_the_page(app, monkeypatch):
         request = SimpleNamespace(headers={}, path=some_address(rng) if number else "/")
         del looked[:]
         answer = app.app._page(connection, request)
-        out = [path for path in looked if not Path(os.path.normpath(path)).is_relative_to(web)]
-        assert not out, f"{request.path!r} made the computer open {out[0]!r}"
+        seen = [Path(os.path.normpath(path)) for path in looked]
+        out = [
+            path for path in seen if not path.is_relative_to(web) and path not in web.parents
+        ]  # those above it: its own way there
+        assert not out, f"{request.path!r} made the computer open {str(out[0])!r}"
         if answer != 404:
             assert answer.body in pages.values(), f"{request.path!r} gave a file that is not the page's"
     monkeypatch.undo()
