@@ -220,7 +220,8 @@ class AnyPilot(GateToGate):
                     turned = abs((raw["heading_true"] - course + 180) % 360 - 180) > 90 and on is strip
                     end = ", lined up at its other end" if turned else ""
                     yield f"cleared for takeoff with little of the runway ahead{end}", f"{ahead:.0f} m of {named[-1]}"
-                if any(math.dist((x, y), (stand.x, stand.y)) < 45 for stand in known.stands):
+                parked = [stand for stand in known.stands if math.dist((x, y), (stand.x, stand.y)) < 45]
+                if parked and not (flight.taxi_goal and known.at_the_runway(parked[0])):  # there it is ready where it stood
                     when = ", after landing" if self.landed else ", its taxi given" if self.stage == "taxi out" else ""
                     yield f"cleared for takeoff on the stand{when}", f"{named[-1]}, at {x:.0f}, {y:.0f}"
                 if on is not None and named[-1] not in on.ends and on.name not in self.crossing_cleared:

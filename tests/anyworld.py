@@ -163,6 +163,11 @@ class Field:
             near |= more
         return near
 
+    def at_the_runway(self, stand: Stand) -> bool:
+        """Whether the stand is so near a runway that one holds short of it there."""
+        offs = [(strip, strip.off(stand.x, stand.y)) for strip in self.strips]
+        return any(abs(beside) < 65 and abs(along) < strip.length / 2 + 90 for strip, (along, beside) in offs)
+
     def served(self, stand: Stand) -> bool:
         """Whether a taxiway comes near the stand and leads on to a runway of the taxi network."""
         return any(self.nodes[name][1] == strip.y for name in self.led_from(stand) for strip in self.strips)
@@ -380,7 +385,16 @@ CROSSWICK = Field(
     ways=(("r_w", "a_w", "A1"), ("r_e", "a_e", "A2"), ("a_w", "a_m", "A"), ("a_m", "a_e", "A"), ("a_m", "meet", "C"), ("meet", "south", "C")),
     stands=(Stand("31", 320, -1010), Stand("32", 270, -1030)),
 )  # fmt: skip
-FIELDS = (WESTMOOR, EASTBROOK, CROSSFIELD, LONGACRE, MILLPOND, FARPOINT, AUFIELD, LONELY, CROSSWICK)
+NARROWS = Field(
+    "EDNS", "Narrows", "Narrows Fld", 53.6, 8.2, 60, "Germany",
+    # So little room that the only stand is where one holds short of the runway: parked and ready are one place.
+    strips=(Strip("09", "27", 0, 0, 1300, in_network="09/27"),),
+    radios=(Radio("tower", 119650, "Narrows Tower", "NARROWS TWR"), Radio("ground", 121925, "Narrows Ground", "NARROWS GND")),
+    nodes={"r_w": (-650, 0), "r_e": (650, 0), "a_w": (-650, -60), "a_e": (650, -60)},
+    ways=(("r_w", "a_w", "A"), ("r_e", "a_e", "A"), ("a_w", "a_e", "A")),
+    stands=(Stand("1", -640, -60),),
+)  # fmt: skip
+FIELDS = (WESTMOOR, EASTBROOK, CROSSFIELD, LONGACRE, MILLPOND, FARPOINT, AUFIELD, LONELY, CROSSWICK, NARROWS)
 BY_IDENT = {known.ident: known for known in FIELDS}
 
 

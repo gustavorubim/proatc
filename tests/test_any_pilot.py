@@ -34,7 +34,15 @@ def worlds(tmp_path_factory):
     prefer_airports([])
 
 
-PAIRS = (("EGWM", "EDEB"), ("EDEB", "EGWM"), ("EDCC", "KFAR"), ("XK003M", "EDCC"), ("KFAR", "26N"), ("26N", "XK003M"))
+PAIRS = (
+    ("EGWM", "EDEB"),
+    ("EDEB", "EGWM"),
+    ("EDCC", "KFAR"),
+    ("XK003M", "EDCC"),
+    ("KFAR", "26N"),
+    ("26N", "XK003M"),
+    ("EDNS", "EDCC"),
+)
 
 
 @pytest.mark.parametrize("origin, destination", PAIRS)
