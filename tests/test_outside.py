@@ -848,6 +848,7 @@ def test_the_weather_of_a_report_with_a_group_missing_is_what_the_rest_of_it_say
                              for ident, left in cases.items()), encoding="utf-8")  # fmt: skip
     now = time.time()
     os.utime(older, (now - 900, now - 900))
+    os.utime(newer, (now, now))
     store = metar.MetarStore(tmp_path)
     for ident, left in cases.items():
         there = dict(zip(GROUPS, left, strict=True))

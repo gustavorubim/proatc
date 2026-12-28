@@ -149,11 +149,12 @@ jobs:
           # system runs at another time of day (tests/conftest.py).
           PROATC_TEST_HOURS_ON: ${{ runner.os == 'Linux' && '8' || runner.os == 'macOS' && '16' || '0' }}
         run: |
-          # Coverage is measured everywhere and enforced: new engine code comes with tests.
+          # Coverage is measured everywhere and enforced: new engine code comes with tests. One worker for each core:
+          # one after another, the tests take three times as long.
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a uv run --no-sync pytest -q --cov=proatc --cov-report=term --cov-fail-under=76
+            xvfb-run -a uv run --no-sync pytest -q -n auto --cov=proatc --cov-report=term --cov-fail-under=76
           else
-            uv run --no-sync pytest -q --cov=proatc --cov-report=term --cov-fail-under=76
+            uv run --no-sync pytest -q -n auto --cov=proatc --cov-report=term --cov-fail-under=76
           fi
 
   # Builds the app the way a release does, starts it, and has it check itself: the uv it

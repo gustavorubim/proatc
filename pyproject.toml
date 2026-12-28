@@ -25,7 +25,7 @@ dependencies = [
 proatc = "proatc.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-cov>=5", "pyyaml>=6"]
+dev = ["pytest>=8", "pytest-cov>=5", "pytest-xdist>=3.6", "pyyaml>=6"]
 
 [tool.uv]
 build-constraint-dependencies = [
@@ -59,7 +59,8 @@ select = [
     "E", "F", "I", "B", "UP",
     "PLE", "PLW1510",  # certain errors; a program run and its failure not looked at
     "RUF012", "RUF100",  # a list shared by every object of a class; an exception to a rule that is needed no more
-    "S113", "S310", "S324", "S501", "S506",  # no time limit; unsafe addresses, hashes, certificates
+    "S102", "S113", "S301", "S307", "S310", "S324", "S501", "S506", "S605",  # no time limit; what runs as code; unsafe
+    # addresses, hashes, certificates
     "SIM115", "LOG", "G",
 ]
 external = ["BLE001", "N802", "E402"]

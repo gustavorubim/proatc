@@ -97,6 +97,12 @@ A regression test finds one fault again. A guardrail finds the next one of its k
 | Code rules | `tests/test_code_rules.py` | What is wrong in this program only: longitudes subtracted without the date line, a measured 0 taken for nothing measured, a file written in place, a clock or a database shared between threads, a pattern that a long text freezes. Each rule says why, with an example of what is wrong and what is right |
 | The contract between the window and the engine | `src/shared/protocol.ts`, `tests/protocol.json`, `tests/contract.py` | Every message made in any test of the engine is one the window's types allow. After a change to `protocol.ts`: `node scripts/protocol-schema.mjs` |
 | What holds for every reply | `tests/invariants.py` | Everything a controller says, in every test there is: no climb to a level below, no frequency a radio does not have, no runway there is not, no clearance that does not fit where the aircraft is, no silence without its reason |
+| Any pilot, at any moment | `tests/anyworld.py`, `tests/anypilot.py`; `tests/test_any_pilot.py`, `test_any_situation.py`, `test_any_flight.py` | A made-up world written with the oddities of real data. At every new moment of a flight every question is asked and put aside again, and the world, not the engine, says whether the answer was right |
+| Any arrival and departure | `tests/charted.py`, `tests/charted_pilot.py`; `tests/test_charted_flights.py`, `test_charted_departures.py` | Hundreds of short flights into and out of airports with charts put together from lists of what real ones have. A pilot with the chart in hand judges them: height over the ground, altitudes at waypoints, how final is joined, who is spoken to and when |
+| The radio, in any order | `tests/storm.py`; `tests/test_radio_in_any_order.py`, `test_second_radio_in_any_order.py`, `test_keys_and_sound.py` | Keys, clicks, hand-offs, slow voices, lost devices and pauses at any moment. The radio is always free again, one voice at a time, and what was said was said to somebody |
+| Whatever comes from outside | `tests/hostile.py`; `tests/test_outside.py`, `test_let_in_and_out.py` | Every file, service, model and message, each spoiled in hundreds of ways. A new way in fails until it has an example |
+| What must stay on the computer | `tests/whole_app.py`; `tests/test_private.py` | Secrets put everywhere and looked for everywhere, a list of what a phone may ask and be sent, and a limit on everything the network can do. A new command or value fails until it is decided |
+| Said, shown, kept and counted | `tests/said.py`; `tests/test_what_was_said.py`, `test_what_is_shown.py`, `test_kept_and_counted.py`, `test_reviews_of_a_flight.py` | A number is read whole or not at all; the window agrees with the sim; what is kept comes back as it was; a flight on which nothing went wrong is given back without a word |
 | The window, with anything the engine may send | `src/renderer/src/App.test.tsx`, `src/testing/engine.ts` | Whatever the types allow is shown without failing, each call on offer can be reached, and each thing the engine tells is on a screen or in a list that says why not |
 | The app around the window | `src/main/index.test.ts` | Permissions, links, messages from the page, and the end of the program |
 | Workflows and packages | `tests/test_build.py`, zizmor, actionlint, `scripts/audit.mjs` | What may change a release runs nobody's packages; a check that nothing waits for; a version with a known hole; the page's policy |
@@ -114,7 +120,27 @@ uvx --from actionlint-py==1.7.12.24 actionlint && uvx zizmor@1.33.1 --offline .g
 
 A line that breaks a rule and is right says so where it is, with the reason: `# allowed(longitude): both are on this side of the line`. A test that breaks a rule for replies on purpose names it: `@pytest.mark.breaks("...")`. A rule that has to be excused often is a bad rule: change it.
 
+To cover something new, add a line to the lists these are made of (an airport, a thing a pilot does, a way in, a rule) rather than a test beside them: every flight there is then meets it. An engine fault they have found and that is not mended yet is in the `KNOWN` list of `test_charted_flights.py` with what is wrong; mend it, and take the line out.
+
+What they are worth was measured by putting past faults back, one at a time, with their own tests left out: see [the result](#what-the-guardrails-find).
+
 A new rule is shown at work: a wrong example it finds and a right one it does not (`test_code_rules.py`, `test_invariants.py`). A check that finds nothing any more goes on passing, and nobody notices.
+
+### What the guardrails find
+
+In December 2026 every fault fixed since version 0.1 that can be put back was put back into the code, one at a time: 422 of them. A fault counts as found when a type, a lint rule, a code rule or a general test fails for that fault's own reason; its own regression test does not count.
+
+| Area | Found | Of |
+|---|---|---|
+| The app and its window | 31 | 31 |
+| Voice, radio, devices, network and files | 150 | 163 |
+| Ground, tower and visual flight | 113 | 122 |
+| Departures, arrivals and approaches | 95 | 106 |
+| All | 389 | 422 (92%) |
+
+Before, it was about 15%.
+
+Read the figure with care. The guardrails were made better by looking at what they missed, so they fit these faults. Some of the faults were kept aside and tried only once a guardrail was finished: **about one in three of those was found at first sight**, and that is the better guess for a fault nobody has made yet. The regression test for each fault stays, and so do the golden flights, the sweeps and the kept flights.
 
 ## What each layer is for
 

@@ -64,12 +64,13 @@ def test_no_address_opens_anything_but_the_files_of_the_page(app, monkeypatch):
     (app.folder / ".env").write_text("not for anyone", encoding="utf-8")
     pages = {"index.html": (web / "index.html").read_bytes(), "assets/app.js": b"page()"}
     looked: list[str] = []
+    here = threading.current_thread()  # the app's own threads look at its files meanwhile
     for module, names in ((os, ("stat", "lstat", "open", "scandir")), (os.path, ("realpath",)), (builtins, ("open",))):
         for name in names:
             really = getattr(module, name)
 
             def spy(path=".", *args, really=really, **more):
-                if isinstance(path, (str, os.PathLike)):
+                if isinstance(path, (str, os.PathLike)) and threading.current_thread() is here:
                     looked.append(os.fspath(path))
                 return really(path, *args, **more)
 
