@@ -14,6 +14,7 @@ To add an airport: a `Field` in FIELDS. To add an oddity of the data: a second w
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from copy import copy
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from proatc import atis, centers, navdata
+from proatc import phraseology as say
 from proatc.centers import CenterIndex, parse_atc
 from proatc.navdata import AirportDB, build_index
 from proatc.navfix import NavFix
@@ -39,7 +41,7 @@ class Written:
     shift: float = 0.0  # degrees of longitude everything is moved by
 
 
-MESSY, TIDY, DATE_LINE = Written(), Written(messy=False), Written(shift=177.5)
+MESSY, TIDY, DATE_LINE = Written(), Written(messy=False), Written(shift=177.62)  # the line just before two centres meet
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,7 @@ class Radio:
     label: str  # as real scenery writes it
     controls: bool = True  # False: an information service, or nobody
     tidy: str = ""  # the label that says it plainly, where the name alone does not
+    works: tuple[int, int] | None = None  # the bearings from the airport this controller works, where two share the work
 
     @property
     def civil(self) -> bool:
@@ -67,10 +70,15 @@ class Strip:
     length: float
     surface: int = 1
     in_network: str | None = None  # how the taxi network writes it; None: the scenery left it out
+    turned: bool = False  # it lies north and south: "west" is its south end, the way to the north begins there
 
     @property
     def name(self) -> str:
         return f"{self.west}/{self.east}"
+
+    def off(self, x: float, y: float) -> tuple[float, float]:
+        """Metres along it from its middle, and beside it."""
+        return (y - self.y, x - self.x) if self.turned else (x - self.x, y - self.y)
 
     @property
     def ends(self) -> dict[str, tuple[float, float]]:
@@ -86,6 +94,7 @@ class Stand:
     kind: str = "gate"
     takes: str = "heavy|jets|turboprops|props"
     written: str = ""
+    use: str = "airline"  # or cargo, general_aviation, military
 
 
 @dataclass(frozen=True)
@@ -97,12 +106,13 @@ class Field:
     lon: float
     elev: int
     country: str
-    strips: tuple[Strip, ...]
+    strips: tuple[Strip, ...]  # the runways a flight is given
     radios: tuple[Radio, ...]
     nodes: dict[str, tuple[float, float]] = field(default_factory=dict)
     ways: tuple[tuple[str, str, str], ...] = ()  # taxiways: from, to, name; "" has none, and is written "None"
     stands: tuple[Stand, ...] = ()
     procedures: tuple[str, ...] = ()
+    across: tuple[Strip, ...] = ()  # and those that are only crossed
 
     def at(self, x: float, y: float) -> Point:
         return self.lat + y / METRES_PER_DEG, self.lon + x / METRES_PER_DEG / math.cos(math.radians(self.lat))
@@ -121,46 +131,84 @@ class Field:
         return east * METRES_PER_DEG, (place[0] - self.lat) * METRES_PER_DEG
 
     def strip(self, end: str) -> Strip:
-        return next(strip for strip in self.strips if end in strip.ends)
+        return next(strip for strip in (*self.strips, *self.across) if end in strip.ends)
 
     def on(self, place: Point) -> Strip | None:
         """The runway this place is on."""
-        x, y = self.xy(place)
-        return next((strip for strip in self.strips if abs(y - strip.y) < 25 and abs(x - strip.x) <= strip.length / 2), None)
+        for strip in (*self.strips, *self.across):
+            along, beside = strip.off(*self.xy(place))
+            if abs(beside) < 25 and abs(along) < strip.length / 2 + 1:
+                return strip
+        return None
 
     def crossed(self, points: list[Point]) -> list[Strip]:
         """The runways a way over the ground goes across, in order: from one side of them to the other."""
         found: list[Strip] = []
         way = [self.xy(point) for point in points]
-        for (x1, y1), (x2, y2) in zip(way, way[1:], strict=False):
-            for strip in self.strips:
-                if (y1 - strip.y) * (y2 - strip.y) < 0 or y2 == strip.y != y1:
-                    across = x1 + (x2 - x1) * (strip.y - y1) / (y2 - y1)
-                    if abs(across - strip.x) <= strip.length / 2 and strip not in found:
+        for one, other in zip(way, way[1:], strict=False):
+            for strip in (*self.strips, *self.across):
+                (along, beside), (then, there) = strip.off(*one), strip.off(*other)
+                if beside * there < -1 or abs(there) < 0.5 < abs(beside):
+                    at = along + (then - along) * beside / (beside - there)
+                    if abs(at) <= strip.length / 2 and strip not in found:
                         found.append(strip)
         return found
 
+    def led_from(self, stand: Stand) -> set[str]:
+        """The nodes one can taxi to from this stand."""
+        return self._joined({name for name, at in self.nodes.items() if math.dist(at, (stand.x, stand.y)) < 250})
+
+    def _joined(self, near: set[str]) -> set[str]:
+        while more := {end for a, b, _ in self.ways for end in (a, b) if a in near or b in near} - near:
+            near |= more
+        return near
+
     def served(self, stand: Stand) -> bool:
         """Whether a taxiway comes near the stand and leads on to a runway of the taxi network."""
-        near = {name for name, at in self.nodes.items() if math.dist(at, (stand.x, stand.y)) < 250}
-        while True:
-            more = {end for a, b, _ in self.ways for end in (a, b) if a in near or b in near} - near
-            if not more:
-                break
-            near |= more
-        return any(self.nodes[name][1] == strip.y for name in near for strip in self.strips)
+        return any(self.nodes[name][1] == strip.y for name in self.led_from(stand) for strip in self.strips)
 
     @property
     def departures(self) -> dict[str, str]:
         """Each departure's runway, as the airport names it."""
         known = [row.split(",") for row in self.procedures if row.startswith("SID")]
         ends = {end.zfill(2 + (not end[-1].isdigit())): end for strip in self.strips for end in strip.ends}
-        return {row[2]: ends[row[3][2:]] for row in known}
+        return {row[2]: ends[row[3][2:]] for row in known if row[3].startswith("RW")}
+
+    @property
+    def approaches(self) -> set[tuple[str, str]]:
+        """Each approach it publishes, as it is said, and the runway end it leads to."""
+        said = {"I": "I L S", "D": "V O R D M E", "R": "R NAV", "L": "localiser"}
+        ends = {end.zfill(2 + (not end[-1].isdigit())): end for strip in self.strips for end in strip.ends}
+        named = {row.split(",")[2] for row in self.procedures if row.startswith("APPCH")}
+        return {(said[name[0]], ends[re.sub("[A-Z]$", "", name[1:]) if name[1:] not in ends else name[1:]]) for name in named}
+
+    def led_to(self, place: Point, names: list[str]) -> set[str]:
+        """The nodes one can be at after taxiing by these taxiways, as they are said, in this order, from here. A taxiway
+        with no name is not said, and a runway is gone across, not along."""
+        spoken = {(a, b): say.taxiway(name) if name else None for a, b, name in self.ways}
+        near = min(math.dist(at, self.xy(place)) for at in self.nodes.values())
+        reached = {(name, 0) for name, at in self.nodes.items() if math.dist(at, self.xy(place)) < max(near * 2.5, near + 450)}
+        if on := self.on(place):  # along the runway it is on to where a taxiway leaves it
+            reached |= {(name, 0) for name, at in self.nodes.items() if self.on(self.at(*at)) is on}
+        while True:
+            more = set()
+            for (a, b), name in spoken.items():
+                for one, other in ((a, b), (b, a)):
+                    for node, said in list(reached):
+                        if node != one:
+                            continue
+                        if name is None or said and names[said - 1] == name:
+                            more.add((other, said))
+                        if said < len(names) and names[said] == name:
+                            more.add((other, said + 1))
+            if more <= reached:
+                return {node for node, said in reached if said == len(names)}
+            reached |= more
 
     @property
     def way_out(self) -> list[str]:
         """The waypoint its departures lead to, as a flight plan files it."""
-        return [row.split(",")[4] for row in self.procedures if row.startswith("SID")][:1]
+        return [row.split(",")[4] for row in self.procedures if row.startswith("SID")][-1:]
 
     @property
     def controlled(self) -> bool:
@@ -174,9 +222,21 @@ def leg(kind: str, number: int, part: str, name: str, runway: str, fix: str, alt
             f"{altitude:<5},     ,     , ,   ,    ,   , , , , , ,0,D,S;")  # fmt: skip
 
 
-def departures(fix: str, *known: tuple[str, str, int]) -> tuple[str, ...]:
-    """A departure to this waypoint for each (name, runway, first level): every runway has its own."""
-    return tuple(leg("SID", 10, "2", name, f"RW{runway}", fix, f"{feet:05d}") for name, runway, feet in known)
+def departures(fix: str, *known: tuple[str, str, int], by: str = "") -> tuple[str, ...]:
+    """A departure to this waypoint for each (name, runway, first level), `by` another: every runway has its own."""
+    if not by:
+        return tuple(leg("SID", 10, "2", name, f"RW{runway}", fix, f"{feet:05d}") for name, runway, feet in known)
+    first = [leg("SID", 10, "2", name, f"RW{runway}", by, f"{feet:05d}") for name, runway, feet in known]
+    return (
+        *first,
+        *(row for name, _, _ in known for row in (leg("SID", 10, "5", name, "ALL", by), leg("SID", 20, "5", name, "ALL", fix))),
+    )
+
+
+def arrivals(name: str, *way: tuple[str, str]) -> tuple[str, ...]:
+    """An arrival to every runway, along these waypoints, each with the level it is crossed at (or none)."""
+    return tuple(leg("STAR", 10 * number, "5", name, "ALL", fix, level, "TF" if number > 1 else "IF")
+                 for number, (fix, level) in enumerate(way, 1))  # fmt: skip
 
 
 def approaches(fix: str, west: str, east: str) -> tuple[str, ...]:
@@ -215,9 +275,10 @@ WESTMOOR = Field(
         ("b_m", "r_m", "C"), ("r_m", "a_m", "C"), ("a_w", "a_m", "A"), ("a_m", "a_e", "A"), ("r_w", "a_w", "A1"),
         ("r_e", "a_e", "A3"), ("a_m", "apron", ""),
     ),
-    stands=(Stand("1", 40, -960), Stand("2", -65, -960), Stand("Cargo West", 80, -970, written="Cargo  West")),
+    stands=(Stand("1", 40, -960), Stand("2", -65, -960), Stand("Cargo West", 80, -970, written="Cargo  West", use="cargo"),
+            Stand("61", 20, -975, takes="props|turboprops"), Stand("62", -20, -975, kind="tie_down", takes="jets|props", use="general_aviation")),
     procedures=departures("ALFAX", ("ALFA1L", "09L", 4000), ("ALFA1C", "09C", 5000), ("ALFA1R", "09R", 6000),
-                          ("BRVO2L", "27R", 4000), ("BRVO2C", "27C", 6000), ("BRVO2R", "27L", 5000)),
+                          ("BRVO2L", "27R", 4000), ("BRVO2C", "27C", 6000), ("BRVO2R", "27L", 5000), by="BENDX"),
 )  # fmt: skip
 EASTBROOK = Field(
     "EDEB", "Eastbrook", "Eastbrook Intl", 51.2, 4.0, 300, "Germany",
@@ -228,7 +289,8 @@ EASTBROOK = Field(
         Radio("tower", 122500, "Eastbrook Information", "EASTBROOK INFO", controls=False),
         Radio("tower", 119100, "Eastbrook Tower", "EDEB TWR"), Radio("ground", 121800, "Eastbrook Ground", "EASTBROOK GND"),
         Radio("departure", 119100, "Eastbrook Departure", "EASTBROOK DEP"),
-        Radio("approach", 126400, "Eastbrook Approach", "EASTBROOK  APP"),
+        Radio("approach", 126400, "Eastbrook Approach", "EASTBROOK  APP (090-269)", tidy="Eastbrook Approach (090-269)", works=(90, 269)),
+        Radio("approach", 134100, "Eastbrook Approach", "EASTBROOK APP (270-089)", tidy="Eastbrook Approach (270-089)", works=(270, 89)),
     ),
     nodes={
         "r_w": (-1300, 0), "r_m": (100, 0), "r_e": (1300, 0), "a_m": (100, -200), "a_e": (1300, -200), "south": (100, -800),
@@ -236,8 +298,9 @@ EASTBROOK = Field(
     },
     ways=(("r_m", "a_m", "B"), ("r_e", "a_e", "A2"), ("a_m", "a_e", "A"), ("a_m", "south", "C"), ("south", "apron", "C"),
           ("island_a", "island_b", "Z")),
-    stands=(Stand("Ga Ramp", 140, -960, written="Ga  Ramp"), Stand("7", 60, -960), Stand("99", -400, -270)),
-    procedures=(*departures("DELTX", ("DELT1A", "09", 5000), ("ECHO2B", "27", 7000)), *approaches("EASTX", "09", "27")),
+    stands=(Stand("Ga Ramp", 140, -960, "tie_down", "props|turboprops|jets", "Ga  Ramp", use="general_aviation"), Stand("7", 60, -960), Stand("99", -400, -270)),
+    procedures=(*departures("DELTX", ("DELT1A", "09", 5000), ("ECHO2B", "27", 7000)), *approaches("EASTX", "09", "27"),
+                *arrivals("ALFA3E", ("ALFAX", ""), ("DELTX", "FL110"), ("EASTX", "06000"))),
 )  # fmt: skip
 CROSSFIELD = Field(
     "EDCC", "Crossfield", "Crossfield Muni", 51.33, 4.02, 250, "Germany",
@@ -258,6 +321,7 @@ LONGACRE = Field(
     nodes={"r_w": (-1000, 0), "r_e": (1000, 0), "a_w": (-1000, -200), "a_m": (0, -200), "a_e": (1000, -200), "apron": (0, -300)},
     ways=(("r_w", "a_w", "A1"), ("r_e", "a_e", "A2"), ("a_w", "a_m", "A"), ("a_m", "a_e", "A"), ("a_m", "apron", "")),
     stands=(Stand("12", 30, -310), Stand("14", -55, -310)),
+    procedures=arrivals("ALFA1X", ("ALFAX", ""), ("LONGX", "05000")),
 )  # fmt: skip
 MILLPOND = Field(
     "26N", "Millpond", "Millpond Muni", 47.3, 4.4, 700, "USA United States",
@@ -276,30 +340,48 @@ MILLPOND = Field(
     ways=(("r_w", "a_w", "A1"), ("r_e", "a_e", "A2"), ("a_w", "a_m", "A"), ("a_m", "a_e", "A"), ("a_m", "s_m", "B"),
           ("s_m", "south", "B"), ("south", "apron", "")),
     stands=(Stand("21", 30, -650), Stand("22", -55, -650)),
+    procedures=arrivals("ALFA4M", ("ALFAX", ""), ("MIDDL", "FL120")),  # it begins where the departures from Westmoor end
 )  # fmt: skip
 FARPOINT = Field(
     "KFAR", "Farpoint", "Farpoint International", 47.0, 1.0, 100, "USA United States",
     # The longest runway has no taxiway to it.
     strips=(Strip("9", "27", 0, 0, 2600, in_network="09/27"), Strip("10", "28", 0, 1500, 2700)),
+    # The way to the stands passes just beyond its end, and does not cross it.
+    across=(Strip("12", "30", -445, -270, 710, surface=3),),
     radios=(
         Radio("delivery", 118900, "Farpoint Delivery", "CLNC DEL"), Radio("ground", 121750, "Farpoint Ground", "FAR GND"),
         Radio("tower", 118600, "Farpoint Tower", "FARPOINT TOWER"),
         Radio("approach", 119800, "Farpoint Approach", "FARPOINT APP"), Radio("departure", 119800, "Farpoint Departure", "DEP"),
     ),
-    nodes={"r_w": (-1300, 0), "r_e": (1300, 0), "a_w": (-1300, -200), "a_m": (0, -200), "a_e": (1300, -200), "apron": (0, -300)},
+    nodes={"r_w": (-1300, 0), "r_e": (1300, 0), "a_w": (-1300, -200), "a_m": (0, -200), "a_e": (1300, -200), "apron": (0, -345)},
     ways=(("r_w", "a_w", "A1"), ("r_e", "a_e", "A2"), ("a_w", "a_m", "A"), ("a_m", "a_e", "A"), ("a_m", "apron", "B")),
-    stands=(Stand("A4", 30, -310), Stand("A5", -55, -310)),
-    procedures=departures("FOXTX", ("FOXT1", "09", 5000), ("GOLF2", "27", 4000)),
+    stands=(Stand("A4", 30, -355), Stand("A5", -55, -355)),
+    procedures=(
+        *departures("FOXTX", ("FOXT1", "09", 5000), ("GOLF2", "27", 4000)),
+        *arrivals("MIDD3", ("MIDDL", ""), ("NORTX", "14000"), ("CLOSX", "07000")),
+    ),
 )  # fmt: skip
 AUFIELD = Field(
     "EDAF", "Aufield", "Aufield", 52.4, 4.6, 150, "Germany", strips=(Strip("09", "27", 0, 0, 1200),),
     radios=(Radio("tower", 122850, "Aufield Information", "AFIS", controls=False),),
 )  # fmt: skip
 LONELY = Field(
-    "KLON", "Lonely", "Lonely [Private]", 46.4, 2.8, 900, "USA United States", strips=(Strip("9", "27", 0, 0, 1100),),
+    "KLON", "Lonely", "Lonely [Private]", 46.4, 2.42, 900, "USA United States", strips=(Strip("9", "27", 0, 0, 1100),),
     radios=(Radio("unicom", 122800, "Lonely Traffic", "UNICOM", controls=False),),
 )  # fmt: skip
-FIELDS = (WESTMOOR, EASTBROOK, CROSSFIELD, LONGACRE, MILLPOND, FARPOINT, AUFIELD, LONELY)
+CROSSWICK = Field(
+    "EDCW", "Crosswick", "Crosswick Arpt", 54.2, 6.8, 80, "Germany",
+    # The way to the main runway goes over the place where two others meet.
+    strips=(Strip("09", "27", 0, 0, 2400, in_network="09/27"), Strip("08", "26", 0, -700, 1200, in_network="08/26")),
+    across=(Strip("18", "36", 0, -700, 900, in_network="18/36", turned=True),),
+    radios=(Radio("tower", 124850, "Crosswick Tower", "CROSSWICK TWR"), Radio("ground", 121650, "Crosswick Ground", "CROSSWICK GND")),
+    nodes={"r_w": (-1200, 0), "r_e": (1200, 0), "a_w": (-1200, -200), "a_e": (1200, -200), "a_m": (-300, -200), "meet": (0, -700),
+           "south": (300, -1000), "s_w": (-600, -700), "s_e": (600, -700), "x_s": (0, -1150), "x_n": (0, -250)},
+    ways=(("r_w", "a_w", "A1"), ("r_e", "a_e", "A2"), ("a_w", "a_m", "A"), ("a_m", "a_e", "A"), ("a_m", "meet", "C"), ("meet", "south", "C")),
+    stands=(Stand("31", 320, -1010), Stand("32", 270, -1030)),
+)  # fmt: skip
+FIELDS = (WESTMOOR, EASTBROOK, CROSSFIELD, LONGACRE, MILLPOND, FARPOINT, AUFIELD, LONELY, CROSSWICK)
+BY_IDENT = {known.ident: known for known in FIELDS}
 
 
 @dataclass(frozen=True)
@@ -321,13 +403,50 @@ class Area:
 AREAS = (
     Area("Westland Control", (127500,), "EGWW", 48.6, 55.0, -4.0, 2.4),
     Area("Eastland Control", (128605, 129210), "EDEE", 48.6, 55.0, 2.4, 9.0),  # 8.33 kHz channels: known by CHAN rows alone
-    Area("Southsea Center", (133200,), "KZSS", 44.0, 48.6, -4.0, 9.0),
+    # Two on one frequency, side by side.
+    Area("Southsea Center", (133200,), "KZSS", 44.0, 48.6, -4.0, 2.6),
+    Area("Midsea Center", (133200, 134700), "KZMS", 44.0, 48.6, 2.6, 9.0),
 )
-FIXES = {"ALFAX": (50.9, 1.2), "DELTX": (50.9, 3.2), "FOXTX": (47.4, 1.7), "EASTX": (51.2, 4.42), "MIDDL": (49.5, 2.2)}
+FIXES = {
+    "BENDX": (50.95, 0.6),
+    "ALFAX": (50.9, 1.2),
+    "DELTX": (50.9, 3.2),
+    "FOXTX": (47.4, 1.7),
+    "EASTX": (51.2, 4.42),
+    "LONGX": (52.4, 1.6),
+    "NORTX": (48.4, 2.1),
+    "CLOSX": (47.9, 2.05),
+    "MIDDL": (49.5, 2.2),
+}
+
+
+def way_between(origin: str, destination: str) -> list[str]:
+    """The waypoints a flight plan files: where the departure leads, and one more on the way."""
+    one, other = BY_IDENT[origin], BY_IDENT[destination]
+    middle = ["MIDDL"] if (one.lat - 49.5) * (other.lat - 49.5) < 0 else other.way_out
+    return list(dict.fromkeys([*one.way_out, *middle]))
+
+
 BETWEEN = ("1", "1    x y z", "1    12 0 0", "50 12345", "100 45.00 1 1", "1302 icao_code")  # rows that belong to no airport
 RUBBISH = ("100 45.00 1 1", "100 45.00 1 1 0.25 1 3 0  09 north west 0 0 3 2 1 0 27 51.0 0.0 0 0 3 2 1 0",
            "1054", "1054 abc Tower", "1054 1181OO Tower", "1302", "1302 datum_lat", "1201 a b both 1 x", "1202 1", "1300 91.0 500.0 x y z",
            "50 999999999999 nobody", "100 45 one two 0.25 1 3 0 09 51.0 0.1 0 0 3 2 1 0 27 51.0 0.2 0 0 3 2 1 0")  # fmt: skip
+
+
+# What the default scenery has where an add-on has been installed over it: the airport as it was, all of it out of date.
+REPLACED = {
+    "EGWM": ("1    50 0 0 EGWM Westmoor Old", "1302 country United Kingdom", "100 30.00 1 1 0.25 1 3 0 05 50.990 -0.010 0 0 3 2 1 0 23 51.010 0.010 0 0 3 2 1 0",
+             "1054 119999 WESTMOOR OLD TWR", "1201 50.990 -0.010 both 0 a", "1201 51.010 0.010 both 1 b", "1202 0 1 twoway taxiway_E Q",
+             "1300 51.000 0.000 0.0 gate jets Old 9", "1301 E airline"),
+    "KFAR": ("1    900 0 0 KFAR Farpoint Old", "1302 country USA United States", "100 30.00 1 1 0.25 1 3 0 18 47.010 1.000 0 0 3 2 1 0 36 46.990 1.000 0 0 3 2 1 0",
+             "1054 119997 FARPOINT OLD TWR"),
+}  # fmt: skip
+# Nowhere to go to: an airport that is closed, with the longest runway there is, one for helicopters and one on water.
+NOWHERE = (
+    "1    100 0 0 XCLO [X] Oldmoor", "100 45.00 1 1 0.25 1 3 0 09 50.60 1.60 0 0 3 2 1 0 27 50.60 1.67 0 0 3 2 1 0",
+    "17   100 0 0 XHEL [H] Westmoor Hospital", "102 H1 51.01 0.02 0 20 20 1 0 0 0", "1054 118100 HOSPITAL",
+    "16   0 0 0 XSEA [S] Eastbrook Bay", "101 49 1 08 51.21 4.00 26 51.21 4.05", "1054 119100 BAY TWR",
+)  # fmt: skip
 
 
 class World:
@@ -336,8 +455,25 @@ class World:
     def __init__(self, folder: Path, written: Written = MESSY) -> None:
         self.written = written
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "apt.dat").write_text("\n".join(self.rows()), encoding="utf-8")
-        build_index(folder / "apt.dat", folder / "world.sqlite")
+        added = tuple(known for known in FIELDS if written.messy and known.ident in REPLACED)
+        default = [
+            "A",
+            "1200 made up",
+            "",
+            *(NOWHERE if written.messy else ()),
+            *(row for each in REPLACED.values() for row in each if added),
+        ]
+        default_file, pack = folder / navdata.APT_RELATIVE, "Custom Scenery/{}/Earth nav data/apt.dat"
+        files = {folder / pack.format("Added"): self.rows(added), folder / pack.format("Switched off"): [*REPLACED["KFAR"], *REPLACED["EGWM"]],
+                 default_file: default + self.rows(tuple(known for known in FIELDS if known not in added))[3:]}  # fmt: skip
+        for file, rows in files.items():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("\n".join(rows), encoding="utf-8")
+        packs = ["I", "1000 Version", "SCENERY", "", "SCENERY_PACK_DISABLED Custom Scenery/Switched off/", "SCENERY_PACK Custom Scenery/Gone/",
+                 "SCENERY_PACK Custom Scenery/Added/", "SCENERY_PACK *GLOBAL_AIRPORTS*"]  # fmt: skip
+        if written.messy:
+            (folder / navdata.SCENERY_LIST).write_text("\n".join(packs), encoding="utf-8")
+        build_index(navdata.scenery_sources(default_file), folder / "world.sqlite")
         self.db = AirportDB(folder / "world.sqlite")
         self.centers = self.db.centers = CenterIndex(parse_atc(self.atc()))
         self.fields = {each.ident: each for each in FIELDS}
@@ -365,16 +501,22 @@ class World:
         lat, lon = self.moved(known.at(x, y))
         return f"{lat:.7f} {lon:.7f}"
 
-    def rows(self) -> list[str]:
+    def rows(self, fields: tuple[Field, ...]) -> list[str]:
         messy = self.written.messy
         out = ["A", "1200 made up", ""]
-        for number, known in enumerate(FIELDS):
+        for number, known in enumerate(fields):
             if messy:
                 out += BETWEEN[number % 3 :: 3]
             out += [f"1    {known.elev} 0 0 {known.ident} {known.written if messy else known.name}",
                     f"1302 country {known.country}"]  # fmt: skip
-            for strip in known.strips:
-                ends = [f"{end} {self._place(known, x, strip.y)} 0 0 3 2 1 0" for end, (x, _) in strip.ends.items()]
+            for strip in (*known.strips, *known.across):
+                half = strip.length / 2
+                at = (
+                    {strip.west: (strip.x, strip.y - half), strip.east: (strip.x, strip.y + half)}
+                    if strip.turned
+                    else {strip.west: (strip.x - half, strip.y), strip.east: (strip.x + half, strip.y)}
+                )
+                ends = [f"{end} {self._place(known, *place)} 0 0 3 2 1 0" for end, place in at.items()]
                 out.append(f"100 45.00 {strip.surface} 1 0.25 1 3 0 {ends[0]} {ends[1]}")
             out += self._radios(known)
             if messy:
@@ -397,17 +539,16 @@ class World:
             out.append(
                 f"1202 {numbers[a]} {numbers[b]} twoway taxiway_E {name or ('None' if self.written.messy else '')}".rstrip()
             )
-        for strip in known.strips:
+        for strip in (*known.strips, *known.across):
             if strip.in_network is None:
                 continue
-            on = sorted(
-                (at[0], name) for name, at in known.nodes.items() if at[1] == strip.y and abs(at[0] - strip.x) <= strip.length / 2
-            )
+            offs = {name: strip.off(*at) for name, at in known.nodes.items()}
+            on = sorted((along, name) for name, (along, beside) in offs.items() if beside == 0 and abs(along) <= strip.length / 2)
             written = strip.in_network if self.written.messy else strip.name
             out += [f"1202 {numbers[a]} {numbers[b]} twoway runway {written}" for (_, a), (_, b) in zip(on, on[1:], strict=False)]
         for stand in known.stands:
             name = (stand.written or stand.name) if self.written.messy else stand.name
-            out += [f"1300 {self._place(known, stand.x, stand.y)} 0.0 {stand.kind} {stand.takes} {name}", "1301 E airline"]
+            out += [f"1300 {self._place(known, stand.x, stand.y)} 0.0 {stand.kind} {stand.takes} {name}", f"1301 E {stand.use}"]
         return out
 
     def atc(self) -> list[str]:
@@ -427,6 +568,11 @@ class World:
                 out += [f"POINT {lat:.6f} {lon:.6f}" for lat, lon in map(self.moved, corners)]
                 out += ["AIRSPACE_POLYGON_END", "CONTROLLER_END", ""]
         return out
+
+
+def made(folder: Path) -> dict[str, World]:
+    """The same world, written in each of the ways."""
+    return {name: World(folder / name, written) for name, written in {"messy": MESSY, "tidy": TIDY, "moved": DATE_LINE}.items()}
 
 
 # ---- a flight put aside ------------------------------------------------------------------------------------------------

@@ -11,12 +11,14 @@ To add one: a function that yields the lines at fault, and an entry in RULES.
 from __future__ import annotations
 
 import ast
+import random
 import re
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -357,6 +359,10 @@ HOSTILE = [
     text * (LONG // len(text)) for text in ("1", "1 ", "12 ", "A", "a ", " ", "RY 1", "0.", "KJFK ", "/", "-1", "ab,", "\n")
 ]
 PATTERN_LIMIT_S = 0.5
+# A little longer each time, and no longer once it is slow. From one length to the next the time grows a few times at most,
+# so that a pattern that would take years is stopped after seconds, on a quick computer as on a slow one.
+SIZES = (*range(16, 60, 2), *range(60, 200, 10), *range(200, LONG + 1, 40))
+sre_parser: Any = re._parser  # type: ignore[attr-defined]  # a pattern taken apart, as Python itself does
 
 
 def patterns() -> Iterator[tuple[str, re.Pattern]]:
@@ -371,18 +377,60 @@ def patterns() -> Iterator[tuple[str, re.Pattern]]:
                         yield f"{path.stem}.{name}", one
 
 
+def fitting(parsed: Any, rng: random.Random, many: int) -> str:
+    """A text the pattern fits, with `many` of whatever it may have any number of."""
+    said = ""
+    for operation, about in parsed:
+        name = str(operation)
+        if name == "LITERAL":
+            said += chr(about)
+        elif name == "IN":
+            what, value = rng.choice(about)
+            if str(what) == "LITERAL":
+                said += chr(value)
+            elif str(what) == "RANGE":
+                said += chr(rng.randint(*value))
+            else:
+                said += {"CATEGORY_DIGIT": "1", "CATEGORY_SPACE": " ", "CATEGORY_WORD": "A"}.get(str(value), "x")
+        elif name in ("ANY", "NOT_LITERAL"):
+            said += "x"
+        elif name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"):
+            least, most, inner = about
+            times = max(least, many) if most > 60 else rng.choice((least, most))
+            said += "".join(fitting(inner, rng, many if times < 4 else 1) for _ in range(times))
+        elif name == "SUBPATTERN":
+            said += fitting(about[3], rng, many)
+        elif name == "ATOMIC_GROUP":
+            said += fitting(about, rng, many)
+        elif name == "BRANCH":
+            said += fitting(rng.choice(about[1]), rng, many)
+    return said
+
+
+def made_for(pattern: re.Pattern, size: int) -> Iterator[str]:
+    """Texts the pattern fits up to somewhere near their end: it has to try every other way before it gives up."""
+    source = pattern.pattern.decode("latin-1") if isinstance(pattern.pattern, bytes) else pattern.pattern
+    rng, parsed = random.Random(source), sre_parser.parse(source, pattern.flags & ~re.UNICODE)
+    for _ in range(4):
+        text = fitting(parsed, rng, size)[: 4 * LONG]
+        yield text[: rng.randint(len(text) // 2, len(text))]
+
+
 def slow(pattern: re.Pattern) -> float:
-    """The longest it takes on a text made to be slow, in seconds."""
+    """The longest it takes on a text made to be slow, in seconds of the processor: others at work do not count."""
     worst = 0.0
     empty = b"" if isinstance(pattern.pattern, bytes) else ""
-    for text in HOSTILE:
-        for size in (24, 200, LONG):  # longer only while it is quick: some would take years
+    texts = [*HOSTILE, *made_for(pattern, 12), *made_for(pattern, 20), *made_for(pattern, 28), *made_for(pattern, 200)]
+    for text in texts:
+        for size in SIZES:
             hostile = text[:size] + "!"
-            began = time.perf_counter()
-            pattern.search(hostile.encode() if isinstance(empty, bytes) else hostile)
-            worst = max(worst, time.perf_counter() - began)
+            began = time.process_time()
+            pattern.search(hostile.encode("utf-8", "replace") if isinstance(empty, bytes) else hostile)
+            worst = max(worst, time.process_time() - began)
             if worst > PATTERN_LIMIT_S:
                 return worst
+            if size > len(text):
+                break
     return worst
 
 
@@ -395,3 +443,4 @@ def test_no_pattern_freezes_on_a_text_made_for_it():
 
 def test_a_pattern_that_freezes_is_found():
     assert slow(re.compile(r"(?:\d+\s*)+X")) > PATTERN_LIMIT_S
+    assert slow(re.compile(r"PAGE (?:[A-F]{1,2}(?:, )?)*X")) > PATTERN_LIMIT_S  # only after a word of its own

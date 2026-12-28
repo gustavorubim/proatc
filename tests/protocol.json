@@ -80,9 +80,20 @@
             {
               "fields": {
                 "callsign?": "string",
+                "callsign_spoken?": "string",
                 "aircraft_type?": "string",
                 "on_ground?": { "any": [{ "is": false }, { "is": true }] },
-                "altitude_ft?": "number"
+                "lat?": "number",
+                "lon?": "number",
+                "altitude_ft?": "number",
+                "height_agl_ft?": "number",
+                "airspeed_kt?": "number",
+                "groundspeed_kt?": "number",
+                "vertical_speed_fpm?": "number",
+                "heading_mag?": "number",
+                "com1_mhz?": "string",
+                "com2_mhz?": "string",
+                "squawk?": "string"
               }
             }
           ]
@@ -258,6 +269,7 @@
                 "cruise_ft?": "number",
                 "sid?": "string",
                 "star?": "string",
+                "callsign?": "string",
                 "source?": "string",
                 "airac?": "string",
                 "briefing?": "string",
@@ -675,14 +687,23 @@
       }
     },
     "log_saved": { "fields": { "type": { "is": "log_saved" }, "path": "string" } },
-    "understood": { "fields": { "type": { "is": "understood" }, "intent": "string" } },
+    "understood": {
+      "fields": {
+        "type": { "is": "understood" },
+        "intent": "string",
+        "fields?": { "record": "anything" },
+        "by?": { "any": [{ "is": "words" }, { "is": "model" }] },
+        "resolved?": { "any": [{ "is": "act" }, { "is": "confirm" }] }
+      }
+    },
     "atc": {
       "fields": {
         "type": { "is": "atc" },
         "station": "string",
         "text": "string",
         "unprompted": { "any": [{ "is": false }, { "is": true }] },
-        "shown?": "string"
+        "shown?": "string",
+        "unread?": { "any": [{ "is": false }, { "is": true }] }
       }
     },
     "silent": { "fields": { "type": { "is": "silent" }, "text?": "string" } },
@@ -759,6 +780,7 @@
         "type": { "is": "debrief" },
         "minutes": "number",
         "transmissions": "number",
+        "by_source?": { "record": "number" },
         "controller_calls": "number",
         "stations": { "list": "string" },
         "readbacks": { "fields": { "given": "number", "corrected": "number", "missed": "number" } },
