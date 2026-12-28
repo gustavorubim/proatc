@@ -1,5 +1,7 @@
 # Pro ATC: free AI voice ATC for X-Plane 12
 
+[![CI](https://github.com/gustavorubim/proatc/actions/workflows/ci.yml/badge.svg)](https://github.com/gustavorubim/proatc/actions/workflows/ci.yml)
+
 Talk to air traffic control in X-Plane 12 with your own voice. Pro ATC is a free, open-source app that plays every controller, from clearance to landing, IFR or VFR, at any airport in the sim.
 
 ## Download
