@@ -166,7 +166,7 @@ class Field:
     def at_the_runway(self, stand: Stand) -> bool:
         """Whether the stand is so near a runway that one holds short of it there."""
         offs = [(strip, strip.off(stand.x, stand.y)) for strip in self.strips]
-        return any(abs(beside) < 65 and abs(along) < strip.length / 2 + 90 for strip, (along, beside) in offs)
+        return any(abs(beside) < 135 and abs(along) < strip.length / 2 + 90 for strip, (along, beside) in offs)
 
     def served(self, stand: Stand) -> bool:
         """Whether a taxiway comes near the stand and leads on to a runway of the taxi network."""
@@ -390,9 +390,9 @@ NARROWS = Field(
     # So little room that the only stand is where one holds short of the runway: parked and ready are one place.
     strips=(Strip("09", "27", 0, 0, 1300, in_network="09/27"),),
     radios=(Radio("tower", 119650, "Narrows Tower", "NARROWS TWR"), Radio("ground", 121925, "Narrows Ground", "NARROWS GND")),
-    nodes={"r_w": (-650, 0), "r_e": (650, 0), "a_w": (-650, -60), "a_e": (650, -60)},
+    nodes={"r_w": (-650, 0), "r_e": (650, 0), "a_w": (-650, -110), "a_e": (650, -110)},
     ways=(("r_w", "a_w", "A"), ("r_e", "a_e", "A"), ("a_w", "a_e", "A")),
-    stands=(Stand("1", -640, -60),),
+    stands=(Stand("1", -640, -110),),
 )  # fmt: skip
 FIELDS = (WESTMOOR, EASTBROOK, CROSSFIELD, LONGACRE, MILLPOND, FARPOINT, AUFIELD, LONELY, CROSSWICK, NARROWS)
 BY_IDENT = {known.ident: known for known in FIELDS}

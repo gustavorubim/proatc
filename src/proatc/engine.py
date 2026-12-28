@@ -132,7 +132,6 @@ ON_RUNWAY_NM = 0.022  # this close to a runway's centreline is on it
 # a holding point (up to 90 m out), so a network that stops at the holding points is not taken for a closed runway.
 REACHED_WITHIN_M = 150
 RUNWAY_END_NM = 0.008  # 15 m: a taxiway passing further beyond a runway's end does not cross it
-BESIDE_RUNWAY_NM, BESIDE_END_NM = 0.035, 0.05  # 65 m to its side and 93 m past its end: just off a runway
 HOLDING_SHORT_NM = 0.075  # stopped this close to a runway to be crossed: holding short of it
 CROSSING_FINAL_NM = 3.0  # an aircraft on final this close in keeps a crossing waiting
 HOLDING_NM = 0.15  # no further than this from the centreline (280 m) is at the holding point of a runway
@@ -1139,16 +1138,15 @@ class Engine:
             return answers.delay(self, station, raw, callsign, hello, faa)
         return answers.leave_frequency(self, station, raw, callsign, hello, faa)
 
-    def on_runway(self, airport: Airport, raw: SimState, beside: bool = False) -> bool:
-        """Whether the aircraft is on one of the airport's runways (within its length, near the centreline); with
-        `beside`, on it or just off it."""
+    def on_runway(self, airport: Airport, raw: SimState) -> bool:
+        """Whether the aircraft is on one of the airport's runways (within its length, near the centreline)."""
         if "lat" not in raw:
             return False
-        past, aside = (BESIDE_END_NM, BESIDE_RUNWAY_NM) if beside else (RUNWAY_END_NM, ON_RUNWAY_NM)
         for runway in airport.runways:
             heading = runway.ends()[0][1]
             position = locate(raw["lat"], raw["lon"], (runway.lat2, runway.lon2), heading)
-            if position.cross_nm < aside and -past < position.along_nm < runway.length_m / 1852 + past:
+            along = -RUNWAY_END_NM < position.along_nm < runway.length_m / 1852 + RUNWAY_END_NM
+            if along and position.cross_nm < ON_RUNWAY_NM:
                 return True
         return False
 
@@ -1180,7 +1178,7 @@ class Engine:
 
     def _at_stand(self, airport: Airport, raw: SimState) -> bool:
         """On the stand where it was first seen parked, whatever it has been given since. A small field may have a stand
-        beside the runway: lined up from there, or there with its taxi given, a flight is at the runway."""
+        beside the runway: lined up from there, or with its taxi done there, a flight is at the runway."""
         flight = self.flight
         if (
             flight.phase not in (Phase.PARKED, Phase.TAXI_OUT)
@@ -1193,7 +1191,15 @@ class Engine:
         near = lambda lat, lon: distance_nm(raw["lat"], raw["lon"], lat, lon) < ON_STAND_NM  # noqa: E731
         if stand is None or not near(stand.lat, stand.lon) or not near(*flight.origin):
             return False
-        return not self.on_runway(airport, raw, beside=flight.taxi_goal is not None) and not self._standing_on(airport, raw)
+        return not (self.on_runway(airport, raw) or self._standing_on(airport, raw) or self._taxied(airport, raw))
+
+    def _taxied(self, airport: Airport, raw: SimState) -> bool:
+        """Whether the taxi given has brought it to its runway: it holds short of where the way there goes onto it."""
+        goal, route = self.flight.taxi_goal, self.flight.taxi_route
+        if goal is None or goal[0] != "runway":
+            return False
+        end = route.points[-1] if route and route.points else self._threshold(airport, goal[1])
+        return distance_nm(raw["lat"], raw["lon"], end[0], end[1]) <= HOLDING_SHORT_NM
 
     def waiting_on(self, station: AnyStation, raw: SimState) -> bool:
         """Whether the controller on frequency is the one waiting for a readback: the station that gave the
