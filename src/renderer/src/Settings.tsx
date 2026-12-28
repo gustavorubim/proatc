@@ -6,6 +6,7 @@ import type {
   HotkeyAction,
   SoundCheckEvent
 } from '../../shared/protocol'
+import { type Numbers, NUMBERS, rememberNumbers, useNumbers } from './figures'
 import { HotkeySettings } from './HotkeySettings'
 import { LanguageModel } from './LanguageModel'
 import { type Layout, LAYOUTS } from './layout'
@@ -215,6 +216,34 @@ export function DatalinkAircraft({ datalink, send }: { datalink: Datalink; send:
   )
 }
 
+/** Words or figures for the numbers of a call, here and in the radio bar. */
+export function NumbersChoice({ numbers, onNumbers }: { numbers: Numbers; onNumbers: (numbers: Numbers) => void }) {
+  return (
+    <Row
+      label="Numbers in radio calls"
+      hint={
+        numbers === 'figures'
+          ? 'Written as 119.1, 12,000 and FL240, here and in the radio bar. What is spoken stays the same'
+          : 'Written as they are spoken: one one niner decimal one'
+      }
+    >
+      <div className="segmented" role="radiogroup" aria-label="Numbers in radio calls">
+        {NUMBERS.map((choice) => (
+          <button
+            key={choice.id}
+            role="radio"
+            aria-checked={numbers === choice.id}
+            className={numbers === choice.id ? 'on' : ''}
+            onClick={() => onNumbers(choice.id)}
+          >
+            {choice.label}
+          </button>
+        ))}
+      </div>
+    </Row>
+  )
+}
+
 /** The two arrangements of the window. Both show the same things; the choice is kept on this device. */
 export function LayoutChoice({ layout, onLayout }: { layout: Layout; onLayout: (layout: Layout) => void }) {
   return (
@@ -275,6 +304,7 @@ export function SettingsDialog({
   const change = (section: string, key: string, value: unknown): void =>
     send({ cmd: 'settings', changes: { [section]: { [key]: value } } })
   const cost = engine.cost
+  const numbers = useNumbers()
   const checking = soundCheck?.state === 'running' || soundCheck?.state === 'question'
 
   return (
@@ -290,6 +320,7 @@ export function SettingsDialog({
         <div className="settings-body">
           <h3>Window</h3>
           <LayoutChoice layout={layout} onLayout={onLayout} />
+          <NumbersChoice numbers={numbers} onNumbers={rememberNumbers} />
 
           <h3>Audio</h3>
           <Row label="Microphone" hint={missing(values.audio.input_name, options.inputs)}>

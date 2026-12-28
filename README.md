@@ -79,6 +79,10 @@ Made narrow, it puts the frequency above the text:
 
 ![The radio bar made narrow](docs/radio-bar-narrow.png)
 
+The numbers of a call can be written in figures: 133.0, 5,000 and FL240 in place of the words that are said. Choose under Settings > Window > "Numbers in radio calls". It applies to the full window as well and changes only what is written, not what is spoken. The same clearance both ways:
+
+![The same clearance in the radio bar, with its numbers in words and in figures](docs/radio-bar-figures.png)
+
 Over X-Plane in full screen, the bar has been reported to open but to take the sim back to a window. If that happens, run the sim in a window.
 
 ## Real-world traffic

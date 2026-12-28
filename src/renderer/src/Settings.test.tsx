@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { Datalink } from '../../shared/protocol'
-import { DatalinkAircraft, LayoutChoice } from './Settings'
+import { DatalinkAircraft, LayoutChoice, NumbersChoice } from './Settings'
 
 const datalink: Datalink = {
   on: true,
@@ -56,5 +56,16 @@ describe('the layout in the settings', () => {
     const strip = renderToStaticMarkup(<LayoutChoice layout="strip" onLayout={() => undefined} />)
     expect(strip).toMatch(/aria-checked="true"[^>]*>Flight strip</)
     expect(strip).toContain('strip across the top')
+  })
+})
+
+describe('how the numbers of a call are written, in the settings', () => {
+  it('marks the one in use and shows what it looks like', () => {
+    const words = renderToStaticMarkup(<NumbersChoice numbers="words" onNumbers={() => undefined} />)
+    expect(words).toMatch(/aria-checked="true"[^>]*>Words</)
+    expect(words).toContain('one one niner decimal one')
+    const figures = renderToStaticMarkup(<NumbersChoice numbers="figures" onNumbers={() => undefined} />)
+    expect(figures).toMatch(/aria-checked="true"[^>]*>Figures</)
+    expect(figures).toContain('119.1')
   })
 })

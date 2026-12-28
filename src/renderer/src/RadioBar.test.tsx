@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { EngineMessage, EngineState } from '../../shared/protocol'
 import { barText } from './bar'
+import type { Numbers } from './figures'
 import { RadioBar } from './RadioBar'
 import { initialStore, reduce, type Store } from './store'
 
@@ -27,12 +28,13 @@ const heard = (...messages: unknown[]): Store =>
   )
 const atc = (text: string): unknown => ({ type: 'atc', station: 'Heathrow Tower', text })
 const pilot = { type: 'pilot', text: 'Holding short 27R', source: 'voice' }
-const draw = (store: Store): string =>
+const draw = (store: Store, numbers: Numbers = 'words'): string =>
   renderToStaticMarkup(
     <RadioBar
       store={store}
       send={() => {}}
       viewKey="Ctrl+Shift+B"
+      numbers={numbers}
       onFull={() => {}}
       onExit={() => {}}
       onKeyboard={() => {}}
@@ -48,6 +50,16 @@ describe('the radio bar', () => {
     expect(draw(clicked).match(/<button[^>]*>Ready for departure</)?.[0]).not.toContain('disabled')
     const answered = reduce(clicked, { type: 'message', message: { type: 'calling', labels: [] } })
     expect(button(draw(answered))).not.toContain('disabled')
+  })
+
+  it('writes the numbers of a call in figures when that is chosen', () => {
+    const said = atc('Contact Tampa Approach one one eight decimal one five')
+    expect(draw(heard(said))).toContain('one one eight decimal one five')
+    expect(draw(heard(said), 'figures')).toContain('Contact Tampa Approach 118.15')
+    const problem = { type: 'error', text: 'Number one of two thousand five hundred' }
+    expect(draw(heard(problem), 'figures')).toContain('two thousand five hundred') // the app's own message
+    const offered = { label: 'Climb', text: 'request flight level two four zero', intent: {} }
+    expect(draw(heard(state({ suggestions: [offered] })), 'figures')).toContain('title="request FL240"')
   })
 
   it('has a button that closes the app', () => {

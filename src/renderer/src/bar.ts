@@ -1,7 +1,7 @@
 // What the radio bar says: worked out here, apart from the component, so that it can be tested.
 
 import { xplaneLight } from './status'
-import { type LineKind, NEW_FLIGHT, type Store } from './store'
+import { isSpoken, type LineKind, NEW_FLIGHT, type Store } from './store'
 
 export interface BarText {
   text: string
@@ -9,6 +9,8 @@ export interface BarText {
   tone: 'atc' | 'atis' | 'coach' | 'wait' | 'problem' | 'quiet'
   /** What came of the last call, below it: "Readback correct." */
   note?: string
+  /** Something said on the radio or by the instructor, and not a message of the app's own. */
+  spoken?: boolean
 }
 
 const SAID: Partial<Record<LineKind, BarText['tone']>> = {
@@ -43,7 +45,7 @@ export function barText(store: Store): BarText {
       note ??= line.text
     }
     const tone = SAID[line.kind]
-    if (tone) return { text: line.text, tone, note: note || undefined }
+    if (tone) return { text: line.text, tone, note: note || undefined, ...(isSpoken(line.kind) && { spoken: true }) }
     if (line.kind === 'pilot') note ??= '' // an answer to an earlier call says nothing about this one
   }
   return { text: 'Nothing said yet. Press a call to make it.', tone: 'quiet', note: note || undefined }
