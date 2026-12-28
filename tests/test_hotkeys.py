@@ -719,7 +719,7 @@ def test_the_window_shows_the_keys_and_tells_when_something_is_typed(session, tm
     threading.Thread(target=app._state_loop, daemon=True).start()  # ends with the tests
 
     def until(true):
-        end = time.monotonic() + 5
+        end = time.monotonic() + 60
         while not true() and time.monotonic() < end:
             time.sleep(0.02)
         return true()

@@ -27,6 +27,8 @@ from proatc.stt import SpeechToText
 from proatc.voice_loop import Keyed, Session
 from tests.test_transmission_limit import Microphone, key
 
+from .whole_app import PATIENCE_S
+
 # ---- sound devices --------------------------------------------------------------------------------------------
 
 
@@ -353,7 +355,7 @@ def app(tmp_path, monkeypatch):
     server.shutdown()
 
 
-def until(what, seconds: float = 5.0) -> bool:
+def until(what, seconds: float = PATIENCE_S) -> bool:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if what():

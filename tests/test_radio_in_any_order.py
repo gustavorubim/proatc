@@ -498,6 +498,9 @@ def test_the_engine_ends_whichever_way_the_app_goes_and_however_closing_goes(mon
     assert not ended.wait(0.05), "the engine ended while the app was there"
     app.set() if how == "the app is gone" else signals[15](15, None)
     assert closed.wait(60) and ended.wait(60), f"{how}, and its controllers can still be heard"
+    for thread in threading.enumerate():  # the exit is a pretended one only as long as this test runs
+        if thread.name == ("app-watch" if how == "the app is gone" else "leaving"):
+            thread.join(60)
 
 
 def test_a_process_that_has_ended_is_seen_to_have_ended():

@@ -63,6 +63,9 @@ def test_no_address_opens_anything_but_the_files_of_the_page(app, monkeypatch):
     (web / "assets" / "app.js").write_text("page()", encoding="utf-8")
     (app.folder / ".env").write_text("not for anyone", encoding="utf-8")
     pages = {"index.html": (web / "index.html").read_bytes(), "assets/app.js": b"page()"}
+    connection = SimpleNamespace(respond=lambda status, text: status)
+    for path in ("/", "/nothing"):  # the first ones: the page's folder is found, and what measures the tests finds its files
+        app.app._page(connection, SimpleNamespace(headers={}, path=path))
     looked: list[str] = []
     here = threading.current_thread()  # the app's own threads look at its files meanwhile
     for module, names in ((os, ("stat", "lstat", "open", "scandir")), (os.path, ("realpath",)), (builtins, ("open",))):
@@ -77,7 +80,6 @@ def test_no_address_opens_anything_but_the_files_of_the_page(app, monkeypatch):
             monkeypatch.setattr(module, name, spy)
     rng = random.Random(8)
 
-    connection = SimpleNamespace(respond=lambda status, text: status)
     for number in range(3000):
         request = SimpleNamespace(headers={}, path=some_address(rng) if number else "/")
         del looked[:]

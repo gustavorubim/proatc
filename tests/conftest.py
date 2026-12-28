@@ -1,12 +1,13 @@
 """Shared by every test."""
 
 import os
+import socket
 import sys
 import time
 
 import pytest
 
-from proatc import atis, config, flightlog, navfix, server
+from proatc import atis, config, faacharts, flightlog, navfix, server
 from proatc.engine import Engine
 
 from . import contract, invariants
@@ -51,10 +52,46 @@ def nothing_is_written_among_the_programs_own_files():
     assert not written_here, f"written outside tmp_path: {written_here}"
 
 
+HERE = ("localhost", "127.", "::1", "0.0.0.0", "::", "")
+gone_out: list[str] = []  # where a test went on the network
+
+
+def note_a_call_out(event: str, given: tuple) -> None:
+    """A test that asks a service on the internet passes or fails with the service, and tells it of whoever runs it:
+    the answers are made up. It is stopped on its way out, and fails."""
+    if event == "socket.getaddrinfo":
+        host = given[0]
+    elif event == "socket.connect" and isinstance(given[1], tuple) and given[0].type & socket.SOCK_STREAM:
+        host = given[1][0]
+    else:
+        return
+    host = host.decode() if isinstance(host, bytes) else str(host or "")
+    if host in HERE or host.startswith("127."):
+        return
+    gone_out.append(host)
+    raise ConnectionRefusedError(f"no network in the tests: {host}")
+
+
+sys.addaudithook(note_a_call_out)
+
+
+@pytest.fixture(autouse=True)
+def nobody_on_the_internet_is_asked():
+    gone_out.clear()
+    yield
+    assert not gone_out, f"asked on the network: {gone_out}"
+
+
 @pytest.fixture(autouse=True)
 def the_navigation_data_read_is_kept_elsewhere(monkeypatch, tmp_path_factory):
     """Not in the program's data folder: a fresh checkout has no such file yet, and a test would be the one to make it."""
     monkeypatch.setattr(navfix, "CACHE", tmp_path_factory.getbasetemp() / "navfix.pickle")
+
+
+@pytest.fixture(autouse=True)
+def the_charts_downloaded_are_kept_elsewhere(monkeypatch, tmp_path_factory):
+    _, *others = faacharts.Library.__init__.__defaults__
+    monkeypatch.setattr(faacharts.Library.__init__, "__defaults__", (tmp_path_factory.getbasetemp() / "charts", *others))
 
 
 def hours_on(hours: float) -> None:

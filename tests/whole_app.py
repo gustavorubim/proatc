@@ -21,12 +21,18 @@ from proatc import config as config_module
 from proatc import server, voice_loop
 from proatc.atis import AtisBook
 from proatc.config import Config
+from proatc.faacharts import Library
 from proatc.server import AppServer
 
 from .test_ifr import PLAN, at
 
 FLYING = {**at(51.0, 0.5, 13000), "com1_khz": 127500, "com2_khz": 118100, "com_selection": 6, "zulu_seconds": 43200.0,
           "ias_kt": 240.0, "vs_fpm": 0.0}  # fmt: skip
+
+
+def no_connection(*_):
+    raise httpx.ConnectError("no connection in the tests")
+
 
 COMMANDS: dict[str, dict] = {
     "ptt": {"down": True},
@@ -151,6 +157,7 @@ class WholeApp:
         config = config or Config()
         config.remote.port, config.remote.enabled = 0, True  # any port the system gives
         self.app = app = AppServer(config, 0, "app-token")
+        app.charts = Library(folder / "charts", no_connection)
         db, engine, centers = world
         db.centers, db.metars = centers, None
         session = self.session = app.session
