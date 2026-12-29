@@ -368,6 +368,7 @@ def card(monkeypatch):
 
 
 RATE = 80000
+CLOCK_STEP_S = time.get_clock_info("monotonic").resolution  # 16 ms on Windows: a wait can end that much early
 HEADSET = "Headset"
 
 
@@ -395,14 +396,14 @@ def test_a_transmission_is_heard_on_the_device_chosen_or_on_the_one_there_is(car
             card.plugged["output"] = list(there)
             card.played.clear()
             told.clear()
-            samples = np.full(rng.choice((40, 900, 1700)), 0.1, dtype=np.float32)
+            samples = np.full(rng.choice((40, 900, 4000)), 0.1, dtype=np.float32)
             pieces = iter(np.array_split(samples, 3))
             began = time.perf_counter()
             ticket = player.play_stream(pieces, RATE) if streamed else player.play(samples, RATE)
             assert finished(player, ticket), "a transmission nobody cut off is said to have been"
             took = time.perf_counter() - began
             now = HEADSET if HEADSET in there else there[0] if there else ""
-            assert now or took >= 0.8 * len(samples) / RATE, (
+            assert now or took >= 0.8 * len(samples) / RATE - CLOCK_STEP_S, (
                 "with nothing to play on, the next call begins in the middle of this one"
             )
             assert {device for device, _ in card.played} == ({now} if now else set()), f"{there}: played on {card.played}"
