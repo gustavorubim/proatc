@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { engineEnv, enginePaths, engineSteps, freePort, kill, webDir } from './engine'
+import { engineEnv, enginePaths, engineSteps, freePort, kill, startEngine, webDir } from './engine'
 import { canSelfUpdate } from './updates'
 
 describe('engine launcher', () => {
@@ -40,8 +40,31 @@ describe('engine launcher', () => {
     const paths = enginePaths('ignored', 'C:\\res', 'C:\\data', true)
     const engineDir = join('C:\\res', 'engine')
     expect(paths.uv).toBe(join('C:\\res', 'bin', process.platform === 'win32' ? 'uv.exe' : 'uv'))
-    const [sync, serve] = engineSteps(paths, 9000)
-    expect(sync!.args).toEqual(['sync', '--frozen', '--no-dev', '--no-editable', '--project', engineDir])
+    const [sync, install, serve] = engineSteps(paths, 9000)
+    expect(sync!.args).toEqual([
+      'sync',
+      '--frozen',
+      '--no-dev',
+      '--no-install-project',
+      '--no-build',
+      '--project',
+      engineDir
+    ])
+    expect(install!.args).toEqual([
+      'pip',
+      'install',
+      '--python',
+      join('C:\\data', 'engine-venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
+      '--offline',
+      '--no-index',
+      '--no-build',
+      '--no-deps',
+      '--find-links',
+      join(engineDir, 'wheels'),
+      '--reinstall-package',
+      'proatc',
+      'proatc'
+    ])
     expect(sync!.note).toMatch(/first run/)
     expect(serve!.args).toEqual(['run', '--no-sync', '--project', engineDir, 'proatc', 'serve', '--port', '9000'])
     expect(engineEnv(paths, 't', {})).toMatchObject({
@@ -58,6 +81,29 @@ describe('engine launcher', () => {
       '--no-install-package',
       'nvidia-cudnn-cu12'
     ])
+  })
+
+  it('delivers the whole build error, including its final cause, before reporting failure', async () => {
+    const lines: string[] = []
+    const failure = await new Promise<string>((resolve) => {
+      startEngine(
+        [
+          {
+            command: process.execPath,
+            args: [
+              '-e',
+              "process.stdout.write('half'); process.stderr.write('error: Failed to build proatc\\ncause: no backend'); process.stdout.write(' line\\n'); process.exitCode = 2"
+            ]
+          }
+        ],
+        process.env,
+        process.cwd(),
+        (line) => lines.push(line),
+        resolve
+      )
+    })
+    expect(lines).toEqual(expect.arrayContaining(['half line', 'error: Failed to build proatc', 'cause: no backend']))
+    expect(failure).toBe('The engine stopped (exit code 2).')
   })
 
   it('finds a port that can be listened on', async () => {

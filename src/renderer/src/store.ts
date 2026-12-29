@@ -219,7 +219,7 @@ const SOURCE_LABEL = {
 export const NEW_FLIGHT = 'New flight:'
 
 /** How the lines of a failed start begin, in the engine's output. */
-const START_FAILED = ['error: ', 'Pro ATC could not start: ']
+const START_FAILED = ['error: ', 'Pro ATC could not start: ', 'cause: ', 'Caused by: ', 'hint: ', '× ', '├─▶ ', '╰─▶ ']
 
 export function reduce(store: Store, action: Action): Store {
   if (action.type === 'link') {

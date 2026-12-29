@@ -1,7 +1,7 @@
 // Starts and stops the Python engine (`proatc serve`) that does all the ATC work.
 //
 // From a source checkout the engine runs through the developer's own uv. The installed app
-// carries its own uv and the engine's source and lock file; on first run it builds a Python
+// carries its own uv, the engine's prebuilt wheel and lock file; on first run it builds a Python
 // environment in the user's data folder from that lock file, then starts the engine from it.
 
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
@@ -45,12 +45,43 @@ export function engineSteps(paths: EnginePaths, port: number, skipGpuLibs = fals
   if (!paths.packaged) {
     return [{ command: paths.uv, args: ['run', '--project', paths.projectDir, ...serve] }]
   }
+  if (!paths.venv) throw new Error('The installed engine needs a Python environment.')
+  const python = join(paths.venv, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
   const skip = skipGpuLibs ? GPU_PACKAGES.flatMap((name) => ['--no-install-package', name]) : []
   return [
     {
       command: paths.uv,
-      args: ['sync', '--frozen', '--no-dev', '--no-editable', '--project', paths.projectDir, ...skip],
+      args: [
+        'sync',
+        '--frozen',
+        '--no-dev',
+        '--no-install-project',
+        '--no-build',
+        '--project',
+        paths.projectDir,
+        ...skip
+      ],
       note: 'Setting up the engine. The first run downloads Python and the speech libraries (about 2 GB).'
+    },
+    // Install only the wheel that was built and tested with this version of the app.
+    // Do not fetch or run a Python build backend on the user's machine.
+    {
+      command: paths.uv,
+      args: [
+        'pip',
+        'install',
+        '--python',
+        python,
+        '--offline',
+        '--no-index',
+        '--no-build',
+        '--no-deps',
+        '--find-links',
+        join(paths.projectDir, 'wheels'),
+        '--reinstall-package',
+        'proatc',
+        'proatc'
+      ]
     },
     { command: paths.uv, args: ['run', '--no-sync', '--project', paths.projectDir, ...serve] }
   ]
@@ -166,22 +197,30 @@ export function startEngine(
     })
     current = child
     // Output arrives in arbitrary chunks; hand on whole lines only.
-    let pending = ''
-    const forward = (chunk: Buffer): void => {
-      const lines = (pending + chunk.toString('utf8')).split(/\r?\n/)
-      pending = lines.pop() ?? ''
-      for (const line of lines) {
-        if (line.trim()) onLine(line.trim())
+    const forward = (stream: NodeJS.ReadableStream): (() => void) => {
+      let pending = ''
+      stream.on('data', (chunk: string) => {
+        const lines = (pending + chunk).split(/\r?\n/)
+        pending = lines.pop() ?? ''
+        for (const line of lines) {
+          if (line.trim()) onLine(line.trim())
+        }
+      })
+      return () => {
+        if (pending.trim()) onLine(pending.trim())
       }
     }
-    child.stdout.on('data', forward)
-    child.stderr.on('data', forward)
+    const flushOut = forward(child.stdout.setEncoding('utf8'))
+    const flushErr = forward(child.stderr.setEncoding('utf8'))
+    let failed = false
     child.on('error', (error) => {
+      failed = true
       if (!stopped) onExit(`The engine could not be started: ${error.message}`)
     })
-    child.on('exit', (code) => {
-      if (pending.trim()) onLine(pending.trim())
-      if (stopped) return
+    child.on('close', (code) => {
+      flushOut()
+      flushErr()
+      if (stopped || failed) return
       const last = index === steps.length - 1
       if (code === 0 && !last) run(index + 1)
       else
