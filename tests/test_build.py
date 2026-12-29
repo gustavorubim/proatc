@@ -50,7 +50,7 @@ def test_the_checks_can_pass_while_github_has_no_mac_to_give():
         assert "macos" not in systems or "vars.SKIP_MACOS_CHECKS == 'true' &&" in systems, name
 
 
-def test_what_builds_the_engine_on_a_users_computer_is_pinned():
+def test_what_builds_the_engine_wheel_is_pinned():
     settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     tools = settings["build-system"]["requires"] + settings["tool"]["uv"].get("build-constraint-dependencies", [])
     assert all(re.fullmatch(r"[\w.-]+==[\w.]+", tool) for tool in tools), tools

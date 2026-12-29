@@ -1,6 +1,6 @@
 [project]
 name = "proatc"
-version = "0.62.0"
+version = "0.62.1"
 description = "Free voice ATC for X-Plane 12: bring your own OpenRouter key, local speech-to-text and text-to-speech"
 requires-python = ">=3.12,<3.13"
 license = "MIT"
@@ -39,8 +39,8 @@ required-environments = [
 ]
 
 [build-system]
-# Pinned: the installed app builds the engine with these on each new machine, so an unpinned release would be
-# fetched from PyPI and run there. uv.lock does not cover build tools; their own dependencies are pinned below.
+# Pinned: the release build builds the engine wheel with these. uv.lock does not cover build tools;
+# their own dependencies are pinned above. Installed apps do not need the build backend.
 requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 

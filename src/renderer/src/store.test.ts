@@ -94,6 +94,18 @@ describe('store', () => {
     expect(store.fatal).toBe('Engine setup failed (exit code 2).')
   })
 
+  it('shows the specific cause of a first-run build failure rather than just its headline', () => {
+    const lines = [
+      'error: Failed to build proatc',
+      'cause: Failed to resolve requirements from build-system.requires',
+      'hint: Packages were unavailable'
+    ]
+    let store = initialStore
+    for (const line of [...lines, ...lines]) store = reduce(store, { type: 'engine_log', line })
+    store = reduce(store, { type: 'fatal', text: 'Engine setup failed (exit code 2).' })
+    expect(store.log.map((line) => line.text)).toEqual(lines)
+  })
+
   it('shows a failed start of the engine as an error line, once', () => {
     const failure = 'Pro ATC could not start: model.bin did not download as published.'
     let store = feed([

@@ -1,7 +1,7 @@
 {
   "name": "proatc",
   "productName": "Pro ATC",
-  "version": "0.62.0",
+  "version": "0.62.1",
   "description": "Free voice ATC for X-Plane 12: bring your own OpenRouter key, local speech-to-text and text-to-speech",
   "private": true,
   "license": "MIT",
@@ -18,8 +18,9 @@
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test",
     "engine:test": "uv run pytest -q",
     "uv:fetch": "node scripts/fetch-uv.mjs",
-    "dist": "npm run uv:fetch && npm run build && electron-builder --publish never",
-    "pack:dir": "npm run uv:fetch && npm run build && electron-builder --dir --publish never",
+    "engine:build": "node scripts/build-engine.mjs",
+    "dist": "npm run uv:fetch && npm run engine:build && npm run build && electron-builder --publish never",
+    "pack:dir": "npm run uv:fetch && npm run engine:build && npm run build && electron-builder --dir --publish never",
     "smoke": "node scripts/smoke-test.mjs",
     "version:set": "node scripts/set-version.mjs"
   },
