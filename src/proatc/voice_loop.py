@@ -68,6 +68,7 @@ from .radio import AtisBroadcaster, SecondRadio, SimClock, briefing, current_sta
 from .radiopower import RadioPower
 from .replay import load as load_log
 from .replay import snapshot
+from .simatis import SimAtis
 from .smallmodel import ENOUGH, SmallParser
 from .startup import Startup
 from .stt import SpeechToText
@@ -189,6 +190,7 @@ class Session:
         self.options: dict = {"inputs": [], "outputs": [], "voices": [], "joysticks": []}
         self.capturing = False
         self.joystick: JoystickButtons | None = None
+        self.sim_atis: SimAtis | None = None  # X-Plane's own ATIS, silent while this one plays
         # Radio calls on keys and buttons. Everything it is given is looked up when it is needed: most comes later.
         self.hotkeys = Hotkeys(
             act=self._hotkey,
@@ -398,6 +400,8 @@ class Session:
         self.bridge.power = RadioPower(PROJECT_DIR / "data" / "radio-power.json")
         self.bridge.power.enabled = config.atc.radio_power
         self.bridge.start()
+        self.sim_atis = SimAtis(self.bridge, PROJECT_DIR / "data" / "sim-atis-off", config.sim.quiet_atis)
+        self.sim_atis.start()
         if self.bridge.wait_for_data(4):
             emit({"type": "status", "text": f"Connected to X-Plane. Aircraft: {describe(self.bridge.snapshot())}"})
         else:
@@ -691,6 +695,8 @@ class Session:
         if "radio_power" in atc:
             assert self.bridge.power is not None, "made before the session is ready"
             self.bridge.power.enabled = atc["radio_power"]
+        if "quiet_atis" in cleaned.get("sim", {}) and self.sim_atis is not None:
+            self.sim_atis.enabled = cleaned["sim"]["quiet_atis"]
         if "traffic" in atc:
             self.engine.traffic_enabled = atc["traffic"]
         if "real_atis" in atc and bool(atc["real_atis"]) != (self.engine.real_atis is not None):
@@ -1356,6 +1362,8 @@ class Session:
 
     def close(self) -> None:
         self.builtin.close()
+        if self.sim_atis is not None:  # ready or not: it is switched as soon as the sim is there
+            self.sim_atis.close()
         if not self.ready:
             return
         self.broadcaster.stop()

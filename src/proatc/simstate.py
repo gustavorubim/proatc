@@ -27,6 +27,7 @@ class SimState(TypedDict, total=False):
     vs_fpm: float | None
     on_ground: float | bool | None
     # The radios.
+    sim_atis: float | None  # X-Plane's own ATIS: 1 on, 0 off
     com1_khz: float | None
     com2_khz: float | None
     com_selection: float | None

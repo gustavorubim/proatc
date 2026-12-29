@@ -558,6 +558,7 @@ def test_a_setting_changed_in_flight_reaches_the_part_it_is_for(app, monkeypatch
     session.second_radio, session.joystick, session.ptt = Part(player=Part()), Part(names=[]), Part()
     session.bridge.power = SimpleNamespace(enabled=True)
     session.engine.real_atis = None
+    session.sim_atis = SimpleNamespace(enabled=True)
     parts = {
         ("audio", "input_name"): ((None, "Headset", "Webcam"), lambda: session.recorder.name),
         ("audio", "input_device"): ((None, 3, 4), lambda: session.recorder.device),
@@ -572,6 +573,7 @@ def test_a_setting_changed_in_flight_reaches_the_part_it_is_for(app, monkeypatch
         ("atc", "real_atis"): ((True, False), lambda: session.engine.real_atis is not None),
         ("atc", "real_traffic"): ((True, False), lambda: session.traffic_is),
         ("atc", "datalink"): ((True, False), lambda: answers[0] and session.broadcaster.datalink == "the link"),
+        ("sim", "quiet_atis"): ((True, False), lambda: session.sim_atis.enabled),
         ("tts", "engine"): (("kokoro", "phonon"), lambda: session.tts.engine_name),
     }
     parts = {place: how for place, how in parts.items() if place[1] in EDITABLE[place[0]]}

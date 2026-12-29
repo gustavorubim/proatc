@@ -2,8 +2,8 @@
 
 Resolves dataref names to session ids over REST, then keeps a live snapshot
 updated from a WebSocket subscription running on a background thread.
-It reads the sim's state. The only thing it ever writes is a COM frequency, through `write`,
-when the pilot clicks a frequency in the app.
+It reads the sim's state. It writes two things only, through `write`: a COM frequency, when the pilot clicks one in the
+app, and the switch of X-Plane's own ATIS (simatis.py).
 """
 
 from __future__ import annotations
@@ -84,6 +84,7 @@ DATAREFS = {
     "tcas_vs_fpm": "sim/cockpit2/tcas/targets/position/vertical_speed",
     "tcas_on_ground": "sim/cockpit2/tcas/targets/position/weight_on_wheels",
     "wx_source": "sim/weather/region/weather_source",  # 0 preset, 1 real weather, 2 controlpad, 3 plugin
+    "sim_atis": "sim/atc/atis_enabled",  # X-Plane's own ATIS, text and sound (simatis.py)
 }
 
 
@@ -272,7 +273,7 @@ class XPBridge:
         # version after a restart.
         self._caps: dict | None = None
         # What is added to every snapshot that does not come from the sim: the real aircraft around it, when
-        # the user has switched them on (realtraffic.RealTraffic.observe). The bridge still only reads the sim.
+        # the user has switched them on (realtraffic.RealTraffic.observe). Nothing of it goes into the sim.
         self.overlay: Callable[[SimState], SimState] | None = None
         # The callsign the pilot gave in the app: the sim's state carries it beside the aircraft's registration.
         self.callsign = ""
@@ -339,13 +340,13 @@ class XPBridge:
                 raise SimUnavailable(f"X-Plane's Web API refused the dataref lookup (HTTP {refused[0]}).", kind="other")
             raise SimUnavailable(PROBLEMS["no_flight"], kind="no_flight")
 
-    def write(self, key: str, value: Any) -> None:
-        """Set one dataref. Used only to tune a COM radio when the pilot asks for it in the app."""
+    def write(self, key: str, value: Any, timeout: float = 5) -> None:
+        """Set one dataref: a COM radio's frequency when the pilot asks for it in the app, or the switch of X-Plane's ATIS."""
         ref_id = next((ref.id for ref in self._refs.values() if ref.key == key), None)
         if ref_id is None:
             raise SimUnavailable("X-Plane is not connected.")
         try:
-            response = httpx.patch(f"{self.rest}/datarefs/{ref_id}/value", json={"data": value}, timeout=5,
+            response = httpx.patch(f"{self.rest}/datarefs/{ref_id}/value", json={"data": value}, timeout=timeout,
                                    headers={"Accept": "application/json"})  # fmt: skip
         except httpx.HTTPError as error:
             raise SimUnavailable(f"X-Plane did not answer: {error}") from error
