@@ -692,7 +692,7 @@ def _radar_for(engine: Engine, raw: SimState) -> tuple[str, str, str] | None:
     centers = engine.centers
     center = centers.at(raw["lat"], raw["lon"], ifr._feet(raw)) if centers and "lat" in raw else None
     if centers and center:
-        target = centers.station_for(center)
+        target = centers.station_for(center, (raw["lat"], raw["lon"], ifr._feet(raw)), engine.db)
         centers.expect(target.khz, center)
         ifr.expect_station(target.khz, target.key)
         return target.callsign, say.frequency(target.khz), f"{target.khz / 1000:.3f}"

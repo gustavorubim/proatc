@@ -195,16 +195,16 @@ def exchange(
         if not centers:
             return
         if airport:
-            found = centers.at(airport.lat, airport.lon, CENTRE_FT)
+            ahead = (airport.lat, airport.lon)
         else:
             raw = engine.last_raw
             if "lat" not in raw or "lon" not in raw:
                 return
             ahead = move(raw["lat"], raw["lon"], rng.uniform(0, 360), rng.choice(NEXT_DOOR_NM))
-            found = centers.at(*ahead, CENTRE_FT)
+        found = centers.at(*ahead, CENTRE_FT)
         if found is None or found is here or found.oceanic:
             return
-        target = centers.station_for(found)
+        target = centers.station_for(found, (*ahead, CENTRE_FT), engine.db)
         if target.khz != station.khz and target.callsign != station.callsign:
             spoken = say.frequency(target.khz)
             options.append((f"contact {target.callsign} {spoken}", spoken))

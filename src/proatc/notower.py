@@ -136,7 +136,7 @@ def to_its_centre(
     centre, centers = centre_over(engine, destination), engine.centers
     if centre is None or centers is None or (is_centre(station) and _works(engine, station, destination)):
         return None
-    flight, target = engine.flight, centers.station_for(centre)
+    flight, target = engine.flight, centers.station_for(centre, (destination.lat, destination.lon, 0.0), engine.db)
     centers.expect(target.khz, centre)
     ifr.expect_station(target.khz, target.key)
     flight.told_sector = flight.sector_ahead = centre.name
@@ -290,7 +290,7 @@ def who_clears(engine: Engine, airport: Airport, raw: SimState) -> tuple[str, st
     centre, centers = centre_over(engine, airport), engine.centers
     if centre is None or centers is None:
         return None
-    station = centers.station_for(centre)
+    station = centers.station_for(centre, (airport.lat, airport.lon, 0.0), engine.db)
     centers.expect(station.khz, centre)
     ifr.expect_station(station.khz, station.key)
     return station.callsign, say.frequency(station.khz), f"{station.khz / 1000:.3f}"

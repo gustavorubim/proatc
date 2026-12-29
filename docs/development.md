@@ -34,6 +34,8 @@ Updates: the installed app checks GitHub releases when it starts and every six h
 
 Brand assets: `uvx --with pillow python scripts/make-icons.py` redraws the app icon (`build/`) and the in-app logo.
 
+The radio sites of the United States' centres: `python scripts/centre-sites.py AFF.zip` rewrites `src/proatc/centresites.py` from the FAA's 28 Day NASR Subscription.
+
 ## Verifying a change
 
 See [testing.md](testing.md): unit tests, golden flights, fuzz and stress tests, the real-data sweep, log replay and the benchmarks.

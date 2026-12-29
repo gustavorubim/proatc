@@ -69,6 +69,7 @@ STATION_WORD = {
 FREQ_TOLERANCE_KHZ = 5
 AREA_DEG = 0.5  # the squares `AirportDB.station` reads a frequency's stations for, once each
 AREAS_KEPT = 4096
+HEARD_IN_CRUISE_NM = 150.0
 AIRBAND_KHZ = (118000, 136990)  # 118.000 to 136.975, and 136.990, the name of its last 8.33 kHz channel
 GROUND_SIDE = ("delivery", "ground", "tower")  # who an aircraft on the ground talks to
 INFORMATION_LABEL = re.compile(r"\bAFIS\b|\bInfo(rmation)?\b|\bRadio\b|\bFISO?\b", re.I)  # information, not control
@@ -84,6 +85,12 @@ _HELD: dict[int, tuple[str, str]] = {}
 # frequency -> key of the station being talked to on it. A centre and an airport's controller can share a
 # frequency: the one in contact stays, and a flight that is handed to a station is answered by that station.
 TALKING_TO: dict[int, str] = {}
+
+
+def from_10khz(value: int) -> int:
+    """A frequency the sim's files give in units of 10 kHz, in kHz. Those are 25 kHz apart and their last figure is left
+    out: 11812 is 118.125, and 118.120 is no frequency a radio can be tuned to."""
+    return value * 10 + (5 if value % 5 == 2 else 0)
 
 
 def expect_station(khz: int, key: str) -> None:
@@ -358,7 +365,7 @@ def parse_apt(lines: Iterable[str], position: Callable | None = None) -> Iterato
             elif code in FREQ_KINDS:
                 parts = rest.split(None, 1)
                 if parts and parts[0].isdigit():
-                    khz = int(parts[0]) * (1 if len(code) == 4 else 10)
+                    khz = int(parts[0]) if len(code) == 4 else from_10khz(int(parts[0]))
                     current.freqs.append(Freq(khz, FREQ_KINDS[code], parts[1].strip() if len(parts) > 1 else ""))
         except (ValueError, IndexError, KeyError, OverflowError):
             continue  # a malformed row is skipped, not fatal
@@ -516,6 +523,7 @@ class AirportDB:
         self.metars: MetarStore | None = None  # set by the session: reported weather for any airport
         self._airports: dict[str, _Rows | None] = {}  # ident -> its rows (`_airport_rows`)
         self._on_khz: dict[tuple[int, float, float], list[tuple]] = {}  # (kHz, area) -> rows (`_freq_rows`)
+        self._used: dict[tuple[float, float], dict[int, float]] = {}  # area -> `used_around`
 
     @property
     def db(self) -> sqlite3.Connection:
@@ -697,6 +705,26 @@ class AirportDB:
         if len(self._on_khz) >= AREAS_KEPT:
             self._on_khz.clear()  # a flight round the world: start again rather than keep every square it crossed
         self._on_khz[key] = found
+        return found
+
+    def used_around(self, lat: float, lon: float) -> dict[int, float]:
+        """kHz -> how many miles away the nearest airport with a station on it is, as far as an ATIS is heard from the
+        cruise. Read once for each square of `AREA_DEG`."""
+        lat, lon = (math.floor(lat / AREA_DEG) + 0.5) * AREA_DEG, wrap_lon((math.floor(lon / AREA_DEG) + 0.5) * AREA_DEG)
+        found = self._used.get((lat, lon))
+        if found is None:
+            dlat = HEARD_IN_CRUISE_NM / 60
+            west_side, east_side = lon_bands(lon, dlat / max(math.cos(math.radians(lat)), 0.05))
+            found = {}
+            for khz, *at in self.db.execute(
+                "SELECT f.khz, a.lat, a.lon FROM freqs f JOIN airports a ON a.ident = f.ident "
+                "WHERE a.lat BETWEEN ? AND ? AND (a.lon BETWEEN ? AND ? OR a.lon BETWEEN ? AND ?)",
+                (lat - dlat, lat + dlat, *west_side, *east_side),
+            ):
+                found[khz] = min(distance_nm(lat, lon, *at), found.get(khz, HEARD_IN_CRUISE_NM))
+            if len(self._used) >= AREAS_KEPT:
+                self._used.clear()
+            self._used[lat, lon] = found
         return found
 
     def station(self, khz: int, lat: float, lon: float, feet: float | None = None) -> Station | None:

@@ -2853,8 +2853,8 @@ def after_takeoff(engine: Engine, airport: Airport, raw: SimState) -> tuple[str,
         center = engine.centers.at(*place, _feet(raw)) if place else None
         if center and place != (raw["lat"], raw["lon"]):
             engine.flight.sector_ahead = engine.flight.told_sector = center.name  # sent on before reaching it
-        if center:
-            station = engine.centers.station_for(center)
+        if center and place:
+            station = engine.centers.station_for(center, (*place, _feet(raw)), engine.db)
             engine.centers.expect(station.khz, center)
             expect_station(station.khz, station.key)
             return station.callsign, say.frequency(station.khz), f"{station.khz / 1000:.3f}"
@@ -2956,7 +2956,7 @@ def _centre_handoff(
         engine.flight.left_sector = (exclude.name, raw["lat"], raw["lon"], khz)
     engine.flight.told_sector = center.name
     engine.flight.sector_ahead = center.name if where else None
-    station = engine.centers.station_for(center)
+    station = engine.centers.station_for(center, (lat, lon, _feet(raw)), engine.db)
     engine.centers.expect(station.khz, center)
     expect_station(station.khz, station.key)  # and not an airport's controller that shares the frequency
     text = f"{callsign}, contact {station.callsign} {say.frequency(station.khz)}"

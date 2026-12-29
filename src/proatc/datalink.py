@@ -192,7 +192,9 @@ def station_for(db: AirportDB, engine: Engine, raw: SimState) -> AnyStation | No
                     return station
         return None
     center = _center(db, raw)
-    return db.centers.station_for(center) if db.centers and center else None
+    if db.centers is None or center is None:
+        return None
+    return db.centers.station_for(center, (raw["lat"], raw["lon"], (raw.get("elevation_m") or 0.0) / 0.3048), db)
 
 
 def _center(db: AirportDB, raw: SimState) -> Center | None:
