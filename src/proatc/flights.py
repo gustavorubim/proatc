@@ -146,8 +146,8 @@ def fly(db: AirportDB, shared: dict, origin_ident: str, destination_ident: str) 
             # First contact: the centre for where the aircraft is. Where the data has none, nobody is called
             # until the destination is in range, as a pilot would do from the frequency list.
             here = engine.centers.at(lat, lon, feet) if engine.centers else None
-            if here and here.freqs_khz:
-                khz = here.freqs_khz[0]
+            if engine.centers and here and here.freqs_khz:
+                khz = engine.centers.station_for(here, (lat, lon, feet), db).khz
             elif remaining <= 45:
                 # Tuned from the chart: the engine is not told who should answer.
                 khz = _listed_khz(db, destination, "approach", lat, lon) or _listed_khz(db, destination, "tower", lat, lon)
@@ -849,8 +849,8 @@ class GateToGate:
                 self.khz = khz
                 return
         here = engine.centers.at(plane.lat, plane.lon, plane.feet) if engine.centers else None
-        if here and here.freqs_khz:
-            self.khz = here.freqs_khz[0]
+        if engine.centers and here and here.freqs_khz:
+            self.khz = engine.centers.station_for(here, (plane.lat, plane.lon, plane.feet), self.db).khz
 
     def _calls(self, station: AnyStation, issue: Issue | None, raw: SimState) -> dict[str, dict]:
         calls = self.engine.suggestions(station, issue, raw)

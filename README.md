@@ -122,4 +122,4 @@ It has been flown gate to gate on flights in Florida, and at few other airports 
 - [Development](docs/development.md): build from source, releases.
 - [Verifying a change](docs/testing.md): tests, golden flights, log replay, benchmarks.
 
-Licence: [MIT](LICENSE). City names on the traffic map: [Natural Earth](https://www.naturalearthdata.com/) (public domain). Charts: the FAA (public domain), drawn with [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0). Not affiliated with Laminar Research, Navigraph, SimBrief or OpenRouter. For flight simulation only.
+Licence: [MIT](LICENSE). City names on the traffic map: [Natural Earth](https://www.naturalearthdata.com/) (public domain). Charts and the radio sites of the United States' centres: the FAA (public domain); charts drawn with [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0). Not affiliated with Laminar Research, Navigraph, SimBrief or OpenRouter. For flight simulation only.

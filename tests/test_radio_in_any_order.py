@@ -647,6 +647,9 @@ def test_the_talk_button_let_go_is_heard_whatever_else_the_window_has_asked_for(
                     app.session.ptt.release()
     finally:
         hanging.set()
+        # What was asked for last is done before the test ends: after it, the settings it saves are this computer's own.
+        done = soon(lambda: not any(thread.name == "slow" for thread in threading.enumerate()), 30.0)
+    assert done, "a slow command never ends"
     assert not late, f"the microphone stays on while the window waits for {late}: put it in SLOW_COMMANDS (server.py)"
 
 

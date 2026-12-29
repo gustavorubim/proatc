@@ -4,7 +4,7 @@ CONTROLLER
 NAME LONDON
 FACILITY_ID EGTT
 ROLE ctr
-FREQ 12752                      (10 kHz units)
+FREQ 12752                      (10 kHz units: 127.525)
 AIRSPACE_POLYGON_BEGIN 0 60000  (floor and ceiling, feet)
 POINT 51.5 -0.1
 AIRSPACE_POLYGON_END
@@ -13,6 +13,7 @@ CONTROLLER_END
 
 from __future__ import annotations
 
+import functools
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,20 +21,24 @@ from typing import TYPE_CHECKING, Literal
 
 from . import cache as cached
 from .config import PROJECT_DIR
-from .navdata import FREQ_TOLERANCE_KHZ, Airport, Station, wrap_lon
+from .navdata import FREQ_TOLERANCE_KHZ, HEARD_IN_CRUISE_NM, Airport, Station, distance_nm, from_10khz, wrap_lon
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from typing_extensions import TypeIs
 
+    from .navdata import AirportDB
+
 ATC_FILES = (
     "Custom Data/1200 atc data/Earth nav data/atc.dat",
     "Resources/default scenery/1200 atc data/Earth nav data/atc.dat",
 )
-CACHE = PROJECT_DIR / "data" / "centers-v3.pickle"  # v3: CHAN lines read too
+CACHE = PROJECT_DIR / "data" / "centers-v4.pickle"  # v4: FREQ 11812 is 118.125
 
 
+# The airspace a radio site's frequency is for (centresites.py), in feet, and how far such a site is heard up there.
+HIGH_FT, ULTRA_HIGH_FT, SITE_REACH_NM = 24000.0, 35000.0, 150.0
 BEYOND_BOUNDARY_DEG = 0.75  # about 45 NM
 _HELD: dict[int, str] = {}  # frequency -> the centre last found on it, shared by every index in this process
 
@@ -192,7 +197,7 @@ def parse_atc(lines: Iterable[str]) -> list[Center]:
             elif word == "ROLE":
                 role = rest.lower()
             elif word == "FREQ" and rest.isdigit():
-                current.freqs_khz.append(int(rest) * 10)
+                current.freqs_khz.append(from_10khz(int(rest)))
             elif word == "CHAN" and rest.isdigit():
                 # An 8.33 kHz channel, by its name in kHz (118555 is 118.555): the unit the sim's radio is read in.
                 # Some centres (Sweden, Polaris, Rhein) are given only this way. Kept after the FREQ lines, so a
@@ -288,5 +293,44 @@ class CenterIndex:
         """A flight has been sent to this centre on this frequency: it answers from just outside its boundary too."""
         _HELD[khz] = center.name
 
-    def station_for(self, center: Center) -> CenterStation:
-        return CenterStation(center, center.freqs_khz[0])
+    def station_for(
+        self, center: Center, place: tuple[float, float, float] | None = None, db: AirportDB | None = None
+    ) -> CenterStation:
+        """The centre on the frequency to call it on at `place` (lat, lon, feet). The sim's data lists all of a centre's
+        and does not say which is for where. The one it was last given on, or is worked on, stays; else, in the United
+        States, the one of the nearest radio site for that level; elsewhere the first on which no airport is heard."""
+        held = (khz for khz, name in reversed(_HELD.copy().items()) if name == center.name and center.has_frequency(khz))
+        khz = next(held, None) or (_site_khz(center, *place) if place else None)
+        if khz is not None:
+            return CenterStation(center, min(center.freqs_khz, key=lambda its: abs(its - khz)))
+        used = db.used_around(*place[:2]) if db and place else {}
+
+        def away(khz: int) -> float:
+            near = range(khz - FREQ_TOLERANCE_KHZ, khz + FREQ_TOLERANCE_KHZ + 1)
+            return min((used[other] for other in near if other in used), default=HEARD_IN_CRUISE_NM)
+
+        return CenterStation(center, max(center.freqs_khz, key=away))
+
+
+@functools.cache
+def _sites() -> dict[str, list[tuple[float, float, int, str]]]:
+    """Facility -> (lat, lon, kHz, the levels it is for) of each frequency of each of its radio sites."""
+    from .centresites import SITES
+
+    found: dict[str, list[tuple[float, float, int, str]]] = {}
+    for line in SITES.split("\n"):
+        if line:
+            facility, lat, lon, *freqs = line.split()
+            found.setdefault(facility, []).extend((float(lat), float(lon), int(freq[:6]), freq[6:]) for freq in freqs)
+    return found
+
+
+def _site_khz(center: Center, lat: float, lon: float, feet: float) -> int | None:
+    """The frequency of the centre's nearest radio site for this level; for any level where none of those is in reach."""
+    levels = "L" if feet < HIGH_FT else "H" if feet < ULTRA_HIGH_FT else "HU"
+    ranked = [
+        ((miles := distance_nm(lat, lon, *at)) > SITE_REACH_NM or not set(levels) & set(its), miles, khz)
+        for *at, khz, its in _sites().get(center.facility, ())
+        if center.has_frequency(khz)
+    ]
+    return min(ranked)[2] if ranked else None

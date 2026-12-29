@@ -593,9 +593,11 @@ def _centre(state: dict, db: AirportDB, raw: SimState, khz: int) -> None:
     centre = getattr(db, "centers", None)
     if centre and "lat" in raw and not raw.get("on_ground", True):
         # The centre for where the aircraft is: the way back for a pilot left on a frequency nobody answers.
-        here = centre.at(raw["lat"], raw["lon"], (raw.get("elevation_m") or 0.0) / 0.3048)
+        place = (raw["lat"], raw["lon"], (raw.get("elevation_m") or 0.0) / 0.3048)
+        here = centre.at(*place)
         if here and here.freqs_khz:
-            working = next((f for f in here.freqs_khz if khz and abs(f - khz) <= 5), here.freqs_khz[0])
+            tuned = next((f for f in here.freqs_khz if khz and abs(f - khz) <= 5), None)
+            working = tuned or centre.station_for(here, place, db).khz
             state["centre"] = {
                 "mhz": f"{working / 1000:.3f}",
                 "callsign": here.callsign,

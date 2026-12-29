@@ -374,7 +374,7 @@ class _Scene:
         center = centers.at(lat, lon, feet) if centers else None
         if centers is None or center is None or center.oceanic or center is getattr(self.station, "center", None):
             return []
-        target = centers.station_for(center)
+        target = centers.station_for(center, (lat, lon, feet), self.engine.db)
         same = target.khz == self.station.khz or target.callsign == self.station.callsign
         return [] if same else [self._to(key, target.callsign, target.khz)]
 

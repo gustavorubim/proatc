@@ -453,6 +453,8 @@ class Engine:
         self.voiced = False
         self._unheard: Unheard | None = None  # with `flight.unsaid`: what was decided with it
         forget_runways()  # a new session: no plan yet, and nothing known of any airport's taxiways
+        if centers:
+            centers.forget()  # nor a centre to be called again on the frequency it was last given
         self.last_raw: SimState = {}  # the latest sim snapshot the engine was shown
         self.lock = threading.RLock()
         self._networks: dict[str, TaxiNetwork] = {}

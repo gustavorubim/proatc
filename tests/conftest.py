@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from proatc import atis, config, faacharts, flightlog, navfix, server
+from proatc import atis, config, faacharts, flightlog, navfix, replay, server
 from proatc.engine import Engine
 
 from . import contract, invariants
@@ -19,6 +19,12 @@ def no_runways_from_another_test():
     """What one test's engine found of an airport's runways, or its plan's runways, is not another test's world:
     test worlds reuse the same idents (EGXX) with different taxiways."""
     atis.forget_runways()
+
+
+@pytest.fixture(autouse=True)
+def nobody_on_the_radio_from_another_test():
+    """Nor who was on a frequency: a centre is called again on the one it was last given."""
+    replay.forget_stations()
 
 
 @pytest.fixture(autouse=True)
