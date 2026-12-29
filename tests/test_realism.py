@@ -370,7 +370,7 @@ def test_an_arrival_is_given_a_stand_that_fits_and_keeps_it(tmp_path):
     engine._observe({**rolled_out, "on_ground": 0, "agl_m": 300.0})
     engine._observe(rolled_out)
     first = engine.handle(Intent("runway_vacated"), ground, ISSUE, rolled_out)
-    assert "taxi to stand five" in first.text and engine.summary()["stand"] == "5"
+    assert "taxi to stand five" in first.text and engine.summary()["stand"] == "Stand 5"
     again = engine.handle(Intent("request_taxi"), ground, ISSUE, rolled_out)
     assert "taxi to stand five" in again.text
 

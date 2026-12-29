@@ -193,7 +193,7 @@ def test_every_kind_of_value_survives_being_written_down():
         "touch_and_go": True, "via_arrival": True, "route": "ALPHA J45 BRAVO", "direction": "left", "approach": "RNAV", "variant": "Z",
         "service": "basic", "compass": "north east", "item": "runway", "nature": next(iter(emergency.NATURES)), "minutes": 90,
         "people": 3, "runway": "09L", "atis": "K", "squawk": "0421", "qnh": 1013.0, "frequency": "118.505", "altitude": 6000.0,
-        "heading": 270.0, "speed": 210.0, "intent": "request_approach",
+        "heading": 270.0, "speed": 210.0, "intent": "request_approach", "stand": "gate b 1 2",
     }  # fmt: skip
     assert set(samples) == {field.name for field in dataclasses.fields(Intent)}, "a new field: add one like those here"
     assert dataclasses.asdict(Intent.from_dict(samples)) == samples
