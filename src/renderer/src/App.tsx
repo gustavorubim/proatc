@@ -527,7 +527,7 @@ function FlightCard({ engine, send, brief }: CardProps & { brief?: boolean }) {
           {flight.direct_to && <span className="chip">DCT {flight.direct_to}</span>}
           {flight.holding && <span className="chip chip-atis">HOLD {flight.holding}</span>}
           {flight.hold_short && <span className="chip chip-alert">HOLD SHORT {flight.hold_short}</span>}
-          {flight.stand && <span className="chip">STAND {flight.stand}</span>}
+          {flight.stand && <span className="chip">{flight.stand.toUpperCase()}</span>}
           {flight.service && <span className="chip chip-atis">{flight.service.toUpperCase()}</span>}
           {flight.emergency && (
             <span className="chip chip-alert" title={flight.trouble}>

@@ -38,7 +38,7 @@ const RUN = new RegExp(
 const LETTERS =
   'Alfa|Bravo|Charlie|Delta|Echo|Foxtrot|Golf|Hotel|India|Juliett|Kilo|Lima|Mike|November|Oscar|Papa|Quebec|Romeo|Sierra|Tango|Uniform|Victor|Whiskey|X-ray|Yankee|Zulu'
 const BEFORE_ONE = new RegExp(
-  `(?:\\b(?:${LETTERS}|Link|Cargo|stand|gate|squawk|heading|minus|visibility|temperature|dewpoint|gust|gusting|variable at|(?:${DIGIT}|\\d) at)|\\d) $`,
+  `(?:\\b(?:${LETTERS}|Link|cargo|stand|gate|spot|bay|ramp|apron|hangar|terminal|squawk|heading|minus|visibility|temperature|dewpoint|gust|gusting|variable at|(?:${DIGIT}|\\d) at)|\\d) $`,
   'i'
 )
 const AFTER_ONE = new RegExp(

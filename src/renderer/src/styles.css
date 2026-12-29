@@ -5,6 +5,7 @@
   --line: #3c4353;
   --text: #fff3e4;
   --muted: #9ba6b5;
+  --scroll-thumb: #8b97a8;
   --accent: #ff9159;
   --tan: #eac6a5;
   --green: #7fd6a8;
@@ -625,14 +626,52 @@ input:focus {
   gap: 8px;
 }
 
+/* Wide enough to take hold of, and light enough to be found: 3:1 or more on every background (styles.test.ts). */
+:root {
+  --scrollbar: 14px;
+}
+
+@media (any-pointer: coarse) {
+  /* A computer with a touchscreen. */
+  :root {
+    --scrollbar: 22px;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 820px) {
+  /* A phone: the finger moves the page itself, and there is no room to give away. */
+  :root {
+    --scrollbar: 8px;
+  }
+}
+
 ::-webkit-scrollbar {
-  width: 10px;
+  width: var(--scrollbar);
+  height: var(--scrollbar);
+}
+
+::-webkit-scrollbar-track {
+  background: rgb(255 255 255 / 5%);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--line);
-  border-radius: 5px;
-  border: 2px solid var(--bg);
+  min-width: 48px;
+  min-height: 48px;
+  border: 2px solid transparent;
+  border-radius: 11px;
+  background: var(--scroll-thumb) padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--tan);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--accent);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 @keyframes pulse {
@@ -2928,10 +2967,6 @@ a.button {
   min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable;
-}
-
-.chart-paper::-webkit-scrollbar-corner {
-  background: transparent;
 }
 
 .chart-paper p {

@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING
 
+from . import heard, stands
 from .emergency import NATURES, said
 from .outside import number, read_json
 
@@ -179,6 +180,7 @@ class Intent:
     nature: str | None = None  # what is wrong, or the reason for a diversion: one of emergency.NATURES
     minutes: int | None = None  # of fuel remaining, or to hold
     people: int | None = None  # on board
+    stand: str | None = None  # where it asks to park: "the F B O", "gate B 1 2" (stands.asked)
 
     @classmethod
     def from_dict(cls, data: dict) -> Intent:
@@ -206,7 +208,7 @@ def _clean(data: dict) -> Intent:
     data = {k: v for k, v in data.items() if k in known and v not in (None, "", "null")}
     if isinstance(data.get("intent"), str) and data["intent"] in INTENTS:
         intent.intent = data["intent"]
-    for key in ("callsign", "destination", "fix"):
+    for key in ("callsign", "destination", "fix", "stand"):
         if isinstance(data.get(key), str):  # one line of ordinary text, as it would be said
             text = " ".join("".join(c if c.isprintable() else " " for c in data[key]).split())[:TEXT_MAX]
             setattr(intent, key, text or None)
@@ -313,7 +315,10 @@ class IntentParser:
 
 
 def in_words(intent: Intent, transcript: str) -> Intent:
-    """The intent with what the words themselves say of a trouble: its nature, the minutes, the people on board."""
+    """The intent with what the words themselves say of a trouble: its nature, the minutes, the people on board; and of
+    where to park."""
     for key, value in said(transcript).items():
         setattr(intent, key, value)
+    if intent.intent in ("request_taxi", "runway_vacated", "request_return"):
+        intent.stand = stands.asked(heard.tokens(transcript))[1] or None
     return intent

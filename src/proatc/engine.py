@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from . import answers, chart, circuits, emergency, fitting, ifr, notower, questions, traffic, vfr
+from . import answers, chart, circuits, emergency, fitting, ifr, notower, questions, stands, traffic, vfr
 from . import phraseology as say
 from .atis import (
     RUNWAY_TAILWIND_KT,
@@ -290,6 +290,7 @@ class Flight:
     taxi_route: Route | None = None  # the one last given, for the map
     taxi_airport: str | None = None  # where that route is
     stand: Parking | None = None  # assigned after landing
+    stand_asked: tuple[str, str] | None = None  # (airport, what the pilot called the place it wants to park at)
     go_arounds: int = 0
     diverting: bool = False  # on the way to another airport after a missed approach
     diverted_at: tuple[float, float] | None = None  # where it was when it was cleared to another airport
@@ -366,6 +367,7 @@ OF_THE_WAY_THERE = (
     "handoffs_held_until", "level_held_until", "heading_assigned", "requested_runway", "requested_approach", "requested_variant", "pending",
     "pending_at", "pending_key", "pending_khz", "unsaid", "linked", "reminded", "question", "push_given", "waiting_takeoff", "backtrack",
     "backtracking", "crossings", "crossing_given", "crossing_refused", "taxi_goal", "taxi_route", "taxi_airport", "stand",
+    "stand_asked",
     "circuits", "extended", "transit", "transit_inside", "low_altitude_called", "services_told", "offered", "hold",
     "visual_to",
 )  # fmt: skip
@@ -1124,6 +1126,7 @@ class Engine:
                 return None  # cleared for takeoff (the tower's to cancel), or arrived: the way out answers
             self.flight.runway, self.flight.waiting_takeoff = None, False
             self.flight.backtrack = self.flight.backtracking = False
+            self._parking_asked(intent, station.airport)
             return self._taxi_in(station, raw, callsign, f"{self._greeting(station)}roger, ", faa)
         hello = self._greeting(station)
         if name == "radio_check":
@@ -1500,8 +1503,10 @@ class Engine:
         airport, flight = station.airport, self.flight
         flight.phase = Phase.TAXI_IN
         network = self.network(airport)
-        stand, route = None, None
-        if "lat" in raw and network.usable:
+        stand, route = self._stand_asked_for(airport, network, raw) or (None, None)
+        if stand is not None:
+            self._airport_names(airport, route, start=(raw["lat"], raw["lon"]))
+        elif "lat" in raw and network.usable:
             # Back to where the flight started if that was here, otherwise the nearest stand.
             home = flight.origin if flight.origin and distance_nm(*flight.origin, airport.lat, airport.lon) < 5 else None
             if home:
@@ -1520,8 +1525,7 @@ class Engine:
                 stand, route = self._reachable_stand(network, raw, stand, category) or (stand, None)
             self._airport_names(airport, route, start=(raw["lat"], raw["lon"]))
         flight.taxi_route, flight.taxi_airport = route, airport.ident
-        named = stand.name if stand and stand.name and len(stand.name) <= 12 else None
-        destination = f"{'gate' if faa else 'stand'} {say.stand(named)}" if named else "parking"
+        destination = stands.spoken(stand.name, faa) if stand else "parking"
         flight.stand = stand
         flight.crossings, flight.crossing_given, flight.push_given = list(route.crossings) if route else [], None, False
         flight.taxi_goal = ("stand", stand.lat, stand.lon, destination) if stand else None
@@ -1530,6 +1534,26 @@ class Engine:
             f"{callsign}, {hello}taxi to {destination}{self._route_words(route)}{limit}",
             {"hold_short": flight.crossings[0]} if flight.crossings else {},
         )
+
+    def _parking_asked(self, intent: Intent, airport: Airport) -> None:
+        """Remembers where the pilot asks to park: for this call, and for the next ones that do not say it again."""
+        if intent.stand:
+            self.flight.stand_asked = (airport.ident, intent.stand)
+
+    def _stand_asked_for(self, airport: Airport, network: TaxiNetwork, raw: SimState) -> tuple[Parking, Route] | None:
+        """(stand, route) for the nearest place like the one the pilot asked for, that a route reaches: one that takes
+        this aircraft, if there is one. None where nothing was asked for, or the airport has nothing like it."""
+        asked = self.flight.stand_asked
+        if asked is None or asked[0] != airport.ident or "lat" not in raw or not network.usable:
+            return None
+        category = aircraft_category(raw.get("aircraft_type"), self._airline() is not None)
+        found = stands.wanted(asked[1], network.parking)
+        found.sort(key=lambda p: (category not in p.categories, distance_nm(raw["lat"], raw["lon"], p.lat, p.lon)))
+        for stand in found[:REACHABLE_TRIES]:
+            route = self._route_to_stand(network, raw, (stand.lat, stand.lon))
+            if route is not None:
+                return stand, route
+        return None
 
     # ---- runway crossings and progressive taxi ------------------------------
 
@@ -1739,6 +1763,7 @@ class Engine:
         if intent.intent == "request_taxi_back" and arrived:
             return circuits.taxi_back(self, station, issue, raw, callsign, hello, faa, pressure_tail)
         if intent.intent == "runway_vacated" or (intent.intent == "request_taxi" and arrived):
+            self._parking_asked(intent, airport)
             return self._taxi_in(station, raw, callsign, hello, faa)
         if intent.intent in ("request_taxi", "request_taxi_back"):
             return self._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
@@ -1877,6 +1902,7 @@ class Engine:
                     return circuits.taxi_back(self, station, issue, raw, callsign, hello, faa, pressure_tail)
                 return self._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
             if intent.intent in ("runway_vacated", "request_taxi_back") or (intent.intent == "request_taxi" and arrived):
+                self._parking_asked(intent, airport)  # said to the tower, it still counts once ground is called
                 target = self._handoff(airport, "ground", to_aircraft=True)
                 if target:
                     return Reply(f"{callsign}, {hello}contact {target[0]} {target[1]}", {"frequency": target[2]})
@@ -2736,7 +2762,7 @@ class Engine:
             if goal[0] == "runway":
                 label = f"Holding point {goal[1]}"
             else:
-                label = f"Stand {flight.stand.name}" if flight.stand and flight.stand.name else "Parking"
+                label = stands.shown(flight.stand.name) if flight.stand and flight.stand.name else "Parking"
             view["route"] = {
                 "cleared": [list(point) for point in cleared],
                 "beyond": [list(point) for point in beyond],
@@ -2782,7 +2808,7 @@ class Engine:
             "holding": hold.fix if hold else None,
             "service": flight.service if flight.following else None,
             "cleared_level": self._level_label(flight),
-            "stand": flight.stand.name if flight.stand and flight.stand.name else None,
+            "stand": stands.shown(flight.stand.name) if flight.stand and flight.stand.name else None,
             "hold_short": flight.crossings[0].split("/")[0] if flight.crossings else None,
             "question": flight.question.text if flight.question else None,
         }

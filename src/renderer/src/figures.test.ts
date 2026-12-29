@@ -25,6 +25,8 @@ describe('the numbers of a call in figures', () => {
     ['Bngos four departure, traffic two o’clock', 'Bngos 4 departure, traffic two o’clock'],
     ["traffic, two o'clock, five miles", "traffic, 2 o'clock, 5 miles"],
     ['taxi to holding point one two via Alfa', 'taxi to holding point 12 via Alfa'],
+    ['taxi to ramp four via Alfa', 'taxi to ramp 4 via Alfa'],
+    ['taxi to the F B O via Bravo two', 'taxi to the FBO via Bravo 2'],
     ['Broken two thousand five hundred, visibility one zero.', 'Broken 2,500, visibility 10.']
   ])('%s', (said, shown) => {
     expect(inFigures(said)).toBe(shown)

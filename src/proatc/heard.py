@@ -15,6 +15,7 @@ import re
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING
 
+from . import stands
 from .emergency import NATURES, TEENS, TENS, UNITS
 
 if TYPE_CHECKING:
@@ -35,6 +36,7 @@ _SPELLED = (
     (r"\bpush[ -]?back\b", "pushback"), (r"\bpush(?:ing)?\b(?! ?back)", "pushback"), (r"\bstart[ -]?up\b", "start"),
     (r"\blocali[sz]er\b", "localizer"), (r"\bcentre\b", "center"), (r"\btouch[ -]and[ -]go\b", "touchandgo"),
     (r"\bstand ?by\b", "standby"), (r"\bfl ?(?=\d)", "flight level "), (r"\brwy\b", "runway"), (r"\bpan[ -]pan\b", "pan pan"),
+    (r"\bf\.? ?b\.? ?o\b\.?", "fbo"),
     (r"\bprogressive taxi(?:ing)?\b", "progressive taxi"), (r"\bmay ?day\b", "mayday"),
 )  # fmt: skip
 SPELLED = tuple((re.compile(pattern), word) for pattern, word in _SPELLED)
@@ -467,6 +469,9 @@ def plainly(transcript: str, offers: list | tuple=(), instruction: str = "", exp
         return {"intent": "mayday" if words[0] == "mayday" else "pan_pan"}
     if expect:
         return _read_back(words, said, instruction, expect)
+    parks = stands.asked(words)[0]
+    if parks > 0:
+        words = words[:parks]  # "request taxi to the FBO" is a request to taxi: where to is kept with it (intents.in_words)
     meaning = tuple(sorted(_meaning(words)))
     if question:
         if words[0] in YES and all(word in YES or word in FILLER for word in words):
