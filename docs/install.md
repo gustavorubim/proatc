@@ -27,7 +27,9 @@ With a server of your own (Ollama, LM Studio), the app gives the model twelve or
 1. Run `ProATC-<version>-windows-x64-setup.exe`.
 2. SmartScreen says "Windows protected your PC": choose "More info", then "Run anyway".
 
-The app updates itself: "Restart to update" appears in the header when a new version is ready.
+The app updates itself: "Restart to update" appears in the header when a new version is ready. The first time the new version runs, a window shows what is new in it; **Settings > What's new** opens it again.
+
+![The window with what is new, after an update from 0.62.1](whats-new.png)
 
 With an NVIDIA graphics card, speech recognition runs on it and takes about 0.3 seconds a call.
 

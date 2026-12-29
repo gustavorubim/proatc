@@ -283,6 +283,7 @@ export function SettingsDialog({
   soundCheck,
   onAnswer,
   onCloseCheck,
+  onNews,
   layout,
   onLayout,
   hotkeyActions
@@ -297,6 +298,7 @@ export function SettingsDialog({
   soundCheck: SoundCheckEvent | null
   onAnswer: (heard: boolean | null) => void
   onCloseCheck: () => void
+  onNews: () => void
   /** How the window is arranged: kept on this device, not by the engine. */
   layout: Layout
   onLayout: (layout: Layout) => void
@@ -321,6 +323,11 @@ export function SettingsDialog({
 
         <div className="settings-body">
           <h3>Window</h3>
+          {inApp && (
+            <Row label="What’s new" hint="The release notes of this version and the ones before it">
+              <button onClick={onNews}>Show</button>
+            </Row>
+          )}
           <LayoutChoice layout={layout} onLayout={onLayout} />
           <NumbersChoice numbers={numbers} onNumbers={rememberNumbers} />
 

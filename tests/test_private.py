@@ -678,7 +678,9 @@ def test_no_more_than_a_few_strangers_are_listened_to_at_once_and_none_for_long(
         for stranger in sockets:
             stranger.close()
     try:
-        with app.device(app.pair()):  # they have left, and there is room again
+        # The server notices in its own time that they have left: on a busy computer, after the next one has knocked.
+        assert soon(lambda: app.app._remote_slots._value == most), "those who have left are still counted"
+        with app.device(app.pair()):  # there is room again
             pass
     finally:
         app.close()

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { Connection, Side, UpdateState, View } from '../shared/protocol'
+import type { Connection, Side, UpdateState, View, WhatsNew } from '../shared/protocol'
 
 // The only things the page can reach outside itself.
 const api = {
@@ -22,6 +22,13 @@ const api = {
   onUpdateState: (listener: (state: UpdateState) => void): void => {
     ipcRenderer.on('update-state', (_event, state: UpdateState) => listener(state))
   },
+  /** What this version brings, the first time it runs after another; null when there is nothing to show. */
+  whatsNew: (): Promise<WhatsNew | null> => ipcRenderer.invoke('news'),
+  /** The notes of this version and the few before it; null when they cannot be read. */
+  recentNotes: (): Promise<WhatsNew | null> => ipcRenderer.invoke('news-recent'),
+  /** A picture of the notes, as a `data:` address. */
+  notePicture: (address: string): Promise<string | null> => ipcRenderer.invoke('news-picture', address),
+  notesSeen: (): Promise<void> => ipcRenderer.invoke('news-seen'),
   /** Close the app, the engine with it. */
   exit: (): Promise<void> => ipcRenderer.invoke('exit'),
   /** Change between the full window and the radio bar. */
