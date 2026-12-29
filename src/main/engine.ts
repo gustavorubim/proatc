@@ -48,19 +48,12 @@ export function engineSteps(paths: EnginePaths, port: number, skipGpuLibs = fals
   if (!paths.venv) throw new Error('The installed engine needs a Python environment.')
   const python = join(paths.venv, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
   const skip = skipGpuLibs ? GPU_PACKAGES.flatMap((name) => ['--no-install-package', name]) : []
+  // Keep uv's normal dependency build behavior (Linux evdev has only a source distribution).
+  // Skip the Pro ATC project itself; the next step installs its prebuilt wheel.
   return [
     {
       command: paths.uv,
-      args: [
-        'sync',
-        '--frozen',
-        '--no-dev',
-        '--no-install-project',
-        '--no-build',
-        '--project',
-        paths.projectDir,
-        ...skip
-      ],
+      args: ['sync', '--frozen', '--no-dev', '--no-install-project', '--project', paths.projectDir, ...skip],
       note: 'Setting up the engine. The first run downloads Python and the speech libraries (about 2 GB).'
     },
     // Install only the wheel that was built and tested with this version of the app.

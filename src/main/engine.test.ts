@@ -41,15 +41,7 @@ describe('engine launcher', () => {
     const engineDir = join('C:\\res', 'engine')
     expect(paths.uv).toBe(join('C:\\res', 'bin', process.platform === 'win32' ? 'uv.exe' : 'uv'))
     const [sync, install, serve] = engineSteps(paths, 9000)
-    expect(sync!.args).toEqual([
-      'sync',
-      '--frozen',
-      '--no-dev',
-      '--no-install-project',
-      '--no-build',
-      '--project',
-      engineDir
-    ])
+    expect(sync!.args).toEqual(['sync', '--frozen', '--no-dev', '--no-install-project', '--project', engineDir])
     expect(install!.args).toEqual([
       'pip',
       'install',
