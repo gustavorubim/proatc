@@ -264,6 +264,43 @@ describe('everything the engine tells the window', () => {
   })
 })
 
+describe('the release notes', () => {
+  const notes = { version: '1.2.3', since: '1.2.2', notes: [{ version: '1.2.3', date: '', body: '## Something new' }] }
+  const seen = vi.fn(() => Promise.resolve())
+  const asked = { whatsNew: () => Promise.resolve(notes), recentNotes: () => Promise.resolve(notes), notesSeen: seen }
+  const opened = (): Element | null => document.querySelector('.whats-new')
+  beforeEach(() => void seen.mockClear())
+  afterEach(() => {
+    for (const name of Object.keys(asked)) delete bridge[name]
+  })
+
+  it('open by themselves after an upgrade, and are seen once they are closed', async () => {
+    Object.assign(bridge, asked)
+    await openApp()
+    expect(opened()?.textContent).toContain('Something new')
+    expect(seen).not.toHaveBeenCalled()
+    press(button('Done'))
+    expect(opened()).toBeNull()
+    expect(seen).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['read', notes, 'Something new'],
+    ['out of reach', null, 'could not be read']
+  ])('open from the settings, when nothing is new (%s)', async (_name, found, says) => {
+    Object.assign(bridge, asked, { whatsNew: () => Promise.resolve(null), recentNotes: () => Promise.resolve(found) })
+    const socket = await openApp()
+    expect(opened()).toBeNull()
+    say(socket, state(seeded(1)))
+    press(button('Settings'))
+    await act(async () => {
+      button('Show')?.click()
+      await Promise.resolve()
+    })
+    expect(opened()?.textContent).toContain(says)
+  })
+})
+
 describe('someone reading back in the conversation', () => {
   /** The conversation's box, `up` this far from its end: a page made up has no sizes of its own. */
   const scroll = (up: number): void => {

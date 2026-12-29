@@ -97,6 +97,7 @@ Most settings are changed in the app's settings screen and remembered in `settin
 - `src/proatc/routemap.py`: the flight plan as the traffic map draws it, and where the aircraft is on it
 - `src/proatc/realrunways.py`, `partyline.py`: what the real aircraft say without speaking: the runways an airport is using, read from the ones landing and leaving; and the calls heard on the tuned frequency, made to the real aircraft as each is seen to act
 - `src/proatc/health.py`, `flightreview.py`: what went wrong in a flight, found in its journal; and the anonymous copy of a flight to share
+- `src/main/updates.ts`, `whatsNew.ts`: new versions, and the release notes shown once after an upgrade, read from GitHub (`WhatsNewDialog.tsx`, `ReleaseText.tsx`). The version whose notes were last closed is kept in `version.json`
 - `src/proatc/server.py`: the app's WebSocket, and the page and pairing for a phone or tablet
 
 The app reads from the sim and changes one thing only, when you ask it to: clicking a frequency in the app, or the "Tune" button that appears after a hand-off, sets that frequency on the COM radio you transmit on. Set `allow_tuning = false` under `[sim]` in `config.toml` to switch that off. Some add-on aircraft manage their own radios; if the aircraft does not take the frequency the app says so.

@@ -1,5 +1,5 @@
 import { type SubmitEvent, type UIEvent, useEffect, useRef, useState } from 'react'
-import type { Command, Debrief, EngineState, Suggestion, UpdateState } from '../../shared/protocol'
+import type { Command, Debrief, EngineState, Suggestion, UpdateState, WhatsNew } from '../../shared/protocol'
 import { ReviewDialog } from './ReviewDialog'
 import { AirportMap } from './AirportMap'
 import logo from './assets/logo.svg'
@@ -24,6 +24,7 @@ import { ACTIVITY_LABEL, approachLabel, clearanceItems, xplaneLight } from './st
 import { type Activity, askFor, filled, isSpoken, type Line, stillOffered } from './store'
 import { TrafficMap } from './TrafficMap'
 import { updateView } from './updates'
+import { WhatsNewDialog } from './WhatsNewDialog'
 import { inApp, useEngine } from './useEngine'
 import { useViewKey } from './viewKey'
 
@@ -704,6 +705,13 @@ export function App() {
   const [keyOpen, setKeyOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
+  /** The window with the release notes: undefined while it is closed, null when they could not be read. */
+  const [news, setNews] = useState<WhatsNew | null | undefined>(undefined)
+  useEffect(() => {
+    void window.proatc?.whatsNew().then((found) => {
+      if (found) setNews(found)
+    })
+  }, [])
   const [planOpen, setPlanOpen] = useState<PlanTab | null>(null)
   const [mapOpen, setMapOpen] = useState(savedMapChoice)
   const [mapKind, setMapKind] = useState<MapKind>(savedMapKind)
@@ -1154,6 +1162,7 @@ export function App() {
           send={send}
           onClose={() => setSettingsOpen(false)}
           onKey={() => setKeyOpen(true)}
+          onNews={() => void window.proatc?.recentNotes().then(setNews)}
           inApp={inApp}
           soundCheck={store.soundCheck}
           onAnswer={answerSoundCheck}
@@ -1210,6 +1219,15 @@ export function App() {
           problem={store.folderProblem}
           onChoose={() => window.proatc?.chooseFolder() ?? Promise.resolve(null)}
           onFolder={(path) => send({ cmd: 'xplane_folder', path })}
+        />
+      )}
+      {news !== undefined && (
+        <WhatsNewDialog
+          news={news}
+          onClose={() => {
+            if (news) void window.proatc?.notesSeen()
+            setNews(undefined)
+          }}
         />
       )}
     </div>

@@ -856,6 +856,21 @@ export interface UpdateState {
   message?: string
 }
 
+/** The notes of one release, as written on GitHub. */
+export interface ReleaseNote {
+  version: string
+  /** The day it came out: 2026-12-29. */
+  date: string
+  body: string
+}
+
+/** What is new: the notes of the versions since `since`, the newest first; null when that is not known. */
+export interface WhatsNew {
+  version: string
+  since: string | null
+  notes: ReleaseNote[]
+}
+
 export interface Connection {
   port: number
   token: string

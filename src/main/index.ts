@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, net, session, shell } from 'electron'
 import type { Connection } from '../shared/protocol'
 import { type Engine, engineEnv, enginePaths, engineSteps, freePort, startEngine } from './engine'
 import { externalLink } from './links'
 import { logsRoot, mayReveal } from './reveal'
+import { createNews, type News, readPicture } from './whatsNew'
 import { checkForUpdates, getUpdateState, installUpdate, openReleases, startUpdates } from './updates'
 import { createViews, type Views } from './views'
 
@@ -21,12 +22,16 @@ const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write'])
 let window: BrowserWindow | null = null
 let views: Views | null = null
 let engine: Engine | null = null
+let news: News | null = null
 let connection: Connection | null = null
 /** The engine's logs folder: the only place the window may ask to show a file from. */
 let engineLogs: string | null = null
 let engineFailure: string | null = null
 const engineLog: string[] = []
 const lineListeners: Array<(line: string) => void> = []
+
+/** Through the system's proxy, as the updates are. */
+const fetchWithNet = (url: string, init: RequestInit): Promise<Response> => net.fetch(url, init)
 
 /** A window on the app's page: the full one, or the radio bar (`view`), with what every window here must have. */
 function openWindow(options: Electron.BrowserWindowConstructorOptions, view?: 'bar'): BrowserWindow {
@@ -197,6 +202,10 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('update-check', () => checkForUpdates(true))
   ipcMain.handle('update-install', () => installUpdate(async () => engine?.stop()))
   ipcMain.handle('update-open', () => openReleases())
+  ipcMain.handle('news', () => news?.afterUpgrade())
+  ipcMain.handle('news-recent', () => news?.recent())
+  ipcMain.handle('news-picture', (_event, address: unknown) => readPicture(address, fetchWithNet))
+  ipcMain.handle('news-seen', () => news?.seen())
   ipcMain.handle('exit', () => app.quit())
 
   void app.whenReady().then(async () => {
@@ -205,6 +214,9 @@ if (!app.requestSingleInstanceLock()) {
       callback(ALLOWED_PERMISSIONS.has(permission))
     )
     session.defaultSession.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission))
+    // Before the engine makes its folder. The tests run offline.
+    const installed = app.isPackaged && !process.env.PROATC_SELFTEST && !process.env.PROATC_SHOT
+    news = createNews(app.getPath('userData'), app.getVersion(), fetchWithNet, installed)
     createWindow()
     runSelfTest()
     await launchEngine()
