@@ -5,6 +5,7 @@ joystick library and the engine ran on, and after a crash of the app nobody was 
 had to be found and ended by hand, and the controllers of a flight long over could still be heard.
 
 - `on_stop`: a request to end (SIGTERM) closes the radio and ends the process, at once and whatever else is running.
+- Windows has no such signal, only an end without warning. There the app asks for the page /leave (server.py) first.
 - The same happens when the app's own process (PROATC_PARENT) is no longer there.
 """
 

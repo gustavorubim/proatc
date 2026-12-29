@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { engineEnv, enginePaths, engineSteps, freePort, kill, startEngine, webDir } from './engine'
+import { askToLeave, engineEnv, enginePaths, engineSteps, freePort, kill, startEngine, webDir } from './engine'
 import { canSelfUpdate } from './updates'
 
 describe('engine launcher', () => {
@@ -134,6 +135,40 @@ describe('ending the engine', () => {
     await gone(child)
     await kill(null)
     await kill(child) // ended already
+  })
+
+  it.skipIf(process.platform !== 'win32')('asks first on Windows, and lets it end by itself', async () => {
+    const child = await start('setTimeout(() => process.exit(7), 400)')
+    await kill(child, 5000, () => Promise.resolve(true))
+    expect(child.exitCode).toBe(7)
+  })
+
+  it.skipIf(process.platform !== 'win32').each([
+    ['says yes and stays', true],
+    ['does not answer', false]
+  ])('ends by force one that %s', async (_, answer) => {
+    const child = await start('0')
+    await kill(child, 300, () => Promise.resolve(answer))
+    await gone(child)
+    expect(child.exitCode).toBe(1)
+  })
+
+  it('asks with the token, and takes no answer for a no', async () => {
+    const asked: string[] = []
+    const status = [200, 403]
+    const server = createHttpServer((request, response) => {
+      asked.push(request.url ?? '')
+      if (status.length) response.writeHead(status.shift() as number).end()
+    })
+    const port = await freePort()
+    await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve))
+    expect(await askToLeave(port, 'abc')).toBe(true)
+    expect(await askToLeave(port, 'abc')).toBe(false) // refused
+    expect(await askToLeave(port, 'abc', 100)).toBe(false) // never answered
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+    expect(await askToLeave(port, 'abc')).toBe(false) // nobody there
+    expect(asked).toEqual(Array(3).fill('/leave?token=abc'))
   })
 
   it.skipIf(process.platform === 'win32')('ends by force one that does not listen', async () => {

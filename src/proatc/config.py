@@ -41,6 +41,8 @@ class Sim:
     xplane_path: str | None = None  # only needed if the X-Plane folder is not found automatically
     allow_tuning: bool = True  # let a click on a frequency in the app tune the COM radio in the sim
     auto_tune: bool = False  # tune a hand-off frequency without being asked, once it has been read back
+    # X-Plane's own ATIS is silent while Pro ATC runs: on the same frequency as Pro ATC's, both would be heard.
+    quiet_atis: bool = True
 
 
 @dataclass
@@ -202,7 +204,7 @@ EDITABLE: dict[str, dict[str, Any]] = {
         "real_traffic": bool,
         "datalink": bool,
     },  # fmt: skip
-    "sim": {"allow_tuning": bool, "auto_tune": bool, "xplane_path": (str, type(None))},
+    "sim": {"allow_tuning": bool, "auto_tune": bool, "quiet_atis": bool, "xplane_path": (str, type(None))},
     "remote": {"enabled": bool},
 }
 

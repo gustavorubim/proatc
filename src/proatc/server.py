@@ -1342,8 +1342,18 @@ class AppServer:
         self.session.close()
         self.set_remote(False)
 
+    def _asked_to_leave(self, connection: Any, request: Any) -> Any:
+        """The app's request to end, with its token: `/leave?token=…`, on this computer only. Anything else goes on."""
+        asked = urlparse(request.path)
+        if asked.path != "/leave":
+            return None
+        if not self._allowed(parse_qs(asked.query).get("token", [""])[0], remote=False):
+            return connection.respond(403, "Not allowed\n")
+        threading.Thread(target=leaving.leave, args=(self.close,), name="leaving", daemon=True).start()
+        return connection.respond(200, "Leaving\n")
+
     def run(self) -> None:
-        server = serve(self._handle, "127.0.0.1", self.port)
+        server = serve(self._handle, "127.0.0.1", self.port, process_request=self._asked_to_leave)
         threading.Thread(target=server.serve_forever, name="app-server", daemon=True).start()
         threading.Thread(target=self._state_loop, name="app-state", daemon=True).start()
         threading.Thread(target=self._sweep_loop, name="app-devices", daemon=True).start()
@@ -1366,6 +1376,8 @@ class AppServer:
                 raise
             self.session.run_forever()
         finally:
+            if self.session.sim_atis is not None:
+                self.session.sim_atis.close()
             self.set_remote(False)
             server.shutdown()
 

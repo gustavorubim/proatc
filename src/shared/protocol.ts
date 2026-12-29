@@ -517,7 +517,7 @@ export interface EngineState {
         real_traffic: boolean
         datalink: boolean
       }
-      sim: { allow_tuning: boolean; auto_tune: boolean; xplane_path: string | null }
+      sim: { allow_tuning: boolean; auto_tune: boolean; quiet_atis: boolean; xplane_path: string | null }
       remote: { enabled: boolean }
       /** As they are kept; `hotkeys` of the state is what is shown. */
       hotkeys: unknown

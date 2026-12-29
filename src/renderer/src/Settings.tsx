@@ -428,6 +428,12 @@ export function SettingsDialog({
           <Row label="Let the app tune the radio" hint="Clicking a frequency sets it on your COM radio">
             <Toggle on={values.sim.allow_tuning} onChange={(on) => change('sim', 'allow_tuning', on)} />
           </Row>
+          <Row
+            label="Silence X-Plane's own ATIS"
+            hint="Only Pro ATC's ATIS is heard. X-Plane's is switched back on when Pro ATC closes"
+          >
+            <Toggle on={values.sim.quiet_atis} onChange={(on) => change('sim', 'quiet_atis', on)} />
+          </Row>
 
           <h3>Controllers</h3>
           <Row label="Holding before the approach" hint="You can always ask for a hold">

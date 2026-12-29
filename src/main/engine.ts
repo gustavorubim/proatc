@@ -140,11 +140,39 @@ function signalGroup(leader: number, signal: NodeJS.Signals | 0): boolean {
   }
 }
 
-/** Ends a step and everything it started. */
-export async function kill(child: ChildProcess | null, within = STOP_WITHIN_MS): Promise<void> {
+/** Asks the engine to end by itself (server.py). False when nobody is there to do it. */
+export async function askToLeave(port: number, token: string, within = 1000): Promise<boolean> {
+  try {
+    const answer = await fetch(`http://127.0.0.1:${port}/leave?token=${token}`, { signal: AbortSignal.timeout(within) })
+    return answer.ok
+  } catch {
+    return false
+  }
+}
+
+/** Whether a process ends within this time. */
+function ends(child: ChildProcess, within: number): Promise<boolean> {
+  if (child.exitCode !== null) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const late = setTimeout(() => resolve(false), within)
+    child.once('exit', () => {
+      clearTimeout(late)
+      resolve(true)
+    })
+  })
+}
+
+/** Ends a step and everything it started. `ask` is how it is asked to on Windows, which has no signal for it. */
+export async function kill(
+  child: ChildProcess | null,
+  within = STOP_WITHIN_MS,
+  ask?: () => Promise<boolean>
+): Promise<void> {
   if (!child || child.pid === undefined) return
   if (process.platform === 'win32') {
     if (child.exitCode !== null) return
+    // Ended without a word, the engine could not switch X-Plane's own ATIS back on.
+    if (ask && (await ask()) && (await ends(child, within))) return
     // `uv run` is a parent of the real Python process; kill the whole tree.
     spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
     return
@@ -172,7 +200,8 @@ export function startEngine(
   env: NodeJS.ProcessEnv,
   cwd: string,
   onLine: (line: string) => void,
-  onExit: (message: string) => void
+  onExit: (message: string) => void,
+  ask?: () => Promise<boolean>
 ): Engine {
   let current: ChildProcess | null = null
   let stopped = false
@@ -229,7 +258,7 @@ export function startEngine(
   return {
     stop: () => {
       stopped = true
-      stopping ??= kill(current)
+      stopping ??= kill(current, STOP_WITHIN_MS, ask)
       return stopping
     }
   }

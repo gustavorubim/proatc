@@ -80,6 +80,10 @@ The ATIS in the side panel: the airport's current ATIS is written down row by ro
 
 Two radios: the app follows the aircraft's audio panel. The COM radio selected for transmitting is the one you work, as before. The other one is listened to as well when its reception is on and its volume is up: an ATIS tuned on it plays under whatever happens on the first radio, at half the loudness, lower still if you turn it down in the cockpit (`SecondRadio` in `radio.py`). It is listening only: a controller on the second radio is not talking to you and says nothing. The side panel shows the second radio under the tuned one, and each frequency in the list has a small button to tune it there instead. "Listen to the second radio" in Settings switches it off.
 
+X-Plane's own ATIS (`simatis.py`): X-Plane plays an ATIS of its own on the same frequencies, so both were heard at once. While Pro ATC is connected, X-Plane's is off, text and sound, and it is on again when Pro ATC closes. "Silence X-Plane's own ATIS" in Settings (`[sim] quiet_atis`) leaves it alone.
+
+![Settings, with "Silence X-Plane's own ATIS" switched on](silence-atis.png)
+
 Radio power (`radiopower.py`): a radio with no electrical power, or switched off, is silent. No controller, ATIS or chatter is heard on it, and a call made on it is not answered; the window says the radio is off or has no power. Add-on aircraft do not all report their electrics to X-Plane, so a radio counts as off only in an aircraft that has shown it as on for a minute before. What each aircraft has shown is kept, so an aircraft loaded cold and dark is silent from its second flight on. An aircraft that is moving or has an engine running, and seems to have no radio at all, is not believed and is heard: a complete electrical failure in flight therefore does not silence the radios. "Radios need power" in Settings (`[atc] radio_power`) switches it off.
 
 ![The side panel with the radio off: no frequency, and "COM1 is off or has no power"](radio-no-power.png)

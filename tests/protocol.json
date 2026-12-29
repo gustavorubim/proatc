@@ -503,6 +503,7 @@
                   "fields": {
                     "allow_tuning": { "any": [{ "is": false }, { "is": true }] },
                     "auto_tune": { "any": [{ "is": false }, { "is": true }] },
+                    "quiet_atis": { "any": [{ "is": false }, { "is": true }] },
                     "xplane_path": { "any": ["null", "string"] }
                   }
                 },

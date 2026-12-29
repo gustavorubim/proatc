@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, net, session, shell } from 'electron'
 import type { Connection } from '../shared/protocol'
-import { type Engine, engineEnv, enginePaths, engineSteps, freePort, startEngine } from './engine'
+import { type Engine, askToLeave, engineEnv, enginePaths, engineSteps, freePort, startEngine } from './engine'
 import { externalLink } from './links'
 import { logsRoot, mayReveal } from './reveal'
 import { createNews, type News, readPicture } from './whatsNew'
@@ -97,7 +97,8 @@ async function launchEngine(): Promise<void> {
       engineFailure = message
       views?.send('engine-exit', message)
       for (const listener of lineListeners) listener(message)
-    }
+    },
+    () => askToLeave(port, token)
   )
 }
 

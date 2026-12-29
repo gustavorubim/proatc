@@ -5,6 +5,7 @@ host = "localhost"
 port = 8086
 allow_tuning = true    # clicking a frequency in the app tunes the COM radio in the sim
 auto_tune = false      # tune a hand-off frequency by itself once you have read it back
+quiet_atis = true      # X-Plane's own ATIS is off while Pro ATC runs, and on again when it closes
 
 [ptt]
 # pynput key name: ctrl_r, alt_gr, f13, scroll_lock, or a single character
