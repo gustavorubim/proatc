@@ -51,13 +51,14 @@ def some_value(rng: random.Random, section: str, key: str) -> object:
     return rng.choice([value for value in (True, False, 0, 3, "Some name é", None) if type(value) in kinds])
 
 
-def test_what_was_set_is_there_after_a_restart(home):
+def test_what_was_set_is_there_after_a_restart(home, monkeypatch):
     """Any settings, changed in any order, one at a time or together, with the app closed and opened in between."""
     keys = [(section, key) for section, inside in EDITABLE.items() for key in inside]
     for seed in range(40):
         rng, wanted = random.Random(seed), {}
-        for file in home.glob("settings*"):
-            file.unlink()
+        # A folder for each, nothing deleted: on Windows a virus scanner may have the file open just then.
+        (home / str(seed)).mkdir()
+        monkeypatch.setattr(config_module, "PROJECT_DIR", home / str(seed))
         for _ in range(rng.randint(1, 8)):
             changes: dict = {}
             for section, key in rng.sample(keys, rng.randint(1, 5)):

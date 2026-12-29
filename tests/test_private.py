@@ -929,6 +929,8 @@ def test_a_phone_that_pairs_at_any_moment_is_either_in_or_out(app, monkeypatch, 
             with app.app.lock:
                 app.app.open_pairing()
                 code = app.app._code
+                # A phone that asks just after everything was forgotten has a wrong code, and five of those shut all out.
+                app.app._bad_codes.clear()
             begun.set()
             try:
                 with app.device(code) as phone:

@@ -21,6 +21,8 @@ from proatc import server
 from proatc.config import Config, push_to_talk_key
 from proatc.server import AppServer
 
+from .whole_app import PATIENCE_S, soon
+
 
 class Key:
     """The push-to-talk key as the session holds it."""
@@ -68,14 +70,14 @@ def pair(app) -> str:
     app._command({"cmd": "pair_device"})
     code = app.remote_info()["code"]
     with connect(f"{address(app)}?token={code.lower()}") as phone:
-        message = json.loads(phone.recv(timeout=5))
+        message = json.loads(phone.recv(timeout=PATIENCE_S))
     assert message["type"] == "paired"
     return message["device"]
 
 
 def answers(phone, wanted: str, tries: int = 20) -> dict:
     for _ in range(tries):
-        message = json.loads(phone.recv(timeout=5))
+        message = json.loads(phone.recv(timeout=PATIENCE_S))
         if message.get("type") == wanted:
             return message
     raise AssertionError(f"no {wanted}")
@@ -106,7 +108,7 @@ def test_a_page_request_written_with_backslashes_never_reaches_the_disk(app, mon
     monkeypatch.setattr(server.Path, "is_file", watch)
     server.page_files()  # the list is made once; what follows must not touch the disk
     touched.clear()
-    with socket.create_connection(("127.0.0.1", app.session.config.remote.port), timeout=5) as raw:
+    with socket.create_connection(("127.0.0.1", app.session.config.remote.port), timeout=PATIENCE_S) as raw:
         raw.sendall(b"GET \\\\192.0.2.66\\share\\x HTTP/1.1\r\nHost: a\r\n\r\n")
         reply = raw.recv(200)
     assert b"404" in reply.split(b"\r\n")[0]
@@ -120,17 +122,17 @@ def test_there_is_no_code_until_pairing_is_opened_on_the_computer_and_each_code_
     assert app.remote_info()["code"] == "" and not app.pairing_open()
     with pytest.raises(ConnectionClosed):
         with connect(f"{address(app)}?token=ABCDEFGH") as stranger:
-            stranger.recv(timeout=5)
+            stranger.recv(timeout=PATIENCE_S)
     app._command({"cmd": "pair_device"})
     first = app.remote_info()["code"]
     assert len(first) == 8 and app.remote_info()["pairing_s"] > 0
     with connect(f"{address(app)}?token={first}") as phone:
-        device = json.loads(phone.recv(timeout=5))
+        device = json.loads(phone.recv(timeout=PATIENCE_S))
     assert device["type"] == "paired" and len(device["device"]) >= 32
     assert app.remote_info()["code"] == "" and app.remote_info()["devices"] == 1
     with pytest.raises(ConnectionClosed):  # the same code again: used up
         with connect(f"{address(app)}?token={first}") as again:
-            again.recv(timeout=5)
+            again.recv(timeout=PATIENCE_S)
     app._command({"cmd": "pair_device"})
     assert app.remote_info()["code"] != first  # a new code each time
     # The device's own token lets it back in, with no code.
@@ -146,10 +148,10 @@ def test_forgetting_paired_devices_cuts_them_off(app):
     app._command({"cmd": "forget_devices"})
     with pytest.raises(ConnectionClosed):
         for _ in range(50):
-            phone.recv(timeout=5)
+            phone.recv(timeout=PATIENCE_S)
     with pytest.raises(ConnectionClosed):
         with connect(f"{address(app)}?token={device}") as again:
-            again.recv(timeout=5)
+            again.recv(timeout=PATIENCE_S)
     assert app.remote_info()["devices"] == 0
 
 
@@ -167,7 +169,7 @@ def test_a_page_from_another_site_cannot_connect(app):
     device = pair(app)
     with pytest.raises(ConnectionClosed):
         with connect(f"{address(app)}?token={device}", origin="http://evil.example") as foreign:
-            foreign.recv(timeout=5)
+            foreign.recv(timeout=PATIENCE_S)
 
 
 # ---- what a paired device may do ------------------------------------------------------------------------------
@@ -328,7 +330,7 @@ def test_a_device_let_in_while_every_device_is_forgotten_is_cut_off_with_the_oth
     with pytest.raises(ConnectionClosed):
         with connect(f"{address(app)}?token={device}") as phone:
             for _ in range(200):
-                phone.recv(timeout=5)
+                phone.recv(timeout=PATIENCE_S)
     assert forgotten.wait(5) and app.remote_info()["devices"] == 0
 
 
@@ -368,7 +370,7 @@ def test_a_device_whose_month_runs_out_while_connected_is_cut_off(app):
         app.cut_off_unpaired()
         with pytest.raises(ConnectionClosed):
             for _ in range(200):
-                phone.recv(timeout=5)
+                phone.recv(timeout=PATIENCE_S)
 
 
 def test_a_settings_save_running_alongside_forget_all_does_not_bring_the_devices_back(app, monkeypatch):
@@ -491,11 +493,9 @@ def test_a_device_whose_month_is_up_loses_its_commands_before_any_check_runs(app
     import time
 
     device = pair(app)
+    assert soon(lambda: not app._expires)  # the connection it paired on is gone: the next one is the device's
     with connect(f"{address(app)}?token={device}") as phone:
-        for _ in range(50):
-            if app._expires:
-                break
-            threading.Event().wait(0.02)
+        assert soon(lambda: app._expires)
         with app.lock:
             for connection in app._expires:
                 app._expires[connection] = time.time() - 1
@@ -503,5 +503,5 @@ def test_a_device_whose_month_is_up_loses_its_commands_before_any_check_runs(app
         phone.send(json.dumps({"cmd": "settings", "changes": {"atc": {"holding": "always" if before != "always" else "never"}}}))
         with pytest.raises(ConnectionClosed):  # cut off, the error perhaps arriving first
             for _ in range(200):
-                phone.recv(timeout=5)
+                phone.recv(timeout=PATIENCE_S)
     assert app.session.config.atc.holding == before  # and the command was not carried out
