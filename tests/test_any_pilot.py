@@ -701,12 +701,12 @@ def test_showers_do_not_each_bring_a_new_letter(worlds):
 # What the window or another thread asks of the engine waits for a call being answered. These do not: they change nothing
 # and look at one thing only, or are the engine's own, called while it is already held.
 WAITS = {
-    "chart", "confirm_request", "handle", "on_air", "opening", "reset", "rules_taken", "say_rules", "set_plan", "standing_at",
+    "chart", "confirm_request", "handle", "on_air", "opening", "parked", "reset", "rules_taken", "say_rules", "set_plan", "standing_at",
     "suggestions", "summary", "taxi_map", "tick",
 }  # fmt: skip
 FREE = {
     "active_runways", "closed_runways", "expected_by_atis", "filed_callsign", "given_here", "heard_handoff", "instruction_body",
-    "network", "not_yet_said", "on_runway", "procedures", "real_atis_shown", "real_runways", "requested_runway", "route", "share_plan_runways", "waiting_on",
+    "leaving_from", "network", "not_yet_said", "on_runway", "procedures", "real_atis_shown", "real_runways", "requested_runway", "route", "share_plan_runways", "waiting_on",
 }  # fmt: skip
 
 

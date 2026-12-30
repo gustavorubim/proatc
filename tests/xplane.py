@@ -3,6 +3,7 @@ streamed. `values` is the sim: what a write changes, and what a test changes as 
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,6 +20,8 @@ NAMES = list(DATAREFS.values())
 class XPlane:
     def __init__(self, **values) -> None:
         self.values: dict = {"lat": 51.0, "lon": 0.5, "sim_atis": 1, **values}  # by the keys of DATAREFS
+        self.texts: dict[str, str] = {}  # the datarefs read once, by their own names
+        self.read: list[str] = []  # and which of them were
         self.written: list[tuple[str, object]] = []
         self.refuses = False
         sim, keys = self, list(DATAREFS)
@@ -40,7 +43,15 @@ class XPlane:
                 asked = urlparse(self.path)
                 if asked.path == "/api/capabilities":
                     return self.answer({"api": {"versions": ["v3"]}, "x-plane": {"version": "12.4.4"}})
-                number = NAMES.index(parse_qs(asked.query)["filter[name]"][0])
+                if asked.path.endswith("/value"):
+                    name = list(sim.texts)[int(asked.path.split("/")[-2]) - 1001]
+                    sim.read.append(name)
+                    return self.answer({"data": base64.b64encode(sim.texts[name].encode() + b"\0\0").decode()})
+                name = parse_qs(asked.query)["filter[name]"][0]
+                if name not in NAMES:
+                    number = list(sim.texts).index(name) if name in sim.texts else -1
+                    return self.answer({"data": [{"id": number + 1001, "value_type": "data"}] if number >= 0 else []})
+                number = NAMES.index(name)
                 known = keys[number] in sim.values
                 return self.answer({"data": [{"id": number + 1, "value_type": "float"}] if known else []})
 

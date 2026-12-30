@@ -57,7 +57,7 @@ from .navdata import AirportDB, distance_nm
 from .outside import read_json
 from .procedures import load as load_procedures
 from .radio import current_station, monitored, observe
-from .routemap import RouteMap
+from .routemap import RouteMap, words_not_found
 from .traffic import sim_targets
 from .voice_loop import Session
 from .xpbridge import SimUnavailable, describe, magnetic_variation, same_channel, transmit_radio
@@ -414,18 +414,37 @@ def navdata_view(session: Session) -> dict | None:
 def flight_view(engine: Engine) -> dict:
     """The flight as ATC has it and, until a controller has cleared it, whether it is taken for I F R or V F R."""
     taken = engine.rules_taken()
-    return {**engine.summary(), **({"rules_taken": taken} if taken else {})}
+    note = engine.flight.sid_note
+    return {**engine.summary(), **({"rules_taken": taken} if taken else {}), **({"sid_note": note} if note else {})}
 
 
-def plan_view(engine: Engine) -> dict:
-    """The plan card: the plan as ATC has it, and the names of its briefing and of its charts when there are any to
-    open."""
+def left_out(session: Session) -> list[str]:
+    """The words of a route typed in that nothing in the sim's data has the name of, worked out once for each plan and
+    each airport it is taken to leave from."""
+    engine = session.engine
+    plan = engine.flight.plan
+    if plan is None or plan.source != "manual" or not plan.route:
+        return []
+    with engine.lock:
+        origin = engine.leaving_from()
+        key, words = getattr(session, "_left_out", (None, []))
+        now = (id(plan), origin.ident if origin else None)
+        if key != now:
+            words = words_not_found(engine)
+            session._left_out = (now, words)
+    return words
+
+
+def plan_view(engine: Engine, missing: list[str] | None = None) -> dict:
+    """The plan card: the plan as ATC has it, the words of its route that were not found, and the names of its briefing
+    and of its charts when there are any to open."""
     plan, charts = engine.flight.plan, faacharts.key(engine)
     assert plan is not None, "shown only when there is one"
     return {
         **plan.summary(),
         **({"briefing": plan.briefing["id"]} if plan.briefing else {}),
         **({"charts": charts} if charts else {}),
+        **({"not_found": missing} if missing else {}),
     }
 
 
@@ -501,7 +520,7 @@ def build_state(session: Session, db: AirportDB | None, failed: list | None = No
     if session.joystick:
         state["settings"]["options"] = {**session.options, "joysticks": list(session.joystick.names)}
     if session.ready and session.engine.flight.plan:
-        state["plan"] = _part(failed, "flight plan", lambda: plan_view(session.engine))
+        state["plan"] = _part(failed, "flight plan", lambda: plan_view(session.engine, left_out(session)))
     if not state["status"]["sim"] or db is None:  # none yet: the session became ready a moment ago
         return state
     raw = session.bridge.snapshot()
@@ -1189,7 +1208,7 @@ class AppServer:
         elif name == "rules":
             session.say_rules(str(command.get("rules", "")))
         elif name == "clear_plan":
-            session.engine.set_plan(None)
+            session.set_plan(None)
         elif name == "new_flight":
             session.engine.reset()  # which says so in the app (Session: engine.on_new_flight)
         elif name == "chart":

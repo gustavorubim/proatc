@@ -25,7 +25,12 @@ function shape(type) {
   if (type.flags & ts.TypeFlags.Null) return 'null'
   if (type.flags & ts.TypeFlags.Undefined) return 'missing'
   if (type.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) return 'anything'
-  if (checker.isTupleType(type)) return { tuple: checker.getTypeArguments(type).map(shape) }
+  if (checker.isTupleType(type)) {
+    const least = type.target.minLength
+    const each = checker.getTypeArguments(type)
+    const tuple = each.map((one, index) => shape(index < least ? one : checker.getNonNullableType(one)))
+    return least < each.length ? { tuple, least } : { tuple } // the last ones may be left out
+  }
   if (checker.isArrayType(type)) return { list: shape(checker.getTypeArguments(type)[0]) }
   if (type.flags & ts.TypeFlags.Object) return object(type)
   throw new Error(`protocol.ts uses a type this script does not know: ${checker.typeToString(type)}`)

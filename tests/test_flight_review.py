@@ -169,6 +169,9 @@ def test_an_instruction_the_copilot_never_read_back_is_reported():
     assert kinds(with_copilot(speed, descent, read_back, mode="off")) == []  # the pilot's own radio: not the copilot's
     answered = pilot(10, "124.300", APPROACH, "reduce speed to two one zero")
     assert kinds(with_copilot(speed, answered, descent, read_back)) == []
+    switched = {"t": T0 - 1, "type": "copilot", "copilot": "off"}
+    assert kinds(with_copilot(switched, speed, descent, read_back)) == []  # switched off in the flight
+    assert kinds(with_copilot({**switched, "copilot": "full"}, speed, descent, read_back, mode="off")) == ["no_readback"]
     radar = atc(0, "124.300", APPROACH, "Eastfield Approach, radar contact", unprompted=True)
     traffic = atc(0, "124.300", APPROACH, "traffic, twelve o'clock, two miles, same direction", unprompted=True)
     assert kinds(with_copilot(radar)) == [] and kinds(with_copilot(traffic)) == []

@@ -35,7 +35,7 @@ def wrong(value: Any, shape: Any, at: str = "") -> Iterator[str]:
     elif "list" in shape or "tuple" in shape:
         if not isinstance(value, (list, tuple)):
             yield f"{at}: {value!r:.60} is no list"
-        elif "tuple" in shape and len(value) != len(shape["tuple"]):
+        elif "tuple" in shape and not shape.get("least", len(shape["tuple"])) <= len(value) <= len(shape["tuple"]):
             yield f"{at}: {len(value)} values, not {len(shape['tuple'])}"
         else:
             for index, each in enumerate(value):
@@ -77,7 +77,8 @@ def example(shape: Any, rng: random.Random) -> Any:
     if "list" in shape:
         return [example(shape["list"], rng) for _ in range(rng.randrange(3))]
     if "tuple" in shape:
-        return [example(each, rng) for each in shape["tuple"]]
+        whole = len(shape["tuple"])
+        return [example(each, rng) for each in shape["tuple"][: rng.randint(shape.get("least", whole), whole)]]
     if "record" in shape:
         return {}
     return {

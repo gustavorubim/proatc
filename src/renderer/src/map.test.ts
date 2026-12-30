@@ -27,7 +27,10 @@ import {
   ringStep,
   routeLines,
   routeMarks,
+  type RouteMark,
   routeReadout,
+  limitText,
+  waypointTitle,
   routeWanted,
   sameRunwayEnd,
   savedLayers,
@@ -668,6 +671,48 @@ describe('the flight plan on the traffic map', () => {
     expect(close.length).toBeGreaterThan(5)
     expect(close.every((mark) => mark.named)).toBe(true) // room for all of them
     expect(routeMarks(row, 5, near, middle, near.w / 800, new Set(), 2).filter((mark) => mark.named)).toHaveLength(2)
+  })
+
+  it('writes what is published under the name of a waypoint, where there is room, and not behind the aircraft', () => {
+    const box = centred([0, 0], 60 * M_PER_NM, 2)
+    const unit = box.w / 800
+    const row: RoutePoint[] = [
+      ['PASTT', 51, -1.4, 'sid', { above: 2000 }],
+      ['NEXTT', 51, -1, 'sid', { above: 6700, kt: 250 }],
+      ['PLAIN', 51, -0.6, 'route'],
+      ['CLOSE', 50.8, -1, 'star', { above: 7000, below: 9000 }],
+      ['UNDER', 50.8 - (14 * unit) / M_PER_NM / 60, -1, 'star', { below: 5000 }]
+    ]
+    const marks = routeMarks(row, 1, box, { lat: 51, lon: -1 }, unit)
+    expect(marks.map((mark) => mark.limit)).toEqual([
+      '2,000 or above',
+      '6,700 or above · 250 kt',
+      '',
+      '7,000 to 9,000',
+      '5,000 or below'
+    ])
+    expect(marks.map((mark) => mark.named)).toEqual([true, true, true, true, true])
+    expect(marks.map((mark) => mark.limited)).toEqual([false, true, false, false, true]) // CLOSE's would cover UNDER
+    expect(marks.map(waypointTitle).slice(1, 3)).toEqual([
+      'NEXTT: your next waypoint, published: 6,700 or above · 250 kt',
+      'PLAIN'
+    ])
+    // A city under it gives way to it, and to nothing where it is not written.
+    const below = (drawn: RouteMark[]): boolean => clearOfRoute(drawn, [90 * unit, 12 * unit], [-3, -7], [50, 7], unit)
+    expect(below(marks.slice(1, 2))).toBe(false)
+    expect(below([{ ...marks[1]!, limited: false }])).toBe(true)
+  })
+
+  it('says what is published in few words', () => {
+    expect(limitText(undefined)).toBe('')
+    expect(limitText({ kt: 210 })).toBe('210 kt')
+    expect(limitText({ above: 6000, below: 6000 })).toBe('at 6,000')
+    expect(limitText({ above: 16000, below: 20000, kt: 280 })).toBe('16,000 to FL200 · 280 kt')
+    expect(routeReadout(progress(), '6,700 or above')).toEqual([
+      'Next ALFAX · 12.4 nm',
+      '6,700 or above',
+      '0.8 nm left of track'
+    ])
   })
 
   it('leaves a name to the airport that already writes it, and writes none for a point without one', () => {

@@ -27,6 +27,7 @@ SOFT_SURFACES = frozenset((3, 4, 5, 12, 13, 14))
 # run, so where the wind allows it the airport is taken to be using that runway's direction: its ATIS, every
 # controller and the other traffic on frequency then agree with the plan. Set by the engine with the plan.
 _PLANNED_DEPARTURE: dict[str, str] = {}
+_FILED_DEPARTURE: dict[str, frozenset[str]] = {}  # airport -> the runways the filed departure (SID) leaves from
 _PLANNED_ARRIVAL: dict[str, str] = {}
 # Runway ends no taxiway reaches in the scenery, by airport, as the engine found them in the taxi network: left out of
 # the runways in use, so that the ATIS does not give a runway no controller will.
@@ -57,9 +58,19 @@ def uses_faa_style(ident: str) -> bool:
     return in_us(ident) or len(ident) == 4 and ident[0] == "C"
 
 
-def plan_runways(origin: str | None, departure: str | None, destination: str | None, arrival: str | None) -> None:
-    """The flight plan's runways: its departure runway at the origin, its arrival runway at the destination."""
+def plan_runways(
+    origin: str | None,
+    departure: str | None,
+    destination: str | None,
+    arrival: str | None,
+    leaves_from: frozenset[str] = frozenset(),
+) -> None:
+    """The flight plan's runways: its departure runway at the origin, its arrival runway at the destination. `leaves_from`:
+    the runways the departure (SID) it files leaves from, when that is not all of them."""
     _PLANNED_DEPARTURE.clear()
+    _FILED_DEPARTURE.clear()
+    if origin and leaves_from:
+        _FILED_DEPARTURE[origin.upper()] = leaves_from
     _PLANNED_ARRIVAL.clear()
     if origin and departure:
         _PLANNED_DEPARTURE[origin.upper()] = departure.strip().upper()
@@ -186,8 +197,13 @@ def runways_in_use(airport: Airport, wind_dir_true: float, wind_kt: float) -> li
         best = max(ends, key=lambda end: end[2])
     else:
         best = max(ends, key=lambda end: (round(math.cos(math.radians(wind_dir_true - end[1])), 3), end[2]))
-    parallel = [ident for ident, heading, _ in ends if abs((heading - best[1] + 180) % 360 - 180) < 5]
-    parallel.sort(key=lambda ident: (ident[:2], "LCR".find(ident[-1])))
+    leaves_from = _FILED_DEPARTURE.get(airport.ident, frozenset())
+    if leaves_from and not planned and not any(ident in leaves_from for ident in _parallel(ends, best)):
+        # The departure filed does not leave from there: from a runway it does leave from, where the wind allows one.
+        able = [end for end in ends if end[0] in leaves_from and wind_allows(end[1], wind_dir_true, wind_kt)]
+        best = max(able, key=lambda end: (-wind_on_runway(end[1], wind_dir_true, wind_kt)[0], end[2]), default=best)
+    parallel = _parallel(ends, best)
+    parallel.sort(key=lambda ident: (ident in leaves_from, ident[:2], "LCR".find(ident[-1])))
     # Of parallel runways the first ones land and the last ones depart (split_runways): the plan's departure runway
     # goes last and its arrival runway first, so that the ATIS gives each to the use the plan has for it.
     if departure in parallel:
@@ -195,6 +211,10 @@ def runways_in_use(airport: Airport, wind_dir_true: float, wind_kt: float) -> li
     if arrival in parallel:
         parallel = [arrival] + [ident for ident in parallel if ident != arrival]
     return parallel
+
+
+def _parallel(ends: list[tuple[str, float, float]], best: tuple[str, float, float]) -> list[str]:
+    return [ident for ident, heading, _ in ends if abs((heading - best[1] + 180) % 360 - 180) < 5]
 
 
 def _from_traffic(ident: str, ends: list[tuple[str, float, float]], wind_dir_true: float, wind_kt: float) -> RunwaysInUse | None:

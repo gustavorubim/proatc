@@ -61,6 +61,16 @@ describe('the radio bar', () => {
     expect(draw(heard(state({ suggestions: [offered] })), 'figures')).toContain('title="request FL240"')
   })
 
+  it('has the copilot on a button, and says what it does', () => {
+    const settings = { values: { atc: { copilot_help: 'full' } } }
+    const bar = (copilot: string): string =>
+      draw(heard(state({ settings, status: { sim: true, has_key: true, copilot }, hotkeys: undefined })))
+    expect(bar('off')).toMatch(/aria-pressed="false"[^>]*>Copilot · off</)
+    expect(bar('off')).toContain('tunes hand-offs and checks in')
+    expect(bar('readbacks')).toMatch(/aria-pressed="true"[^>]*>Copilot · reads back</)
+    expect(bar('full')).toContain('Press to switch it off')
+  })
+
   it('has a button that closes the app', () => {
     expect(draw(heard())).toMatch(/<button[^>]*bar-exit[^>]*>/)
   })

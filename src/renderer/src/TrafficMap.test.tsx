@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { MapLines, MapRoute, RouteProgress, TrafficTarget, TrafficView } from '../../shared/protocol'
+import type { MapLines, MapRoute, RoutePoint, RouteProgress, TrafficTarget, TrafficView } from '../../shared/protocol'
 import { TRAFFIC_OFF } from './map'
 import type { KeptTile } from './store'
 import { TrafficMap } from './TrafficMap'
@@ -322,6 +322,19 @@ describe('the flight plan on the traffic map', () => {
     expect(markup).not.toContain('FARWY')
     // The airport writes its own code: the route does not write it a second time.
     expect(markup.match(/>KTST<\/text>/g)).toHaveLength(1)
+  })
+
+  it('writes what the departure or the arrival publishes at a waypoint, and reads it out for the next one', () => {
+    const published = {
+      ...route,
+      points: route.points.map((point): RoutePoint =>
+        point[0] === 'BRAVO' ? [point[0], point[1], point[2], point[3], { above: 6700, kt: 250 }] : point
+      )
+    }
+    const markup = renderToStaticMarkup(<TrafficMap view={planned} route={published} airport="KTST" />)
+    expect(markup).toContain('class="tmap-text tmap-waypoint-limit" x="7" y="7">6,700 or above · 250 kt</text>')
+    expect(markup).toContain('<div>6,700 or above · 250 kt</div>')
+    expect(renderToStaticMarkup(<TrafficMap view={planned} route={route} />)).not.toContain('tmap-waypoint-limit')
   })
 
   it('reads out the next waypoint, its distance and the distance off the track', () => {

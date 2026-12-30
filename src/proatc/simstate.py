@@ -45,6 +45,7 @@ class SimState(TypedDict, total=False):
     tail_number: str | None
     aircraft_type: str | None
     aircraft_file: str | None
+    livery: float | None  # its number among the aircraft's liveries
     callsign: str | None
     fuel_kg: float | None
     fuel_flow_kg_s: float | Slots | None  # one for each engine

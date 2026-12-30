@@ -5,6 +5,7 @@ import { AirportMap } from './AirportMap'
 import logo from './assets/logo.svg'
 import { ControllerRail, ControllerTimeline } from './Controllers'
 import { CallsignForm } from './CallsignForm'
+import { CopilotSwitch } from './CopilotSwitch'
 import { FlightStrip } from './FlightStrip'
 import { RulesChoice } from './RulesChoice'
 import { FolderDialog } from './FolderDialog'
@@ -261,6 +262,11 @@ function PlanCard({ engine, send, onOpen }: CardProps & { onOpen: (tab: PlanTab)
         <RulesChoice engine={engine} send={send} />
         <PlanCycle engine={engine} />
         <PlanWarning engine={engine} />
+        {plan.not_found?.length ? (
+          <div className="plan-warning" role="note">
+            Not found in the sim’s navigation data and left out of the route: {plan.not_found.join(', ')}
+          </div>
+        ) : null}
         {(plan.briefing || plan.charts) && (
           <div className="plan-open">
             {plan.briefing && (
@@ -304,7 +310,7 @@ function PlanCard({ engine, send, onOpen }: CardProps & { onOpen: (tab: PlanTab)
           />
           <input placeholder="Cruise, e.g. FL360" value={cruise} onChange={(e) => setCruise(e.target.value)} />
           <input
-            placeholder="Route, e.g. ALFAX UL9 BRAVO (optional)"
+            placeholder="Route, e.g. WLDKT4.HOTTT J50 PXR (optional)"
             value={route}
             onChange={(e) => setRoute(e.target.value)}
           />
@@ -350,7 +356,7 @@ interface CardProps {
   send: (command: Command) => void
 }
 
-function TunedCard({ engine }: { engine: EngineState | null }) {
+function TunedCard({ engine, send }: CardProps) {
   const radio = engine?.radio
   const station = radio?.station
   return (
@@ -389,17 +395,14 @@ function TunedCard({ engine }: { engine: EngineState | null }) {
           </span>
         </div>
       )}
-      <RadioHelpers engine={engine} />
+      <RadioHelpers engine={engine} send={send} />
     </section>
   )
 }
 
-const COPILOT_LABEL: Record<string, string> = { readbacks: 'reads back', full: 'flies the radio' }
-
 /** Who else is on the radio with the pilot: the aircraft's datalink and the copilot, with what each is doing. */
-function RadioHelpers({ engine }: { engine: EngineState | null }) {
+function RadioHelpers({ engine, send }: CardProps) {
   const datalink = engine?.datalink
-  const copilot = engine?.status.copilot
   const helpers: { key: string; label: string; on: boolean; title: string }[] = []
   if (datalink?.on) {
     helpers.push({
@@ -413,20 +416,10 @@ function RadioHelpers({ engine }: { engine: EngineState | null }) {
           : 'No controller here takes a datalink logon'
     })
   }
-  if (copilot && copilot !== 'off') {
-    helpers.push({
-      key: 'copilot',
-      label: `Copilot · ${COPILOT_LABEL[copilot] ?? copilot}`,
-      on: true,
-      title:
-        copilot === 'full'
-          ? 'The copilot reads back, checks in and follows hand-offs (Settings)'
-          : 'The copilot reads back instructions (Settings)'
-    })
-  }
-  if (!helpers.length) return null
+  if (!engine) return null
   return (
     <div className="helpers">
+      <CopilotSwitch engine={engine} send={send} className="chip chip-switch" />
       {helpers.map((helper) => (
         <span key={helper.key} className={helper.on ? 'chip chip-atis' : 'chip'} title={helper.title}>
           {helper.label}
@@ -537,6 +530,11 @@ function FlightCard({ engine, send, brief }: CardProps & { brief?: boolean }) {
           )}
           {flight.minimum_fuel && <span className="chip chip-alert">MINIMUM FUEL</span>}
           {flight.radio_failure && <span className="chip chip-alert">RADIO FAILURE</span>}
+        </div>
+      )}
+      {flight?.sid_note && (
+        <div className="plan-warning" role="note">
+          {flight.sid_note}
         </div>
       )}
       {(engine?.airspace ?? []).map((space) => (
@@ -984,13 +982,13 @@ export function App() {
       <div className="body">
         {layout === 'strip' ? (
           <aside className="side">
-            <TunedCard engine={engine} />
+            <TunedCard engine={engine} send={send} />
             <CentreCard engine={engine} send={send} />
             <AirportCard engine={engine} send={send} />
           </aside>
         ) : (
           <aside className="side">
-            <TunedCard engine={engine} />
+            <TunedCard engine={engine} send={send} />
             <FlightCard engine={engine} send={send} />
             <PlanCard engine={engine} send={send} onOpen={setPlanOpen} />
             <CentreCard engine={engine} send={send} />

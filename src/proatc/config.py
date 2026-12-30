@@ -118,6 +118,7 @@ class Atc:
     # The copilot on the radio: "off", "readbacks" (reads instructions back for you) or "full"
     # (also tunes hand-off frequencies and checks in with the next controller).
     copilot: str = "off"
+    copilot_help: str = "readbacks"  # what the copilot does once switched on in the window: what it did last
     traffic: bool = True  # traffic calls and runway sequencing against X-Plane's AI aircraft
     chatter: str = "some"  # other aircraft heard on the frequency: "off", "some" or "busy". Sound only.
     # The COM radio you are not transmitting on is heard too when the aircraft's audio panel has it on:
@@ -196,6 +197,7 @@ EDITABLE: dict[str, dict[str, Any]] = {
     "atc": {
         "holding": HOLDING,
         "copilot": COPILOT,
+        "copilot_help": COPILOT[1:],
         "traffic": bool,
         "chatter": CHATTER,
         "second_radio": bool,
@@ -437,7 +439,7 @@ def save_settings(changes: dict) -> None:
 # Settings a released version of the app does not know yet. A version that finds one key it does not know among
 # the remembered changes ignores all of them, and this data folder may be shared with an installed, older app
 # while a newer one is tried from source: these are remembered apart, where the older one does not look.
-NEWER: dict[str, tuple[str, ...]] = {"atc": ("real_traffic", "datalink"), "hotkeys": ("keys",)}
+NEWER: dict[str, tuple[str, ...]] = {"atc": ("real_traffic", "datalink", "copilot_help"), "hotkeys": ("keys",)}
 
 
 def save_overrides(changes: dict) -> None:

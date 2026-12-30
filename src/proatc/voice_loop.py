@@ -26,6 +26,7 @@ import numpy as np
 
 from . import airac, audio_io, flightreview, heard, phrasing, questions, realtraffic, resolver, soundcheck, system_check
 from . import report as problem_report
+from .airframes import Airframes
 from .airspace import open_airspace
 from .airways import open_airways
 from .atis import AtisBook, forget_observed, real_summary
@@ -191,6 +192,8 @@ class Session:
         self.capturing = False
         self.joystick: JoystickButtons | None = None
         self.sim_atis: SimAtis | None = None  # X-Plane's own ATIS, silent while this one plays
+        self.airframes: Airframes | None = None  # the callsign typed for each aircraft and livery
+        self._callsign_lock = threading.RLock()
         # Radio calls on keys and buttons. Everything it is given is looked up when it is needed: most comes later.
         self.hotkeys = Hotkeys(
             act=self._hotkey,
@@ -212,6 +215,7 @@ class Session:
         self.computer: list[dict] = []  # what could be checked about this computer (system_check.py)
         self.navdata: airac.NavData | None = None  # the navigation data the sim loads and its AIRAC cycle (airac.py)
         self._plan_warning: tuple = (None, "")  # the plan last checked against it, and what there was to say
+        self._left_out: tuple = (None, [])  # the plan last looked through for words nothing has the name of, and those words
         self._checking = False  # a sound check is queued or running
         self._answers: queue.Queue = queue.Queue()  # the person's answers to the sound check's questions
         checked = soundcheck.last(PROJECT_DIR / "logs")
@@ -397,6 +401,8 @@ class Session:
 
         self.bridge = XPBridge(config.sim.host, config.sim.port)
         self.bridge.callsign = str(load_settings().get("callsign") or "")
+        self.airframes = Airframes(self.bridge, PROJECT_DIR / "data" / "callsigns.json", self._aircraft_changed)
+        self.airframes.start()
         self.bridge.power = RadioPower(PROJECT_DIR / "data" / "radio-power.json")
         self.bridge.power.enabled = config.atc.radio_power
         self.bridge.start()
@@ -590,6 +596,8 @@ class Session:
         """Do what a hotkey is mapped to, as its button in the window would."""
         if isinstance(what, str):  # "tune", with the frequency
             self.tune(what)
+        elif action == "copilot":
+            self.switch_copilot()
         elif what is None:
             self.ask(action)
         else:
@@ -664,6 +672,11 @@ class Session:
     def apply_settings(self, changes: dict) -> None:
         """Change settings from the app: checked, remembered, and applied now where that is possible."""
         cleaned = validate(changes)
+        copilot = cleaned.get("atc", {}).get("copilot")
+        if copilot:
+            helps = [mode for mode in (copilot, self.config.atc.copilot) if mode != "off"]
+            if helps:
+                cleaned["atc"]["copilot_help"] = helps[0]  # switched off, it is remembered for when it is switched on
         _apply(self.config, cleaned)
         save_overrides(cleaned)
         if "hotkeys" in cleaned:
@@ -690,6 +703,9 @@ class Session:
         if "joystick" in ptt or "joystick_button" in ptt:
             assert self.joystick is not None, "made before the session is ready"
             self.joystick.bind(self.config.ptt.joystick, self.config.ptt.joystick_button)
+        if "copilot" in atc:
+            self.log.note("copilot", copilot=atc["copilot"])
+            self.jobs.put(("after", None, None))  # it may have something to do at once: a readback is being waited for
         if "holding" in atc:
             self.engine.holding = atc["holding"]
         if "radio_power" in atc:
@@ -707,6 +723,13 @@ class Session:
             self.watch_runways()
         if "datalink" in atc:
             self.use_datalink(atc["datalink"])
+
+    def switch_copilot(self) -> None:
+        """The copilot off, or on again with as much help as it gave last (Settings has how much)."""
+        atc = self.config.atc
+        self.apply_settings({"atc": {"copilot": atc.copilot_help if atc.copilot == "off" else "off"}})
+        doing = {"off": "off", "readbacks": "on: it reads instructions back", "full": "on: it reads back, tunes and checks in"}
+        self.emit({"type": "info", "text": f"Copilot {doing[atc.copilot]}."})
 
     def _device_told(self, kind: str, text: str) -> None:
         self.emit({"type": kind, "text": text})
@@ -804,17 +827,48 @@ class Session:
         return (callsign,) if callsign else ()
 
     def set_callsign(self, callsign: str) -> None:
-        """Fly under this callsign from now on, in this flight and the next ones, with a plan or without. Empty: the
-        plan's, or the aircraft's registration."""
-        self.bridge.callsign = callsign
-        save_settings({"callsign": callsign})
+        """Fly under this callsign from now on, in this flight and the next ones of this aircraft and livery, with a plan
+        or without. Empty: the plan's, or the aircraft's registration."""
+        with self._callsign_lock:
+            kept = self.airframes is not None and self.airframes.remember(callsign)
+            self._use_callsign(callsign, kept)
 
-    def set_plan(self, plan: FlightPlan) -> None:
-        """A plan given in the app. Its callsign, when it has one, takes the place of one typed before: the last one
-        given counts."""
+    def _use_callsign(self, callsign: str, kept: bool) -> None:
+        self.bridge.callsign = callsign
+        # One not kept for any aircraft yet is for the first one seen.
+        save_settings({"callsign": callsign, "callsign_kept": bool(callsign and kept)})
+
+    def _aircraft_changed(self, callsign: str) -> None:
+        """Another aircraft or livery was loaded, and this was typed for it before, or nothing was."""
+        with self._callsign_lock:
+            settings = load_settings()
+            waiting = str(settings.get("callsign") or "")
+            if waiting and not settings.get("callsign_kept"):
+                self.set_callsign(waiting)  # typed before an aircraft was there, or in a version that kept only one
+                return
+            if self._plan_names_itself():
+                callsign = ""
+            if callsign == self.bridge.callsign:
+                return
+            self._use_callsign(callsign, True)
+        if callsign:
+            # Without the callsign itself: a journal is made anonymous by the callsigns flown under, and it may be changed now.
+            self.emit({"type": "info", "text": "The callsign last used with this aircraft is back. The Flight card shows it."})
+
+    def _plan_names_itself(self) -> bool:
+        plan = self.engine.flight.plan if getattr(self, "engine", None) else None  # allowed(own attribute): none before load()
+        return bool(plan and filed_callsign(plan.callsign))
+
+    def set_plan(self, plan: FlightPlan | None) -> None:
+        """A plan given in the app, or None once it is cleared. Its callsign, when it has one, is the one flown under, until
+        another is typed: the last one given counts. The one typed for the aircraft comes back after it."""
         self.engine.set_plan(plan)
-        if filed_callsign(plan.callsign) and getattr(self.bridge, "callsign", ""):
-            self.set_callsign("")
+        with self._callsign_lock:
+            if self._plan_names_itself():
+                if self.bridge.callsign:
+                    self._use_callsign("", True)
+            elif self.airframes is not None and self.airframes.callsign() and not self.bridge.callsign:
+                self._use_callsign(self.airframes.callsign(), True)
 
     def say_rules(self, rules: str) -> None:
         """V F R or I F R, chosen in the app. Kept in the journal: a replay is given it at the same moment."""
@@ -1364,6 +1418,8 @@ class Session:
         self.builtin.close()
         if self.sim_atis is not None:  # ready or not: it is switched as soon as the sim is there
             self.sim_atis.close()
+        if self.airframes is not None:
+            self.airframes.close()
         if not self.ready:
             return
         self.broadcaster.stop()

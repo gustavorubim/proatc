@@ -9,7 +9,7 @@ export type Shape =
   | { is: string | number | boolean }
   | { any: Shape[] }
   | { list: Shape }
-  | { tuple: Shape[] }
+  | { tuple: Shape[]; least?: number }
   | { record: Shape }
   | { fields: Record<string, Shape> }
 
@@ -44,7 +44,11 @@ export function example(shape: Shape, random: Random, whole = false): unknown {
   }
   if ('list' in shape)
     return Array.from({ length: whole ? 2 : Math.floor(random() * 3) }, () => example(shape.list, random, whole))
-  if ('tuple' in shape) return shape.tuple.map((each) => example(each, random, whole))
+  if ('tuple' in shape) {
+    const least = shape.least ?? shape.tuple.length // the ones after it may be left out
+    const length = whole ? shape.tuple.length : least + Math.floor(random() * (shape.tuple.length - least + 1))
+    return shape.tuple.slice(0, length).map((each) => example(each, random, whole))
+  }
   if ('record' in shape) return whole ? { EGXX: example(shape.record, random, whole) } : {}
   return Object.fromEntries(
     Object.entries(shape.fields)

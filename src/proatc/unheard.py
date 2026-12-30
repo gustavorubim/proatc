@@ -24,7 +24,7 @@ DECIDED = (
     "left_sector", "sector_ahead", "told_departure", "told_vacate", "told_leaving", "direct_to", "next_frequency",
     "next_contact", "handoffs", "heading_assigned", "qnh_told", "shortcut_decided", "awaiting_landing", "cleared_behind", "going_around",
     "touch_and_go", "low_approach", "go_arounds", "waiting_takeoff", "backtrack", "backtracking", "crossings",
-    "crossing_given", "crossing_refused", "taxi_goal", "taxi_route", "sid", "sid_path", "sid_fixes", "sid_constraints",
+    "crossing_given", "crossing_refused", "taxi_goal", "taxi_route", "sid", "sid_note", "sid_path", "sid_fixes", "sid_constraints",
     "clearance_runway", "squawk", "squawk_asked", "last_said", "last_instruction", "pending", "pending_key", "pending_khz",
     "pending_at", "reminded", "unsaid", "level_from_ft", "bust_called_for", "extended",
     "release_ends",

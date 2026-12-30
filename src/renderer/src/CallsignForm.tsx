@@ -1,5 +1,5 @@
-// What the controllers call the flight, typed by the pilot. With none typed it is the flight plan's callsign, and with
-// no plan the registration in the aircraft's file.
+// What the controllers call the flight, typed by the pilot, and kept for the aircraft and its livery. With none typed it is
+// the flight plan's callsign, and with no plan the registration in the aircraft's file.
 
 import { type SubmitEvent, useState } from 'react'
 import type { Command, EngineState } from '../../shared/protocol'
@@ -31,6 +31,9 @@ export function CallsignForm({ engine, send, onClose }: CallsignFormProps) {
         value={callsign}
         onChange={(event) => setCallsign(event.target.value)}
       />
+      <div className="muted">
+        Kept for this aircraft and livery. A flight plan with a callsign of its own goes first.
+      </div>
       <div className="row">
         {set ? (
           <button type="button" className="link" onClick={() => give('')}>

@@ -44,6 +44,8 @@ noise = 0.012
 holding = "never"
 # The copilot on the radio: "off", "readbacks", or "full" (also tunes hand-offs and checks in).
 copilot = "off"
+# With "off" above: how much help the copilot button in the window switches on, "readbacks" or "full".
+copilot_help = "readbacks"
 # Traffic calls and runway sequencing against X-Plane's AI aircraft.
 traffic = true
 # Other aircraft heard on the frequency: "off", "some" or "busy". Sound only; they are not in the sim.
