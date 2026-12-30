@@ -4,6 +4,7 @@ import {
   askFor,
   filled,
   initialStore,
+  MAX_CHATTER,
   MAX_LINES,
   MAX_MAP_TILES,
   reduce,
@@ -163,10 +164,37 @@ describe('store', () => {
     ])
     expect(store.log.map((line) => [line.kind, line.who])).toEqual([
       ['atc', 'Heathrow Tower'],
-      ['chatter', 'Heathrow Tower'],
-      ['chatter', 'Shamrock four five']
+      ['chatter', 'Heathrow Tower']
     ])
+    expect(store.log[1]?.reply).toEqual({ who: 'Shamrock four five', text: 'Line up and wait, Shamrock four five' })
     expect(store.lastInstruction?.text).toBe('Speedbird 12, cleared to land')
+  })
+
+  it('says who made a call that nobody answers', () => {
+    // It was written as said by the station, with an empty line from the aircraft under it.
+    const said = 'Truckee traffic, November one two three, left base runway two niner, Truckee'
+    const { log } = feed([
+      { type: 'chatter', station: 'Truckee Traffic', callsign: 'November one two three', said, answered: '' }
+    ])
+    expect(log).toHaveLength(1)
+    expect(log[0]).toMatchObject({ who: 'November one two three', text: said, reply: undefined })
+  })
+
+  it("keeps the pilot's own conversation, however busy the frequency", () => {
+    const own: EngineMessage = { type: 'atc', station: 'Heathrow Tower', text: 'Cleared to land', unprompted: false }
+    const other = {
+      type: 'chatter',
+      station: 'Heathrow Tower',
+      callsign: 'Shamrock',
+      said: 'Go',
+      answered: ''
+    } as const
+    const busy = Array.from({ length: MAX_LINES * 2 }, (_, index): EngineMessage => ({ ...other, said: `Go ${index}` }))
+    const store = feed([own, ...busy, own])
+    expect(store.log.filter((line) => line.kind === 'atc')).toHaveLength(2)
+    expect(store.log.filter((line) => line.kind === 'chatter')).toHaveLength(MAX_CHATTER)
+    expect(store.log.at(-2)?.text).toBe(`Go ${MAX_LINES * 2 - 1}`) // the last ones, in order
+    expect(store.log.at(-1)?.kind).toBe('atc')
   })
 
   it('opens and closes the debrief, and asks another device for its pairing code', () => {

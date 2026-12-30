@@ -210,7 +210,9 @@ Some things no test can hear: two radios sounding at once on a given sound card,
 | 1 | A controller's sentence on the first radio | Did you hear it? |
 | 2 | A weather recording on the second radio (`SecondRadio.broadcast`, on its own `Player(alongside=True)` stream) and the controller over it | Did you hear both at once? |
 | 3… | The controller in each voice engine that loads (Kokoro; Phonon if installed) | Was it clear, without breaks? |
-| last | Two seconds from the microphone, with the level shown | Did you speak while it recorded? |
+| last | Four seconds from the microphone, once the person clicks Record, with the level shown; as often as they like | Did you speak while it recorded? |
+
+While it runs, the talk key makes no call and leaves the microphone alone.
 
 Next to each answer it records what the machine can measure without ears: that each output stream opened, how many frames were handed to the sound card, the underruns PortAudio reported (the underflow flag `OutputStream.write` returns; `sd.get_status()` after a whole sentence), the output and input device names, the time from the reply being known to the first sound, how many times faster than real time the speech was made, and whether a piece of speech arrived after the sound before it had run out. A step is a problem when the machine saw a failure or a gap, or the person said no.
 

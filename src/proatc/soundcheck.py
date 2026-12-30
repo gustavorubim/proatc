@@ -6,6 +6,9 @@ person a yes/no question after each. Next to every answer it records what can be
 ears: whether each output stream opened, how much sound was handed to the sound card, the underruns
 PortAudio reported, the device's name, and whether speech was made faster than it is spoken.
 
+The microphone is recorded only once the person says so, and again as often as they like: it used to start the
+moment the question before it was answered, and was over before its "say a few words" had been read.
+
 The result goes into the journal as a `sound_check` note and into `logs/sound-check.json`, which a
 problem report includes. The check never starts by itself, and it is refused while it would talk over
 a flight: it runs with the sim not connected, or with the aircraft parked on the ground.
@@ -21,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, Protocol
 
 import numpy as np
 
@@ -44,15 +47,28 @@ ATIS_TEXT = (
     "Testfield information Alpha, one two zero zero zulu. Wind two seven zero degrees one zero knots, "
     "visibility one zero kilometres, Q N H one zero one three. Advise you have information Alpha."
 )
-MIC_SECONDS = 2.0
+MIC_SECONDS = 4.0
 MIC_HEARD = 0.01  # the peak below which the radio loop, too, calls the microphone silent
 PARKED_MS = 0.5  # ground speed in metres a second (about one knot) under which the aircraft is parked
 LATE_S = 0.05  # a piece of speech this much later than the sound before it ran out is heard as a break
 RESULT_FILE = "sound-check.json"
 ANSWER_WAIT_S = 300  # a question nobody answers for five minutes ends the check
 
-Ask = Callable[[int, int, str, str, str], "bool | None"]  # (step, total, title, measured, question) -> answer
-Tell = Callable[[int, int, str, str], None]  # (step, total, title, what is happening)
+RECORD: Literal["record"] = "record"  # what the person answers to have the microphone recorded, first or again
+Answer = bool | Literal["record"] | None  # yes, no, record; None stops the check
+
+
+class Ask(Protocol):
+    """Puts something to the person and waits. With no question, only RECORD and None answer it; `again` lets
+    RECORD answer a question too."""
+
+    def __call__(self, step: int, total: int, title: str, shown: str, question: str, again: bool = False, /) -> Answer: ...
+
+
+class Tell(Protocol):
+    """Says what is happening. `seconds`: the microphone is recording, for that long from now."""
+
+    def __call__(self, step: int, total: int, title: str, text: str, seconds: float = 0.0, /) -> None: ...
 
 
 def refusal(connected: bool, state: SimState, busy: bool, running: bool = False) -> str | None:
@@ -193,10 +209,12 @@ def both_radios(kit: Kit) -> dict:
     return {"first": first, "second": {"sound_s": round(len(atis) / rate, 2), **meter_text(second)}}
 
 
-def microphone(kit: Kit) -> dict:
-    """Record a couple of seconds and say how loud it was."""
+def microphone(kit: Kit, recording: Callable[[], None]) -> dict:
+    """Record a few seconds and say how loud it was. `recording` is called once the microphone is open: some take a
+    second to start, and what is said before that is lost."""
     try:
         kit.recorder.start()
+        recording()
         kit.sleep(MIC_SECONDS)
         audio = np.asarray(kit.recorder.stop(), dtype=np.float32)
     except Exception as error:
@@ -313,7 +331,8 @@ def run(kit: Kit, ask: Ask, tell: Tell) -> dict:
     total = 3 + len(engines)
     steps: list[dict] = []
 
-    def record(step_id: str, title: str, question: str, measured: dict, shown: str, answer: bool | None, name: str = "") -> bool:
+    def record(step_id: str, title: str, question: str, measured: dict, shown: str, answer: Answer, name: str = "") -> bool:
+        assert answer != RECORD, "only the microphone can be recorded"
         steps.append({"id": step_id, "title": title, "question": question, "answer": answer, "measured": measured,
                       "shown": shown, "problems": problems(step_id, measured, answer, name)})  # fmt: skip
         return answer is not None or not question
@@ -348,11 +367,17 @@ def run(kit: Kit, ask: Ask, tell: Tell) -> dict:
             return result(steps, total)
 
     title = "The microphone"
-    tell(total, total, title, f"Say a few words now: recording for {MIC_SECONDS:.0f} seconds…")
-    measured = microphone(kit)
+    if ask(total, total, title, f"Click Record, then say a few words. It records for {MIC_SECONDS:.0f} seconds.", "") != RECORD:
+        return result(steps, total)
     question = "Did you say something while it was recording?"
-    shown = microphone_text(measured)
-    record("microphone", title, question, measured, shown, ask(total, total, title, shown, question))
+    while True:
+        tell(total, total, title, "Opening the microphone…")
+        measured = microphone(kit, lambda: tell(total, total, title, "Recording: say a few words now.", MIC_SECONDS))
+        shown = microphone_text(measured)
+        answer = ask(total, total, title, shown, question, True)
+        if answer != RECORD:
+            break
+    record("microphone", title, question, measured, shown, answer)
     return result(steps, total)
 
 
@@ -432,18 +457,23 @@ def run_in_terminal(config: Config, state: SimState, ask_person: Callable = inpu
     second = SecondRadio(None, None, tts, Player(config.audio.output_device, alongside=True), None, config, engine=None)  # type: ignore[arg-type]  # only its player is used
     kit = Kit(tts, player, second, Recorder(config.audio.input_device), config, lambda: load_engines(tts, config.tts))
 
-    def tell(step: int, total: int, title: str, text: str) -> None:
+    def tell(step: int, total: int, title: str, text: str, seconds: float = 0.0, /) -> None:
         print(f"\n[{step}/{total}] {title}: {text}" if total else text, flush=True)
 
-    def ask(step: int, total: int, title: str, shown: str, question: str) -> bool | None:
-        print(f"  {shown}")
-        while True:
-            try:
-                said = ask_person(f"  {question} [y/n] ").strip().lower()
-            except EOFError:
-                return None
-            if said[:1] in ("y", "n"):
-                return said[:1] == "y"
+    def ask(step: int, total: int, title: str, shown: str, question: str, again: bool = False, /) -> Answer:
+        try:
+            if not question:
+                ask_person(f"\n[{step}/{total}] {title}: press Enter, then say a few words for {MIC_SECONDS:.0f} seconds. ")
+                return RECORD
+            print(f"  {shown}")
+            while True:
+                said = ask_person(f"  {question} [y/n{'/r to record again' if again else ''}] ").strip().lower()
+                if said[:1] in ("y", "n"):
+                    return said[:1] == "y"
+                if again and said[:1] == "r":
+                    return RECORD
+        except EOFError:
+            return None
 
     outcome = run(kit, ask, tell)
     log = FlightLog()

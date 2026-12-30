@@ -35,7 +35,7 @@ With an NVIDIA graphics card, speech recognition runs on it and takes about 0.3 
 
 ### Check that it works
 
-1. With X-Plane closed, or the aircraft parked on the ground, open Settings and click **Sound check**. It plays a controller, then two radios at once, then each voice, then records two seconds from the microphone, and asks after each step whether you heard it. The verdict is shown in the window and kept.
+1. With X-Plane closed, or the aircraft parked on the ground, open Settings and click **Sound check**. It plays a controller, then two radios at once, then each voice, and asks after each whether you heard it. Last comes the microphone: click **Record**, say a few words while it counts down four seconds, and record again if it did not hear you. The verdict is shown in the window and kept.
 2. Under **This computer** at the bottom of Settings, every line should have a tick.
 3. Something wrong? Click **Report a problem** in the header. It writes one file and opens its folder; attach it to an [issue](https://github.com/gustavorubim/proatc/issues/new).
 

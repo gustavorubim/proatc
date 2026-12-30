@@ -1,12 +1,15 @@
+import { useEffect, useState } from 'react'
 import type {
   Command,
   ComputerCheck,
   Datalink,
   EngineState,
   HotkeyAction,
+  SoundCheckAnswer,
   SoundCheckEvent
 } from '../../shared/protocol'
 import { type Numbers, NUMBERS, rememberNumbers, useNumbers } from './figures'
+import { rememberOthersShown, useOthersShown } from './otherAircraft'
 import { HotkeySettings } from './HotkeySettings'
 import { LanguageModel } from './LanguageModel'
 import { type Layout, LAYOUTS } from './layout'
@@ -84,14 +87,33 @@ function ComputerChecklist({ checks }: { checks: ComputerCheck[] }) {
   )
 }
 
+/** The seconds left of a recording, counted from when the engine said that the microphone is open. */
+function Recording({ seconds }: { seconds: number }) {
+  const [left, setLeft] = useState(seconds)
+  useEffect(() => {
+    const ends = Date.now() + seconds * 1000
+    const timer = setInterval(() => setLeft(Math.max(0, Math.ceil((ends - Date.now()) / 1000))), 100)
+    return () => clearInterval(timer)
+  }, [seconds])
+  return (
+    <div className="recording" aria-hidden="true">
+      <span className="recording-dot" />
+      <span className="mono">{left} s</span>
+      <span className="recording-bar">
+        <span style={{ animationDuration: `${seconds}s` }} />
+      </span>
+    </div>
+  )
+}
+
 /** The sound check as it goes: what is playing, the question to answer, and at the end the verdict. */
-function SoundCheckPanel({
+export function SoundCheckPanel({
   check,
   onAnswer,
   onClose
 }: {
   check: SoundCheckEvent
-  onAnswer: (heard: boolean | null) => void
+  onAnswer: (heard: SoundCheckAnswer) => void
   onClose: () => void
 }) {
   if (check.state === 'refused' || check.state === 'done') {
@@ -126,13 +148,20 @@ function SoundCheckPanel({
         {check.title}
       </div>
       <p>{check.text}</p>
+      {check.state === 'running' && Boolean(check.seconds) && <Recording seconds={check.seconds ?? 0} />}
       {check.question && <div className="setting-label">{check.question}</div>}
       <div className="row">
         <button className="ghost" onClick={() => onAnswer(null)}>
           Stop
         </button>
+        {check.state === 'record' && (
+          <button className="primary" onClick={() => onAnswer('record')}>
+            Record
+          </button>
+        )}
         {check.question && (
           <>
+            {check.again && <button onClick={() => onAnswer('record')}>Record again</button>}
             <button onClick={() => onAnswer(false)}>No</button>
             <button className="primary" onClick={() => onAnswer(true)}>
               Yes
@@ -296,7 +325,7 @@ export function SettingsDialog({
   /** False in a browser on another device, where the key and the model cannot be changed. */
   inApp: boolean
   soundCheck: SoundCheckEvent | null
-  onAnswer: (heard: boolean | null) => void
+  onAnswer: (heard: SoundCheckAnswer) => void
   onCloseCheck: () => void
   onNews: () => void
   /** How the window is arranged: kept on this device, not by the engine. */
@@ -309,7 +338,8 @@ export function SettingsDialog({
     send({ cmd: 'settings', changes: { [section]: { [key]: value } } })
   const cost = engine.cost
   const numbers = useNumbers()
-  const checking = soundCheck?.state === 'running' || soundCheck?.state === 'question'
+  const othersShown = useOthersShown()
+  const checking = soundCheck !== null && ['running', 'question', 'record'].includes(soundCheck.state)
 
   return (
     <div className="scrim" onClick={onClose}>
@@ -488,6 +518,18 @@ export function SettingsDialog({
                 <option value="some">Some</option>
                 <option value="busy">Busy</option>
               </select>
+            </Row>
+          )}
+          {values.atc.chatter !== 'off' && (
+            <Row
+              label="Other aircraft in the radio log"
+              hint={
+                othersShown
+                  ? 'What they say is written in the log too, smaller and fainter than your own calls'
+                  : 'They are heard, and not written: the log holds only your own conversation'
+              }
+            >
+              <Toggle on={othersShown} onChange={rememberOthersShown} />
             </Row>
           )}
 

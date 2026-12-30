@@ -6,7 +6,7 @@ another program or a web page on this machine cannot key the microphone or chang
 Engine -> app: every event from events.py, plus a "state" message about once a second.
 App -> engine: {"cmd": "ptt", "down": bool}, {"cmd": "say", "text": str},
                {"cmd": "click", "text": str, "intent": {...}}, {"cmd": "set_key", "key": str},
-               {"cmd": "sound_check"}, {"cmd": "sound_check_answer", "heard": bool | None}, {"cmd": "report", "hide": bool},
+               {"cmd": "sound_check"}, {"cmd": "sound_check_answer", "heard": bool | "record" | None}, {"cmd": "report", "hide": bool},
                {"cmd": "xplane_folder", "path": str}
 
 The view for other devices (a phone or tablet on the same network) is a second listener, off
@@ -41,7 +41,7 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 from websockets.sync.server import serve
 
-from . import airac, faacharts, leaving
+from . import airac, faacharts, leaving, soundcheck
 from . import phraseology as say
 from .airspace import CONTROLLED
 from .atis import decoded, pressure_shown, runways_in_use, uses_faa_style
@@ -1185,7 +1185,8 @@ class AppServer:
             session.lead_aircraft(command["aircraft"], command.get("on") is True)
         elif name == "sound_check_answer":
             heard = command.get("heard")
-            session.answer_sound_check(heard if isinstance(heard, bool) else None)
+            known = isinstance(heard, bool) or heard == soundcheck.RECORD
+            session.answer_sound_check(heard if known else None)
         elif name == "simbrief":
             user = str(command.get("user", "")).strip()
             plan = fetch_simbrief(user)

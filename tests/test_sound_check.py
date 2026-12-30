@@ -115,11 +115,13 @@ def kit_on(card, monkeypatch, engines=None, voice=None):
 
 
 def answering(*answers):
-    """A person who answers the questions in turn, and the questions they were asked."""
+    """A person who answers the questions in turn, and is ready to speak when asked; and the questions they were asked."""
     asked: list[tuple[int, int, str, str]] = []
     queue = list(answers)
 
-    def ask(step, total, title, shown, question):
+    def ask(step, total, title, shown, question, again=False):
+        if not question:
+            return soundcheck.RECORD
         asked.append((step, total, shown, question))
         return queue.pop(0) if queue else True
 
@@ -130,7 +132,7 @@ def test_every_step_asks_the_person_and_records_what_the_sound_card_did(monkeypa
     card = FakeCard()
     ask, asked = answering()
     told: list[str] = []
-    outcome = soundcheck.run(kit_on(card, monkeypatch), ask, lambda step, total, title, text: told.append(title))
+    outcome = soundcheck.run(kit_on(card, monkeypatch), ask, lambda step, total, title, *text: told.append(title))
 
     assert [step["id"] for step in outcome["steps"]] == ["first_radio", "both_radios", "voice", "voice", "microphone"]
     assert [step for step, *_ in asked] == [1, 2, 3, 4, 5] and all(total == 5 for _, total, *_ in asked)
@@ -143,7 +145,9 @@ def test_every_step_asks_the_person_and_records_what_the_sound_card_did(monkeypa
     phonon = outcome["steps"][3]["measured"]
     assert phonon["engine"] == "phonon" and phonon["opened"] == 1 and phonon["frames"] > 0 and phonon["breaks"] == 0
     microphone = outcome["steps"][4]["measured"]
-    assert microphone["heard"] and microphone["seconds"] == 2.0 and microphone["device"] == "Headset microphone"
+    assert (
+        microphone["heard"] and microphone["seconds"] == soundcheck.MIC_SECONDS and microphone["device"] == "Headset microphone"
+    )
     assert "It heard you" in asked[4][2] and "Desk speakers" in asked[0][2]
 
 
@@ -217,6 +221,43 @@ def test_a_silent_or_missing_microphone_is_a_problem(monkeypatch):
     assert "could not be opened" in outcome["verdict"] and "no input device" in outcome["steps"][-1]["shown"]
 
 
+def test_the_microphone_is_recorded_when_the_person_is_ready_and_again_when_they_ask(monkeypatch):
+    """Before: it was recorded the moment the question before it was answered, for two seconds, and only once."""
+    card = FakeCard(mic_level=0.0)
+    kit = kit_on(card, monkeypatch, engines=[])
+    happened: list[str] = []
+    start = kit.recorder.start
+    kit.recorder.start = lambda: (happened.append("open"), start())
+
+    def ask(step, total, title, shown, question, again=False):
+        if step < total:
+            return True
+        happened.append(question or "ready?")
+        if not question:
+            assert "Click Record" in shown
+            return soundcheck.RECORD
+        assert again
+        if "nothing" in shown:
+            card.mic_level = 0.2  # the wrong microphone was muted
+            return soundcheck.RECORD
+        return True
+
+    def tell(step, total, title, text, seconds=0.0):
+        if seconds:
+            assert seconds == soundcheck.MIC_SECONDS >= 4
+            happened.append("recording")
+
+    outcome = soundcheck.run(kit, ask, tell)
+    question = outcome["steps"][-1]["question"]
+    assert happened == ["ready?", "open", "recording", question, "open", "recording", question]
+    assert outcome["finished"] and outcome["verdict"].startswith("Sound check passed") and len(outcome["steps"]) == 3
+
+    # Not ready, and the check stopped: nothing was recorded, and nothing is said about the microphone.
+    happened.clear()
+    outcome = soundcheck.run(kit, lambda step, total, title, shown, question, again=False: True if question else None, tell)
+    assert happened == [] and outcome["verdict"] == "Sound check stopped after 2 of 3 steps."
+
+
 def test_a_sound_card_that_fails_is_reported_not_raised(monkeypatch):
     class Broken(FakeCard):
         def play(self, samples, rate, device=None):
@@ -274,6 +315,79 @@ def test_the_session_refuses_the_check_during_a_flight_and_queues_it_when_parked
     assert "already running" in events[-1]["text"] and session.jobs.empty()
 
 
+def answers_to(session, events, answers):
+    """A person at the window: answers each state of the sound check that waits for them. Returns the states shown."""
+    shown: list[str] = []
+
+    def emit(event):
+        events.append(event)
+        if event["type"] == "sound_check":
+            shown.append(event["state"])
+            if event["state"] in answers:
+                session.answer_sound_check(answers[event["state"]])
+
+    session.emit = emit
+    return shown
+
+
+def test_only_an_answer_to_what_is_asked_counts(tmp_path, monkeypatch):
+    session, events = parked_session(tmp_path, {**taxiing(*APRON), "com1_khz": 121700})
+    session._checking = True
+
+    def put(*answers):
+        def emit(event):
+            events.append(event)
+            for answer in answers:
+                session.answer_sound_check(answer)
+
+        session.emit = emit
+
+    session.answer_sound_check(True)  # a second click on the last answer, before the next thing was asked
+    put(soundcheck.RECORD, False)
+    assert session._ask(1, 3, "t", "s", "Heard?") is False and events[-1]["again"] is False  # nothing to record here
+    put(True, soundcheck.RECORD)
+    assert session._ask(3, 3, "t", "s", "") == soundcheck.RECORD and events[-1]["state"] == "record"  # yes to no question
+    put(soundcheck.RECORD)
+    assert session._ask(3, 3, "t", "s", "Heard?", True) == soundcheck.RECORD and events[-1]["again"] is True
+
+    put()
+    session.answer_sound_check(None)  # Stop, clicked while something played: it is not forgotten
+    count = len(events)
+    assert session._ask(1, 3, "t", "s", "Heard?") is None and len(events) == count
+    monkeypatch.setattr(soundcheck, "ANSWER_WAIT_S", 0.05)
+    assert session._ask(1, 3, "t", "s", "Heard?") is None  # nobody there
+
+
+def test_the_talk_key_leaves_the_microphone_to_the_sound_check(tmp_path):
+    """Before: held during the recording it restarted it, and what was said went to a controller afterwards."""
+    session, events = parked_session(tmp_path, {**taxiing(*APRON), "com1_khz": 121700})
+    used: list[str] = []
+
+    class Microphone:
+        def start(self):
+            used.append("start")
+
+        def stop(self):
+            used.append("stop")
+            return np.zeros(0, dtype=np.float32)
+
+    session.recorder, session.ptt = Microphone(), None
+    session._checking = True
+    session._key_down()
+    assert "sound check is running" in events[-1]["text"] and not session.busy.is_set()
+    session._key_up()
+    assert used == [] and session.jobs.empty() and not [event for event in events if event["type"] == "tx"]
+
+    session._key_down()  # held while the check ends: letting go sends nothing either
+    session._checking = False
+    session._key_up()
+    assert used == [] and session.jobs.empty() and not [event for event in events if event["type"] == "tx"]
+
+    session._key_down()  # and the next press is a call, as ever
+    session._key_up()
+    assert used == ["start", "stop"] and session.jobs.get_nowait()[0] == "voice"
+
+
 def test_the_outcome_is_written_to_the_journal_and_kept_for_the_report(tmp_path, monkeypatch):
     monkeypatch.setattr(config_module, "PROJECT_DIR", tmp_path)
     monkeypatch.setattr("proatc.voice_loop.PROJECT_DIR", tmp_path)
@@ -285,12 +399,12 @@ def test_the_outcome_is_written_to_the_journal_and_kept_for_the_report(tmp_path,
     session.log.keep_journal(tmp_path / "logs" / "journal")
     monkeypatch.setattr(soundcheck, "load_engines", lambda current, settings: [])
     monkeypatch.setattr(soundcheck, "MIC_SECONDS", 0.2)
+    shown = answers_to(session, events, {"question": True, "record": soundcheck.RECORD})
     session.start_sound_check()
-    for _ in range(3):
-        session.answer_sound_check(True)  # the person answers ahead: the questions take them in turn
     session._sound_check()
 
-    assert [event["state"] for event in events if event["type"] == "sound_check"].count("question") == 3
+    assert shown.count("question") == 3 and shown.count("record") == 1
+    assert [event["seconds"] for event in events if event.get("seconds")] == [0.2]
     done = events[-1]
     assert done["state"] == "done" and done["verdict"].startswith("Sound check passed") and len(done["steps"]) == 3
     written = [json.loads(line) for line in session.log.journal.read_text(encoding="utf-8").splitlines()]
@@ -317,7 +431,6 @@ def test_the_outcome_is_written_to_the_journal_and_kept_for_the_report(tmp_path,
     session.bridge.state["groundspeed_ms"] = 0.0
     session.start_sound_check()
     session.bridge = TaxiAway(session.bridge.state)
-    session.answer_sound_check(True)
     session._sound_check()
     assert events[-2]["type"] == "info" and events[-2]["text"].startswith("Sound check stopped. The sound check would talk")
     assert events[-1]["state"] == "done" and events[-1]["verdict"] == "Sound check stopped after 0 of 3 steps."
@@ -356,7 +469,8 @@ def test_the_app_commands_reach_the_sound_check(tmp_path, monkeypatch):
     app._command({"cmd": "sound_check_answer", "heard": False})
     app._command({"cmd": "sound_check_answer", "heard": "yes"})  # anything else stops it
     app._command({"cmd": "sound_check_answer"})
-    assert started == [True] and answers == [True, False, None, None]
+    app._command({"cmd": "sound_check_answer", "heard": "record"})
+    assert started == [True] and answers == [True, False, None, None, soundcheck.RECORD]
 
 
 def test_the_terminal_check_is_refused_in_flight_and_asks_in_the_terminal(tmp_path, monkeypatch, capsys):
@@ -369,9 +483,10 @@ def test_the_terminal_check_is_refused_in_flight_and_asks_in_the_terminal(tmp_pa
     monkeypatch.setattr(soundcheck, "MIC_SECONDS", 0.2)
     monkeypatch.setattr("proatc.tts.TextToSpeech", lambda settings: TextToSpeech(settings, Backend("kokoro", streams=False)))
     monkeypatch.setattr(soundcheck, "load_engines", lambda current, settings: [("kokoro", current)])
-    said = iter(["maybe", "y", "y", "y", "n"])
+    said = iter(["maybe", "y", "y", "y", "", "r", "n"])  # Enter to record, and once more
     assert soundcheck.run_in_terminal(Config(), {}, ask_person=lambda prompt: next(said)) == 1
     out = capsys.readouterr().out
+    assert out.count("Recording: say a few words now") == 2
     assert "[1/4] The first radio" in out and "the microphone heard something, but not you" in out
     journal = next((tmp_path / "logs" / "journal").glob("session-*.jsonl"))
     assert '"sound_check"' in journal.read_text(encoding="utf-8") and (tmp_path / "logs" / soundcheck.RESULT_FILE).exists()

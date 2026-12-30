@@ -12,6 +12,7 @@ import { FolderDialog } from './FolderDialog'
 import { KeyDialog } from './KeyDialog'
 import { builtinLight } from './LanguageModel'
 import { type Numbers, shownAs, useNumbers } from './figures'
+import { useOthersShown } from './otherAircraft'
 import { keyFor, shortKey } from './hotkeys'
 import { controllers, formatLevel, KIND_LABEL, type Layout, rememberLayout, savedLayout } from './layout'
 import { downloadMb } from './loading'
@@ -649,6 +650,20 @@ function AirportCard({ engine, send }: CardProps) {
 }
 
 export function LogLine({ line, numbers }: { line: Line; numbers: Numbers }) {
+  if (line.kind === 'chatter') {
+    // Two voices in one block, one after the other: the other aircraft take as little of the log as they can.
+    return (
+      <div className="line line-chatter">
+        <span className="who">{line.who}</span> {shownAs(numbers, line.text)}
+        {line.reply && (
+          <>
+            {' '}
+            <span className="who">{line.reply.who}</span> {shownAs(numbers, line.reply.text)}
+          </>
+        )}
+      </div>
+    )
+  }
   return (
     <div className={`line line-${line.kind}`}>
       {line.who && (
@@ -794,12 +809,14 @@ export function App() {
   // The conversation follows new lines only while it is scrolled to its end: someone reading back up is not pulled
   // down, and is told that lines have come instead. The last line's id, not the count: the count stops changing
   // once the oldest lines are let go (MAX_LINES).
-  const lastId = store.log.at(-1)?.id ?? 0
+  const othersShown = useOthersShown()
+  const log = othersShown ? store.log : store.log.filter((line) => line.kind !== 'chatter')
+  const lastId = log.at(-1)?.id ?? 0
   const [unread, setUnread] = useState(0)
   const atEnd = useRef(true)
   const seenId = useRef(lastId)
   useEffect(() => {
-    const added = store.log.filter((line) => line.id > seenId.current).length
+    const added = log.filter((line) => line.id > seenId.current).length
     seenId.current = lastId
     if (atEnd.current) logEnd.current?.scrollIntoView({ block: 'end' })
     else if (added) setUnread((count) => count + added)
@@ -1031,7 +1048,7 @@ export function App() {
             {!ready && !store.fatal && (
               <StartupProgress percent={store.loading.percent} downloadMb={downloadMb(store.loading)} />
             )}
-            {ready && store.log.length === 0 && (
+            {ready && log.length === 0 && (
               <div className="empty">
                 {inApp ? (
                   <>
@@ -1045,7 +1062,7 @@ export function App() {
                   ` ${engine?.status.xplane?.problem?.text ?? 'Start X-Plane and load a flight for real airports and frequencies.'}`}
               </div>
             )}
-            {store.log.map((line) => (
+            {log.map((line) => (
               <LogLine key={line.id} line={line} numbers={numbers} />
             ))}
             <div ref={logEnd} />
