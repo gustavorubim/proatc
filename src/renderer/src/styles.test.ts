@@ -43,3 +43,15 @@ describe('scroll bars', () => {
     expect(css).toMatch(/::-webkit-scrollbar \{\n\s+width: var\(--scrollbar\);\n\s+height: var\(--scrollbar\);/)
   })
 })
+
+// The real ATIS was opened from the airport's card, and the map, which comes later in the page, lay over it (0.66.0).
+describe('a window over the page', () => {
+  it('is in front of everything else in it', () => {
+    const inFront = Number(/\.scrim \{[^}]*z-index: (\d+)/.exec(css)?.[1])
+    const others = [...css.replace(/\.scrim \{[^}]*\}/, '').matchAll(/z-index: (-?\d+)/g)].map((found) =>
+      Number(found[1])
+    )
+    expect(others.length).toBeGreaterThan(0)
+    expect(inFront).toBeGreaterThan(Math.max(...others))
+  })
+})

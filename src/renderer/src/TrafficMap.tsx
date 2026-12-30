@@ -68,6 +68,7 @@ function layer(target: TrafficTarget): number {
 }
 
 const LAYERS_KEY = 'proatc-map-layers'
+const INFO_KEY = 'proatc-map-info'
 /** The map waits this long after it has moved before it asks for what is now in view. */
 const ASK_AFTER_MS = 300
 /** What was asked for and has not come is asked for again after this long: the engine may have been restarted. */
@@ -82,6 +83,14 @@ function layersAsLeft(): Layers {
     return savedLayers(localStorage.getItem(LAYERS_KEY))
   } catch {
     return savedLayers(null)
+  }
+}
+
+function infoAsLeft(): boolean {
+  try {
+    return localStorage.getItem(INFO_KEY) !== 'off'
+  } catch {
+    return true
   }
 }
 
@@ -168,6 +177,7 @@ export function TrafficMap({
   const drag = useRef<{ x: number; y: number; centre: LatLon } | null>(null)
   const [layers, setLayers] = useState<Layers>(layersAsLeft)
   const [choosing, setChoosing] = useState(false)
+  const [info, setInfo] = useState(infoAsLeft)
   const [beat, setBeat] = useState(0)
   const asked = useRef<{ keys: Set<string>; at: number }>({ keys: new Set(), at: 0 })
   const due = useRef<number | null>(null)
@@ -235,6 +245,14 @@ export function TrafficMap({
     setLayers(next)
     try {
       localStorage.setItem(LAYERS_KEY, JSON.stringify(next))
+    } catch {
+      // Without storage the choice lasts until the window closes.
+    }
+  }
+  const flipInfo = (): void => {
+    setInfo(!info)
+    try {
+      localStorage.setItem(INFO_KEY, info ? 'off' : 'on')
     } catch {
       // Without storage the choice lasts until the window closes.
     }
@@ -337,6 +355,7 @@ export function TrafficMap({
     clearOfRoute(marks, place.at, [-3, -7], [5 + place.name.length * 6.5, 7], unit)
   )
   const readout = following ? routeReadout(following, limitText(waypoints?.[following.next ?? -1]?.[4])) : []
+  const caption = trafficCaption(view.status, info)
   const off = view.status.off === true
 
   return (
@@ -565,23 +584,25 @@ export function TrafficMap({
           transform={`translate(${own[0]} ${own[1]}) rotate(${view.own.heading}) scale(${unit})`}
         />
       </svg>
-      <div className="map-title tmap-caption">
-        {trafficCaption(view.status).map((line, index) => (
-          <div key={index} className={`tmap-${line.tone}`}>
-            {line.text}
-          </div>
-        ))}
-        {readout.length > 0 && (
-          <div
-            className="tmap-readout"
-            title="Your flight plan: the waypoint you are flying to, and how far you are from the line between waypoints"
-          >
-            {readout.map((line, index) => (
-              <div key={index}>{line}</div>
-            ))}
-          </div>
-        )}
-      </div>
+      {(caption.length > 0 || readout.length > 0) && (
+        <div className="map-title tmap-caption">
+          {caption.map((line, index) => (
+            <div key={index} className={`tmap-${line.tone}`}>
+              {line.text}
+            </div>
+          ))}
+          {readout.length > 0 && (
+            <div
+              className="tmap-readout"
+              title="Your flight plan: the waypoint you are flying to, and how far you are from the line between waypoints"
+            >
+              {readout.map((line, index) => (
+                <div key={index}>{line}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <div className="map-tools">
         {onAirport && (
           <button title="The airport map, with your taxi route" onClick={onAirport}>
@@ -594,6 +615,14 @@ export function TrafficMap({
           onClick={() => setMode('follow')}
         >
           Follow
+        </button>
+        <button
+          className={info ? 'on' : ''}
+          title="The text in the corner of the map. Without it the aircraft stay on the map"
+          aria-pressed={info}
+          onClick={flipInfo}
+        >
+          Info
         </button>
         <button
           className={choosing ? 'on' : ''}

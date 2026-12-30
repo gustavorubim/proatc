@@ -385,6 +385,22 @@ describe('traffic map geometry', () => {
     expect(waitingText('something new', -3)).toBe('Holding for real traffic, something new: given anyway in 0 s')
   })
 
+  it('keeps, without the info, only what is wrong and what the flight is held for', () => {
+    const busy = status({
+      error: 'ConnectTimeout',
+      requests_left: 9,
+      waiting: { 'departure KTST 07L/25R': 85 },
+      runways: { KTST: { landing: ['25L'], departing: [], aircraft: 6, sure: true } }
+    })
+    expect(trafficCaption(busy)).toHaveLength(5)
+    expect(trafficCaption(busy, false).map((line) => line.text)).toEqual([
+      'adsb.lol: ConnectTimeout',
+      'Holding your departure for real traffic, KTST 07L/25R: given anyway in 85 s'
+    ])
+    expect(trafficCaption(status(), false)).toEqual([])
+    expect(trafficCaption(status({ off: true }), false)).toEqual([])
+  })
+
   it('says that real-world traffic is off, and where to switch it on, in place of the state of a feed', () => {
     const off = trafficCaption(status({ off: true, source: '', attribution: '', count: 0, age_s: null }))
     expect(off).toEqual([{ text: TRAFFIC_OFF, tone: 'plain' }])

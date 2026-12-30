@@ -99,7 +99,7 @@ Your route is drawn with its departure (SID) and arrival (STAR), and each waypoi
 
 ![The route on the map: the next waypoint of the departure at 6,700 or above and 250 knots, the one after it between 12,000 and 15,000](docs/map-limits.png)
 
-Under the aircraft the map shows your route, the terrain, the water, borders, airspace and the names of cities: each can be switched on and off under "Layers". Terrain, water, borders and airspace come from your own X-Plane, so nothing is downloaded for them. With real-world traffic off the map is still there, without the real aircraft, and sends nothing.
+Under the aircraft the map shows your route, the terrain, the water, borders, airspace and the names of cities: each can be switched on and off under "Layers". "Info" hides the text in the corner of the map; the aircraft stay. Terrain, water, borders and airspace come from your own X-Plane, so nothing is downloaded for them. With real-world traffic off the map is still there, without the real aircraft, and sends nothing.
 
 ![A real arrival on a two mile final holds the departure, with the time left to wait](docs/traffic-map-panel.png)
 

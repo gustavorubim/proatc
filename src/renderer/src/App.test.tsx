@@ -4,7 +4,7 @@
 import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { EngineMessage, EngineState, Suggestion } from '../../shared/protocol'
+import type { EngineMessage, EngineState, RealAtis, Suggestion } from '../../shared/protocol'
 import { FakeSocket, MESSAGES, message, pick, seeded, type Shape, state } from '../../testing/engine'
 
 const scrolled = vi.fn()
@@ -407,5 +407,81 @@ describe('the microphone in the sound check', () => {
     say(socket, { ...step, state: 'question', text: 'It heard you.', question: 'Did you say something?', again: true })
     press(button('Yes'))
     expect(answers(socket).at(-1)).toEqual({ cmd: 'sound_check_answer', heard: true })
+  })
+})
+
+describe('the real ATIS of the airport', () => {
+  const real: RealAtis = {
+    broadcasts: [
+      { kind: 'ATIS', letter: 'K', time: '1414Z', special: false, weather: '', notes: [], text: 'INFO K', old: false }
+    ],
+    used: true,
+    landing: [],
+    departing: [],
+    expected: '',
+    closed: []
+  }
+  const at = (ident: string, real_atis?: RealAtis): EngineState =>
+    state(seeded(5), false, {
+      airport: { ident, name: 'Testfield', frequencies: [], real_atis } as unknown as EngineState['airport']
+    })
+  const opened = (): Element | null => document.querySelector('.real-atis-dialog')
+
+  it('opens over the page and not inside a card, where the map would cover it', async () => {
+    const socket = await openApp()
+    say(socket, at('KTST', real))
+    press(button('Read'))
+    expect(opened()?.textContent).toContain('KTST · real ATIS')
+    expect(opened()?.closest('.body')).toBeNull()
+    press(button('Done'))
+    expect(opened()).toBeNull()
+  })
+
+  it.each([
+    ['at another airport', at('KOTH', real)],
+    ['once there is none to read', at('KTST')]
+  ])('closes %s, and does not come back by itself', async (_when, then) => {
+    const socket = await openApp()
+    say(socket, at('KTST', real))
+    press(button('Read'))
+    expect(opened()).not.toBeNull()
+    say(socket, then)
+    expect(opened()).toBeNull()
+    say(socket, at('KTST', real))
+    expect(opened()).toBeNull()
+  })
+})
+
+describe('the text on the traffic map', () => {
+  it('is hidden and shown with Info, and stays as it was left', async () => {
+    const traffic: EngineState['traffic'] = {
+      status: {
+        source: 'adsb.lol',
+        attribution: '',
+        recorded: false,
+        count: 7,
+        age_s: 3,
+        error: '',
+        radius_nm: 40,
+        requests_left: null,
+        waiting: {},
+        runways: {}
+      },
+      own: { lat: 47, lon: -122, heading: 0, altitude_ft: 3000, on_ground: false },
+      targets: [],
+      airports: []
+    }
+    const socket = await openApp()
+    say(socket, state(seeded(5), false, { traffic, map: null }))
+    const caption = (): string => document.querySelector('.tmap-caption')?.textContent ?? ''
+    expect(caption()).toContain('7 aircraft')
+    press(button('Info'))
+    expect(document.querySelector('.tmap-caption')).toBeNull()
+    act(() => root.unmount())
+    const again = await openApp()
+    say(again, state(seeded(5), false, { traffic, map: null }))
+    expect(document.querySelector('.tmap-caption')).toBeNull()
+    press(button('Info'))
+    expect(caption()).toContain('7 aircraft')
   })
 })
