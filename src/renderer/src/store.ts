@@ -31,6 +31,8 @@ export interface Line {
   who: string
   text: string
   meta?: string
+  /** Other aircraft on the frequency: who answered, and what. Kept with the call, so that the two take one line. */
+  reply?: { who: string; text: string }
 }
 
 export interface Store {
@@ -85,6 +87,9 @@ export interface Store {
 }
 
 export const MAX_LINES = 300
+/** Of the other aircraft's lines fewer are kept, and besides those: a busy frequency must not push the pilot's own
+ * conversation out of the log. */
+export const MAX_CHATTER = 60
 
 /** A call on its way to an answer: the key held, the words being written down, their meaning being worked out
  * (the language model), and the controller's answer being decided and voiced. */
@@ -196,9 +201,13 @@ export type Action =
   | { type: 'close_review' }
   | { type: 'forget_key_check' }
 
-function push(store: Store, kind: LineKind, who: string, text: string, meta?: string): Store {
-  const line: Line = { id: store.nextId, kind, who, text, meta }
-  return { ...store, log: [...store.log, line].slice(-MAX_LINES), nextId: store.nextId + 1 }
+function push(store: Store, kind: LineKind, who: string, text: string, meta?: string, reply?: Line['reply']): Store {
+  const line: Line = { id: store.nextId, kind, who, text, meta, reply }
+  const others = kind === 'chatter'
+  const most = others ? MAX_CHATTER : MAX_LINES
+  const alike = store.log.filter((before) => (before.kind === 'chatter') === others)
+  const oldest = alike.length >= most ? alike[alike.length - most]?.id : undefined // makes room for this one
+  return { ...store, log: [...store.log.filter((before) => before.id !== oldest), line], nextId: store.nextId + 1 }
 }
 
 /** Attach a small annotation to the most recent line of a kind. */
@@ -264,7 +273,7 @@ export function reduce(store: Store, action: Action): Store {
   }
   if (action.type === 'sound_check_answered') {
     // One answer per question: the buttons go until the engine asks the next one.
-    return store.soundCheck?.state === 'question'
+    return store.soundCheck?.state === 'question' || store.soundCheck?.state === 'record'
       ? { ...store, soundCheck: { ...store.soundCheck, state: 'running', question: undefined } }
       : store
   }
@@ -342,8 +351,14 @@ function reduceMessage(store: Store, message: EngineMessage): Store {
     case 'log_saved':
       return { ...push(store, 'note', '', `Flight log saved: ${message.path}`), savedLog: message.path }
     case 'chatter':
-      // Other aircraft on the frequency: shown faintly, and never as the last instruction.
-      return push(push(store, 'chatter', message.station, message.said), 'chatter', message.callsign, message.answered)
+      // Other aircraft on the frequency: shown faintly, and never as the last instruction. A call that nobody answers
+      // is the aircraft's own (an airfield without a controller), and the station says nothing.
+      return message.answered
+        ? push(store, 'chatter', message.station, message.said, undefined, {
+            who: message.callsign,
+            text: message.answered
+          })
+        : push(store, 'chatter', message.callsign, message.said)
     case 'debrief':
       return { ...store, debrief: message }
     case 'chart':

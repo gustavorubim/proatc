@@ -283,6 +283,8 @@ export interface ComputerCheck {
   fix: string
 }
 
+export type SoundCheckAnswer = boolean | 'record' | null
+
 /** One step of a finished sound check, as the window lists it. */
 export interface SoundCheckStep {
   title: string
@@ -291,16 +293,21 @@ export interface SoundCheckStep {
   problems: string[]
 }
 
-/** The sound check as it goes (soundcheck.py): "question" waits for a yes or a no. */
+/** The sound check as it goes (soundcheck.py): "question" waits for a yes or a no, "record" for the person to be
+ * ready to speak. */
 export interface SoundCheckEvent {
   type: 'sound_check'
-  state: 'running' | 'question' | 'done' | 'refused'
+  state: 'running' | 'question' | 'record' | 'done' | 'refused'
   step?: number
   total?: number
   title?: string
   /** What is happening, or what was measured. */
   text?: string
   question?: string
+  /** The question can be answered with 'record' too: the microphone is recorded once more. */
+  again?: boolean
+  /** While running: the microphone is recording, for this many seconds from now. 0: it is not. */
+  seconds?: number
   verdict?: string
   steps?: SoundCheckStep[]
 }
@@ -861,8 +868,8 @@ export type Command =
   | { cmd: 'sound_check' }
   /** The built-in language models: download one and use it, stop the download, delete one. */
   | { cmd: 'builtin'; do: 'use' | 'cancel' | 'remove'; model: string }
-  /** null stops the check. */
-  | { cmd: 'sound_check_answer'; heard: boolean | null }
+  /** 'record' has the microphone recorded, null stops the check. */
+  | { cmd: 'sound_check_answer'; heard: SoundCheckAnswer }
   | { cmd: 'report'; hide: boolean }
   /** A new pairing code, good for one device for a few minutes. */
   | { cmd: 'pair_device' }

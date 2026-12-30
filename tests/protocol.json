@@ -1053,12 +1053,16 @@
     "sound_check": {
       "fields": {
         "type": { "is": "sound_check" },
-        "state": { "any": [{ "is": "refused" }, { "is": "running" }, { "is": "question" }, { "is": "done" }] },
+        "state": {
+          "any": [{ "is": "refused" }, { "is": "running" }, { "is": "question" }, { "is": "record" }, { "is": "done" }]
+        },
         "step?": "number",
         "total?": "number",
         "title?": "string",
         "text?": "string",
         "question?": "string",
+        "again?": { "any": [{ "is": false }, { "is": true }] },
+        "seconds?": "number",
         "verdict?": "string",
         "steps?": {
           "list": {
@@ -1151,7 +1155,10 @@
       }
     },
     "sound_check_answer": {
-      "fields": { "cmd": { "is": "sound_check_answer" }, "heard": { "any": ["null", { "is": false }, { "is": true }] } }
+      "fields": {
+        "cmd": { "is": "sound_check_answer" },
+        "heard": { "any": ["null", { "is": false }, { "is": true }, { "is": "record" }] }
+      }
     },
     "report": { "fields": { "cmd": { "is": "report" }, "hide": { "any": [{ "is": false }, { "is": true }] } } },
     "pair_device": { "fields": { "cmd": { "is": "pair_device" } } },

@@ -159,7 +159,7 @@ def test_a_phone_is_told_what_is_for_phones_whether_it_was_there_or_comes_later(
         app.app.emit({"type": "info", "text": f"begin {when}"})
         for kind, shape in contract.PROTOCOL["messages"].items():
             if kind != "state":
-                app.app.emit(contract.example(shape, rng))
+                app.app.emit({**contract.example(shape, rng), "type": kind})  # some kinds share a shape
         app.app.emit({"type": "info", "text": f"end {when}"})
 
     def kinds(messages: list[dict], when: str) -> set[str]:

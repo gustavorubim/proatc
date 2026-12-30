@@ -495,6 +495,10 @@ class Session:
         """The pilot keyed the microphone. From now nobody else talks, the microphone records, and the call is
         for whoever is on this frequency, even while the job that will answer it is still waiting its turn
         (the copilot may be tuning, or a reply still being spoken)."""
+        if self._checking:
+            # It would take the microphone from the sound check, and what is said into it is not for a controller.
+            self.emit({"type": "info", "text": "The sound check is running: the talk key makes no call until it ends."})
+            return
         with self._keying:
             self.busy.set()
         # The limit counts from now, when the microphone starts, not from when the radio gets to the call.
@@ -522,19 +526,20 @@ class Session:
         if timer is not None:
             timer.cancel()
         call, self._speaking = self._speaking, None
+        if call is None:
+            return  # the press made no call (_key_down): the microphone may be the sound check's
         recorder = getattr(self, "recorder", None)  # allowed(own attribute): none before load()
         if recorder is not None:
             try:
                 heard = recorder.stop()
-                if call is not None and call.recording:
+                if call.recording:
                     call.audio = heard
             except Exception as error:
                 self.emit({"type": "error", "text": f"Microphone: {error}"})
         self.emit({"type": "tx", "on": False})
-        if call is not None:
-            call.ended_khz = tuned_khz(self.bridge.snapshot()) if call.khz is not None and self.bridge.connected else None
-            call.ended_at = time.perf_counter()
-            call.ended.set()
+        call.ended_khz = tuned_khz(self.bridge.snapshot()) if call.khz is not None and self.bridge.connected else None
+        call.ended_at = time.perf_counter()
+        call.ended.set()
 
     def _microphone_again(self, call: Keyed) -> bool:
         """The microphone did not start when the key went down (that was reported): try once more, for that same
@@ -1111,25 +1116,38 @@ class Session:
             self._answers.get_nowait()  # an answer left from a check that was stopped
         self.jobs.put(("sound_check", None, None))
 
-    def answer_sound_check(self, heard: bool | None) -> None:
-        """The person's yes or no; None stops the check."""
+    def answer_sound_check(self, heard: soundcheck.Answer) -> None:
+        """The person's yes or no, or soundcheck.RECORD; None stops the check."""
         if self._checking:
             self._answers.put(heard)
 
-    def _ask(self, step: int, total: int, title: str, shown: str, question: str) -> bool | None:
+    def _ask(self, step: int, total: int, title: str, shown: str, question: str, again: bool = False, /) -> soundcheck.Answer:
+        while not self._answers.empty():
+            if self._answers.get_nowait() is None:  # Stop, clicked while something was playing or recording
+                return None
+            # Anything else was said before this was asked: a second click on the last answer, from another window.
         moving = self._sound_check_refused(busy=False, running=False)
         if moving:  # the aircraft began to move during the check: stop before the next sound
             self.emit({"type": "info", "text": f"Sound check stopped. {moving}"})
             return None
-        self.emit({"type": "sound_check", "state": "question", "step": step, "total": total, "title": title,
-                   "text": shown, "question": question})  # fmt: skip
-        try:
-            return self._answers.get(timeout=soundcheck.ANSWER_WAIT_S)
-        except queue.Empty:
-            return None
+        if question:
+            self.emit({"type": "sound_check", "state": "question", "step": step, "total": total, "title": title,
+                       "text": shown, "question": question, "again": again})  # fmt: skip
+        else:
+            self.emit({"type": "sound_check", "state": "record", "step": step, "total": total, "title": title, "text": shown})
+        until = time.monotonic() + soundcheck.ANSWER_WAIT_S
+        while True:
+            try:
+                answer: soundcheck.Answer = self._answers.get(timeout=max(until - time.monotonic(), 0.0))
+            except queue.Empty:
+                return None
+            fits = (again or not question) if answer == soundcheck.RECORD else bool(question)
+            if answer is None or fits:
+                return answer
 
-    def _tell(self, step: int, total: int, title: str, text: str) -> None:
-        self.emit({"type": "sound_check", "state": "running", "step": step, "total": total, "title": title, "text": text})
+    def _tell(self, step: int, total: int, title: str, text: str, seconds: float = 0.0, /) -> None:
+        self.emit({"type": "sound_check", "state": "running", "step": step, "total": total, "title": title, "text": text,
+                   "seconds": seconds})  # fmt: skip
 
     def _sound_check(self) -> None:
         """Run the check (from the job queue, so nothing else talks meanwhile) and record what it found."""

@@ -1,7 +1,7 @@
 // The window's connection to the engine, and what it has heard from it.
 
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
-import type { Command, EngineMessage } from '../../shared/protocol'
+import type { Command, EngineMessage, SoundCheckAnswer } from '../../shared/protocol'
 import { writes } from './hotkeys'
 import { initialStore, reduce } from './store'
 
@@ -140,7 +140,7 @@ export function useEngine() {
   }, [link, send])
 
   const answerSoundCheck = useCallback(
-    (heard: boolean | null) => {
+    (heard: SoundCheckAnswer) => {
       dispatch({ type: 'sound_check_answered' })
       send({ cmd: 'sound_check_answer', heard })
     },

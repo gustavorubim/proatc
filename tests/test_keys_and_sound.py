@@ -557,12 +557,14 @@ def test_the_sound_check_passes_when_all_was_heard_and_names_whatever_was_not(mo
             {"device": "Microphone", "failed": "", "seconds": 2.0, "peak": 0.0, "level_db": None, "heard": False},
             {"device": "Microphone", "failed": "OSError: gone", "seconds": 0.0, "peak": 0.0, "level_db": None, "heard": False},
         ))  # fmt: skip
-        monkeypatch.setattr(soundcheck, "microphone", lambda kit, mic=mic: mic)
+        monkeypatch.setattr(soundcheck, "microphone", lambda kit, recording, mic=mic: mic)
         engines: list = rng.sample([("kokoro", object()), ("phonon", "ImportError: not installed"), ("phonon", object())], 2)
         answers = [rng.choice((True, True, True, True, False, None if rng.random() < 0.3 else True)) for _ in range(6)]
 
-        def ask(step, total, title, shown, question, asked=asked, answers=answers):
-            assert shown and question and 1 <= step <= total
+        def ask(step, total, title, shown, question, again=False, /, *, asked=asked, answers=answers, rng=rng):
+            assert shown and 1 <= step <= total
+            if not question or (again and rng.random() < 0.3):
+                return soundcheck.RECORD  # ready to speak, or once more
             asked.append(answers[len(asked)])
             return asked[-1]
 

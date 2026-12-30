@@ -337,3 +337,75 @@ describe('someone reading back in the conversation', () => {
     }
   })
 })
+
+describe('the other aircraft in the radio log', () => {
+  const own: EngineMessage = { type: 'atc', station: 'Reno Tower', text: 'hold short runway one', unprompted: false }
+  const other: EngineMessage = {
+    type: 'chatter',
+    station: 'Reno Tower',
+    callsign: 'Skywest nine',
+    said: 'Skywest nine, wind calm',
+    answered: 'Cleared to land'
+  }
+  const log = (): string[] => [...page.querySelectorAll('.log .line')].map((line) => line.textContent)
+
+  it('take one entry, and leave it when they are not wanted there', async () => {
+    const { rememberOthersShown } = await import('./otherAircraft')
+    const socket = await openApp()
+    say(socket, state(seeded(5), false, { ready: true }), own, other)
+    expect(log()).toHaveLength(2)
+    expect(log()[1]).toMatch(/Reno Tower.*wind calm.*Skywest nine.*Cleared to land/)
+
+    act(() => rememberOthersShown(false))
+    expect(log()).toEqual([expect.stringContaining('hold short')])
+    scrolled.mockClear()
+    say(socket, other)
+    expect(log()).toHaveLength(1)
+    expect(scrolled).not.toHaveBeenCalled() // the log does not move for what is not in it
+    expect(page.querySelector('.unread')).toBeNull()
+
+    act(() => rememberOthersShown(true))
+    expect(log()).toHaveLength(3) // what was said meanwhile is there again
+  })
+})
+
+describe('the microphone in the sound check', () => {
+  const step = { type: 'sound_check', step: 5, total: 5, title: 'The microphone' } as const
+  const answers = (socket: FakeSocket): unknown[] =>
+    socket.sent
+      .map((each) => each as { cmd: string; heard?: unknown })
+      .filter((each) => each.cmd === 'sound_check_answer')
+
+  it('waits for the person, counts down, and can be recorded again', async () => {
+    // It was recorded at once, for two seconds, while the person was still reading what to do.
+    const socket = await openApp()
+    say(socket, state(seeded(1), false, { ready: true }))
+    press(button('Settings'))
+    say(socket, { ...step, state: 'record', text: 'Click Record, then say a few words.' })
+    expect(button('Yes')).toBeUndefined()
+    press(button('Record'))
+    expect(answers(socket)).toEqual([{ cmd: 'sound_check_answer', heard: 'record' }])
+    expect(button('Record')).toBeUndefined() // one click, one recording
+
+    vi.useFakeTimers()
+    say(socket, { ...step, state: 'running', text: 'Recording: say a few words now.', seconds: 4 })
+    expect(page.querySelector('.recording')?.textContent).toContain('4 s')
+    act(() => void vi.advanceTimersByTime(2500))
+    expect(page.querySelector('.recording')?.textContent).toContain('2 s')
+    vi.useRealTimers()
+
+    say(socket, {
+      ...step,
+      state: 'question',
+      text: 'It heard nothing.',
+      question: 'Did you say something?',
+      again: true
+    })
+    expect(page.querySelector('.recording')).toBeNull()
+    press(button('Record again'))
+    expect(answers(socket)).toHaveLength(2)
+    say(socket, { ...step, state: 'question', text: 'It heard you.', question: 'Did you say something?', again: true })
+    press(button('Yes'))
+    expect(answers(socket).at(-1)).toEqual({ cmd: 'sound_check_answer', heard: true })
+  })
+})

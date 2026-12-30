@@ -1085,6 +1085,8 @@ input[type='range'] {
 }
 
 .line-chatter .who {
+  display: inline;
+  margin-right: 4px;
   color: var(--muted);
 }
 
@@ -1974,6 +1976,44 @@ input[type='range'] {
 
 .sound-check .eyebrow {
   margin-bottom: 0;
+}
+
+.recording {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.recording-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--red);
+}
+
+.recording-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.recording-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  animation: recorded linear forwards;
+}
+
+@keyframes recorded {
+  from {
+    width: 0;
+  }
+
+  to {
+    width: 100%;
+  }
 }
 
 .checklist {
