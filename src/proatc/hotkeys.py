@@ -88,6 +88,7 @@ ACTIONS: list[dict] = [
     {"id": "tune", "name": "Tune the frequency given", "group": "Radio"},
     {"id": "what_next", "name": "What do I say?", "group": "Radio"},
     {"id": "explain", "name": "Explain the last instruction", "group": "Radio"},
+    {"id": "copilot", "name": "Copilot on or off", "group": "Radio"},
     *({"id": f"call:{name}", "name": name, "group": group} for group, calls in CALLS.items() for name, _ in calls),
 ]
 NAMES = {action["id"]: action["name"] for action in ACTIONS}
@@ -428,7 +429,7 @@ class Hotkeys:
         return None
 
     def _pressed(self, action: str, at: float) -> None:
-        if action in ("what_next", "explain"):
+        if action in ("what_next", "explain", "copilot"):
             return self.act(action, None)
         with self._lock:
             calls, before, frequency = self._calls, self._before, self._frequency

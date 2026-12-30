@@ -168,7 +168,7 @@ def test_the_next_waypoint_and_the_distance_off_the_track_are_given_as_the_fligh
     kept = RouteMap()
     parked = kept.progress(engine, GATE)
     assert (parked["next"], parked["to"], parked["to_next_nm"]) == (1, "W27A", 3.8)
-    assert parked["off_nm"] is None and parked["id"] == route_id(route_points(engine, GATE))
+    assert parked["off_nm"] is None and parked["id"] == route_id(kept.points, kept.limits)
     # Westbound between Wmid and Wcom, three miles north of the track: to its right.
     north = kept.progress(engine, at(51.05, -1.45, feet=5000))
     assert (north["to"], north["off_nm"], north["side"], north["note"]) == ("WCOM", 3.0, "right", "")
@@ -262,11 +262,9 @@ def test_the_points_are_worked_out_again_only_when_the_plan_or_a_clearance_chang
     kept = RouteMap()
     first = kept.progress(engine, GATE)["id"]
     assert kept.progress(engine, at(51.0, 3.0, feet=36000))["id"] == first  # flying on changes nothing
-    assert kept.message(engine, GATE) == {
-        "type": "map_route",
-        "id": first,
-        "points": [list(p) for p in route_points(engine, GATE)],
-    }
+    message = kept.message(engine, GATE)
+    assert message["id"] == first and [point[:4] for point in message["points"]] == [list(p) for p in route_points(engine, GATE)]
+    assert ["W27A", 51.0, -1.1, "sid", {"above": 2000}] in message["points"]  # and what is published there
     engine.set_plan(FlightPlan("EGXX", "LFXX", ["BRAVO"], 36000))
     again = kept.progress(engine, GATE)
     assert again["id"] != first and kept.leg == 0 and names(kept.points) == ["EGXX", "BRAVO", "LFXX"]
@@ -356,7 +354,7 @@ def test_the_points_are_sent_once_to_the_window_that_asks_for_them(app):
     assert len(desk.got) == 1 and other.got == []
     sent = desk.got[0]
     assert sent["type"] == "map_route" and [point[0] for point in sent["points"]] == WHOLE
-    assert sent["points"][1] == ["W27A", 51.0, -1.1, "sid"]
+    assert sent["points"][1] == ["W27A", 51.0, -1.1, "sid", {"above": 2000}]
     assert sent["id"] == app.session.route_map.progress(app.session.engine, GATE)["id"]  # the one the state names
     assert not [event for event in app.backlog if event.get("type") == "map_route"]  # asked for, not kept for later
     app._command({"cmd": "map_route"})  # from no window: nobody to answer

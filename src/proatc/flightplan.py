@@ -47,6 +47,12 @@ def _text(value: dict | str | None) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def route_words(written: str) -> list[str]:
+    """A route as its words. The points between them are only another way of writing a space: a departure and its
+    transition are filed as WLDKT4.HOTTT, and "KTUS..HOTTT.J50" is how the FAA writes a whole route."""
+    return re.split(r"[\s.,]+", written.upper().strip(" .,\t\r\n")) if written.strip(" .,\t\r\n") else []
+
+
 def from_simbrief(data: dict) -> FlightPlan:
     """Read the parts of a SimBrief briefing (its JSON form) that ATC needs."""
     if not isinstance(data, dict):
@@ -65,7 +71,7 @@ def from_simbrief(data: dict) -> FlightPlan:
     return FlightPlan(
         origin=origin["icao_code"].upper(),
         destination=destination["icao_code"].upper(),
-        route=(_text(general.get("route")) or "").upper().split(),
+        route=route_words(_text(general.get("route")) or ""),
         cruise_ft=int(cruise) if cruise and cruise.isdecimal() and len(cruise) <= 5 else None,
         sid=_text(general.get("sid_ident")),
         star=_text(general.get("star_ident")),
@@ -168,5 +174,5 @@ def manual(
     if not (3 <= len(destination) <= 4 and destination.isalnum()):
         raise PlanError("The destination must be an airport code such as LFPG.")
     cruise = cruise_level(cruise_fl)
-    return FlightPlan(origin=origin, destination=destination, route=route.upper().split(), cruise_ft=cruise,
+    return FlightPlan(origin=origin, destination=destination, route=route_words(route), cruise_ft=cruise,
                       callsign=callsign or None)  # fmt: skip

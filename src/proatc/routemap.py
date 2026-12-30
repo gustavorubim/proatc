@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import TYPE_CHECKING
 
 from . import restrictions
+from .airways import coordinate
 from .navdata import bearing, distance_nm
-from .procedures import choose_sid, choose_star, route_fixes
+from .procedures import PROCEDURE_NAME, choose_sid, choose_star, filed_procedure, route_fixes
 
 if TYPE_CHECKING:
     from typing import Any
@@ -59,9 +61,21 @@ def _sid(engine: Engine, origin: Airport | None, fixes: list[str]) -> list:
     if origin is None:
         return []
     assert plan is not None, "route_points begins with a plan"
-    runway = engine._planned_runway(origin, "departure")
+    runway = _filed_runway(engine, origin)
     sid = choose_sid(engine.procedures(origin.ident), runway, plan.route, plan.sid)
     return restrictions.named_path(engine, sid, "SID", origin, runway or NO_RUNWAY, fixes) if sid else []
+
+
+def _filed_runway(engine: Engine, origin: Airport | None) -> str | None:
+    """Before the clearance: the runway in the plan, else one the departure filed leaves from, when it is flown the same
+    from each of them. Otherwise it is not known."""
+    planned, plan = engine._planned_runway(origin, "departure"), engine.flight.plan
+    runways = sorted(engine._sid_runways(origin))
+    if planned or not runways or origin is None or plan is None:
+        return planned
+    sid = filed_procedure(engine.procedures(origin.ident).sids, plan.route, plan.sid)
+    flown = [sid.chain("SID", runway, route_fixes(plan.route)) for runway in runways] if sid else []
+    return runways[0] if flown and all(legs == flown[0] for legs in flown) else None
 
 
 def _star(engine: Engine, destination: Airport, fixes: list[str]) -> list:
@@ -72,6 +86,41 @@ def _star(engine: Engine, destination: Airport, fixes: list[str]) -> list:
     assert plan is not None, "route_points begins with a plan"
     star = choose_star(engine.procedures(destination.ident), plan.route, plan.star)
     return restrictions.named_path(engine, star, "STAR", destination, plan.arrival_runway, fixes) if star else []
+
+
+def route_limits(engine: Engine, points: list[Point]) -> dict[int, dict[str, int]]:
+    """The altitudes and speeds the departure and the arrival publish at these points, by their place among them: of the
+    departure and the arrival drawn, for the same runway. Called with the engine's lock held."""
+    from .ifr import _star_runway
+
+    flight, plan = engine.flight, engine.flight.plan
+    if plan is None:
+        return {}
+    fixes = route_fixes(plan.route)
+    leaving: dict[str, dict[str, int]] = {}
+    arriving: dict[str, dict[str, int]] = {}
+    if any(point[3] == SID for point in points):
+        origin = engine.db.airport(plan.origin or flight.origin_ident or "") or engine.leaving_from()
+        sids = engine.procedures(origin.ident) if origin else None
+        cleared = flight.sid_constraints is not None
+        runway = flight.clearance_runway if cleared else _filed_runway(engine, origin)
+        if sids is not None:
+            sid = sids.sids.get(flight.sid or "") if cleared else choose_sid(sids, runway, plan.route, plan.sid)
+            leaving = restrictions.published(sid, "SID", runway or NO_RUNWAY, fixes) if sid else {}
+    if any(point[3] == STAR for point in points):
+        looked_up = flight.constraints is not None
+        star = flight.star_procedure
+        if not looked_up:
+            star = choose_star(engine.procedures(plan.destination or ""), plan.route, plan.star)
+        arriving = restrictions.published(star, "STAR", _star_runway(engine), fixes) if star else {}
+    found: dict[int, dict[str, int]] = {}
+    for index, (name, _, _, kind) in enumerate(points):
+        # The waypoint a departure ends at is drawn as the first of what comes after it.
+        of_sid = kind == SID or (index > 0 and points[index - 1][3] == SID)
+        limit = (arriving.get(name) if kind == STAR else None) or (leaving.get(name) if of_sid else None)
+        if limit:
+            found[index] = limit
+    return found
 
 
 def _approach(engine: Engine, destination: Airport) -> list[Point]:
@@ -124,9 +173,35 @@ def route_points(engine: Engine, raw: SimState) -> list[Point]:
     return shown if len(shown) > 1 else []
 
 
-def route_id(points: list[Point]) -> str:
-    """A name for these points: the window asks for them again when it changes."""
-    return hashlib.sha256(json.dumps(points).encode()).hexdigest()[:12]
+SPEED_AND_LEVEL = re.compile(r"(?:[NK]\d{4}|M\d{3})?(?:[FA]\d{3}|FL\d{3}|[SM]\d{4})|VFR|IFR")
+
+
+def words_not_found(engine: Engine) -> list[str]:
+    """The words of the filed route nothing in the sim's data has the name of: no waypoint, beacon, airway or airport,
+    nor a departure or arrival of the airports it runs between. They are left out of the route, and the window says so."""
+    plan = engine.flight.plan
+    if plan is None or not engine.navfix:
+        return []
+    origin, destination = engine.leaving_from(), engine.db.airport(plan.destination or "")
+    missing: list[str] = []
+    for written in plan.route:
+        word = written.split("/")[0]
+        if not word or word in ("DCT", "SID", "STAR") or SPEED_AND_LEVEL.fullmatch(word) or coordinate(word):
+            continue
+        if word in engine.navfix.fixes or (engine.airways and word in engine.airways) or engine.db.airport(word):
+            continue
+        if origin is None and PROCEDURE_NAME.fullmatch(word):
+            continue  # it may well be a departure of the airport, once it is known which that is
+        tables = [engine.procedures(origin.ident).sids] if origin else []
+        tables += [engine.procedures(destination.ident).stars] if destination else []
+        if not any(filed_procedure(table, [word]) for table in tables) and word not in missing:
+            missing.append(word)
+    return missing
+
+
+def route_id(points: list[Point], limits: dict[int, dict[str, int]] | None = None) -> str:
+    """A name for these points and what is published at them: the window asks for them again when it changes."""
+    return hashlib.sha256(json.dumps([points, limits] if limits else points).encode()).hexdigest()[:12]
 
 
 def _leg(points: list[Point], lat: float, lon: float, last: int | None, heading: float | None = None) -> LegGap | None:
@@ -178,11 +253,13 @@ class RouteMap:
     def __init__(self) -> None:
         self.id = ""
         self.points: list[Point] = []
+        self.limits: dict[int, dict[str, int]] = {}
         self.leg: int | None = None
 
     def _read(self, engine: Engine, raw: SimState) -> None:
         points = route_points(engine, raw)
-        ident = route_id(points) if points else ""
+        limits = route_limits(engine, points)
+        ident = route_id(points, limits) if points else ""
         if ident != self.id:
             # A clearance changed the points (the SID as given, an approach): the flight is where it was on them.
             # The leg it was on is found again by the waypoint it began at, else by the one it led to.
@@ -193,7 +270,7 @@ class RouteMap:
                 leg = places[was[0][:3]]
             elif len(was) == 2 and places.get(was[1][:3], 0) > 0:
                 leg = places[was[1][:3]] - 1
-            self.id, self.points, self.leg = ident, points, leg
+            self.id, self.points, self.limits, self.leg = ident, points, limits, leg
 
     def progress(self, engine: Engine, raw: SimState) -> dict | None:
         """What changes as the flight goes on: the waypoint being flown to, how far it is, and how far to which
@@ -238,7 +315,14 @@ class RouteMap:
         return view
 
     def message(self, engine: Engine, raw: SimState) -> dict:
-        """The points, for the window that asked. Each is [name, latitude, longitude, kind]."""
+        """The points, for the window that asked. Each is [name, latitude, longitude, kind], and where the departure or the
+        arrival publishes an altitude or a speed there, {"above": feet, "below": feet, "kt": knots}, those that it does."""
         with engine.lock:
             self._read(engine, raw)
-        return {"type": "map_route", "id": self.id, "points": [list(point) for point in self.points]}
+        return {
+            "type": "map_route",
+            "id": self.id,
+            "points": [
+                [*point, self.limits[index]] if index in self.limits else list(point) for index, point in enumerate(self.points)
+            ],
+        }

@@ -51,6 +51,7 @@ from .navdata import (
     forget_stations,
     prefer_airports,
 )
+from .procedures import filed_procedure
 from .taxi import (
     FULL_LENGTH_M,
     INTERSECTION_NEEDS_M,
@@ -265,6 +266,7 @@ class Flight:
     backtrack: bool = False  # the taxi route ends where the runway is entered: the tower clears a backtrack first
     backtracking: bool = False  # cleared to backtrack and line up: the takeoff clearance comes at the threshold
     clearance_runway: str | None = None  # the runway the clearance's departure (SID) was chosen for
+    sid_note: str = ""  # why the departure cleared is not the one filed, for the window
     sid_constraints: list[Constraint] | None = None  # the SID's 'at or above' crossings
     atis_seen: dict[str, str] = field(default_factory=dict)  # airport -> information letter last heard
     # The landing: changed only by `clear_to_land`, `continue_approach`, `landing_over` and `go_around` below.
@@ -360,7 +362,7 @@ class Flight:
 # knowingly (tests/test_unusual.py), not left over from the old route because nobody thought of diversions.
 OF_THE_WAY_THERE = (
     "runway", "touch_and_go", "touched", "low_approach", "awaiting_landing", "cleared_behind", "going_around", "go_arounds", "told_vacate",
-    "sid", "sid_constraints", "sid_path", "sid_fixes", "clearance_runway", "star", "star_procedure", "star_path", "star_fixes",
+    "sid", "sid_note", "sid_constraints", "sid_path", "sid_fixes", "clearance_runway", "star", "star_procedure", "star_path", "star_fixes",
     "star_runway", "constraints", "route_points", "direct_to", "on_track", "off_route_since", "off_route_called",
     "shortcut_decided", "deviating", "arrival", "descent_given", "descent_discretion", "via_arrival", "via_to_ft", "qnh_told",
     "told_approach", "approach_told_by", "told_sector", "left_sector", "sector_ahead", "next_frequency", "next_contact",
@@ -456,6 +458,7 @@ class Engine:
         if centers:
             centers.forget()  # nor a centre to be called again on the frequency it was last given
         self.last_raw: SimState = {}  # the latest sim snapshot the engine was shown
+        self._parked_at = ""  # the airport the aircraft was last seen parked at
         self.lock = threading.RLock()
         self._networks: dict[str, TaxiNetwork] = {}
         self._closed: dict[str, set[str]] = {}  # airport -> runway ends no taxiway reaches
@@ -529,7 +532,7 @@ class Engine:
             if self.runway_watch is not None:
                 self.runway_watch.ahead(())
             return
-        origin, destination = self.db.airport(plan.origin or ""), self.db.airport(plan.destination or "")
+        origin, destination = self.leaving_from(), self.db.airport(plan.destination or "")
         if self.runway_watch is not None:
             self.runway_watch.ahead([destination.ident] if destination else ())
         for airport in (origin, destination):
@@ -541,11 +544,42 @@ class Engine:
                     # Watched from now: the destination from far out, so that its runway is known by the descent.
                     self.runway_watch.runways(airport, ahead=airport is destination)
         plan_runways(
-            plan.origin,
+            origin.ident if origin else None,
             self._planned_runway(origin, "departure"),
             plan.destination,
             self._planned_runway(destination, "arrival"),
+            self._sid_runways(origin),
         )
+
+    def parked(self, raw: SimState) -> None:
+        """The aircraft, shown to the engine whatever is tuned. A plan typed in does not say where it leaves from, and the
+        ATIS and the map, which go by that, are often there before the first call to a controller."""
+        if "lat" not in raw or not raw.get("on_ground") or (raw.get("groundspeed_ms") or 0.0) >= 1:
+            return
+        with self.lock:
+            airport = self.standing_at(raw)
+            ident = airport.ident if airport else ""
+            if ident != self._parked_at:
+                self._parked_at = ident
+                self._observe(raw)
+                self.share_plan_runways()
+
+    def leaving_from(self) -> Airport | None:
+        """The airport the plan leaves from; for one typed in, which does not say, the one the aircraft is parked at."""
+        plan, flight = self.flight.plan, self.flight
+        if plan is not None and plan.origin:
+            return self.db.airport(plan.origin)
+        if plan is None or flight.has_been_airborne:
+            return self.db.airport(flight.origin_ident) if flight.origin_ident else None
+        return self.standing_at(self.last_raw)
+
+    def _sid_runways(self, airport: Airport | None) -> frozenset[str]:
+        """The runways the departure (SID) named in the plan leaves from; none when it names none, or leaves from all."""
+        plan, origin = self.flight.plan, self.leaving_from()
+        if plan is None or airport is None or origin is None or airport.ident != origin.ident:
+            return frozenset()
+        sid = filed_procedure(self.procedures(airport.ident).sids, plan.route, plan.sid)
+        return frozenset((sid.runways() if sid else None) or ())
 
     def route(self) -> list[tuple[str, float, float]]:
         """The filed route as every waypoint it passes, with positions. Worked out once per plan."""
@@ -776,7 +810,8 @@ class Engine:
         # The plan's runway, when it is one of those departing: with a real ATIS, not one that only lands.
         if planned in (split_runways(active)[1] if isinstance(active, RunwaysInUse) else active):
             return planned
-        active = self._long_enough(airport, split_runways(active)[1], raw)
+        departing, filed = split_runways(active)[1], self._sid_runways(airport)
+        active = self._long_enough(airport, [ident for ident in departing if ident in filed] or departing, raw)
         if not active:
             return None
         if "lat" not in raw:

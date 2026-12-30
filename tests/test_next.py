@@ -91,7 +91,7 @@ def test_settings_changed_in_the_app_survive_a_restart(tmp_path, monkeypatch):
     assert (loaded.ptt.joystick, loaded.ptt.joystick_button) == ("Yoke", 2)
     assert editable_values(loaded)["atc"] == {
         "holding": "never", "copilot": "readbacks", "traffic": True, "chatter": "some", "second_radio": True, "radio_power": True,
-        "real_atis": True, "real_traffic": False, "datalink": False,
+        "real_atis": True, "real_traffic": False, "datalink": False, "copilot_help": "readbacks",
     }  # fmt: skip
     config_module.settings_path().write_text('{"config": {"atc": {"holding": "bogus"}}}', encoding="utf-8")
     assert load_config().atc.holding == "sometimes"  # a bad saved value is ignored, not fatal
@@ -103,8 +103,34 @@ def test_session_applies_setting_changes(tmp_path, monkeypatch):
     session.apply_settings({"atc": {"copilot": "full"}, "sim": {"auto_tune": True}})
     assert session.config.atc.copilot == "full" and session.config.sim.auto_tune
     assert json.loads((tmp_path / "settings.json").read_text())["config"]["atc"] == {"copilot": "full"}
+    # What an older version does not know is kept where it does not look.
+    assert json.loads((tmp_path / "settings.json").read_text())["config_newer"]["atc"] == {"copilot_help": "full"}
     with pytest.raises(ValueError):
         session.apply_settings({"atc": {"copilot": "sometimes"}})
+
+
+def test_the_copilot_is_switched_on_again_with_as_much_help_as_it_gave(tmp_path, monkeypatch):
+    monkeypatch.setattr(config_module, "PROJECT_DIR", tmp_path)
+    config = Config()
+    config.atc.copilot = "full"  # chosen in an earlier version, which kept no more than that
+    events: list = []
+    session = Session(config, emit=events.append)
+    modes = []
+    for _ in range(3):
+        session._hotkey("copilot", None)
+        modes.append((session.config.atc.copilot, load_config().atc.copilot))
+    assert modes == [("off", "off"), ("full", "full"), ("off", "off")]
+    assert [event["text"] for event in events] == [
+        "Copilot off.",
+        "Copilot on: it reads back, tunes and checks in.",
+        "Copilot off.",
+    ]
+    again = Session(load_config(), emit=lambda event: None)  # the next run
+    again.switch_copilot()
+    assert again.config.atc.copilot == "full"
+    never = Session(Config(), emit=lambda event: None)  # never used: the lesser help
+    never.switch_copilot()
+    assert never.config.atc.copilot == "readbacks"
 
 
 # ---- flight log and cost ----------------------------------------------------

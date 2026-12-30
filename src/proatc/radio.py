@@ -366,6 +366,8 @@ class AtisBroadcaster(threading.Thread):
         clock = getattr(self.engine, "clock", None) if self.engine else None
         if clock is not None:
             clock.running = not state.get("paused")
+        if self.engine is not None:
+            self.engine.parked(state)
         if state.get("paused"):
             return  # the sim is paused: controllers do not carry on without the aircraft
         khz, station = current_station(self.db, state)

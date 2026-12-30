@@ -4,6 +4,7 @@
 import { type SubmitEvent, useEffect, useState } from 'react'
 import type { Command, Suggestion } from '../../shared/protocol'
 import { barText } from './bar'
+import { CopilotSwitch } from './CopilotSwitch'
 import { type Numbers, shownAs } from './figures'
 import { keyFor, shortKey } from './hotkeys'
 import { ACTIVITY_LABEL, xplaneLight } from './status'
@@ -153,6 +154,7 @@ export function RadioBar({ store, send, viewKey, numbers, onFull, onExit, onKeyb
             What do I say?
             {keyFor(engine?.hotkeys, 'what_next') && <kbd>{keyFor(engine?.hotkeys, 'what_next')}</kbd>}
           </button>
+          <CopilotSwitch engine={engine} send={send} className="call hint copilot" />
         </div>
       )}
     </div>

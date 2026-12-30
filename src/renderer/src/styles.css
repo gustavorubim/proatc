@@ -1583,6 +1583,11 @@ input[type='range'] {
   fill: var(--route);
 }
 
+.tmap-waypoint-limit {
+  fill: #c9cfda;
+  font-size: 9.5px;
+}
+
 .tmap-waypoint-flown {
   opacity: 0.45;
 }
@@ -2492,6 +2497,37 @@ a.button {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 10px;
+}
+
+/* The copilot, on or off with a press: in the radio card, and among the calls of the radio bar. */
+.chip-switch {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.chip-switch:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.chip-switch.on {
+  color: #242832;
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
+.chip-switch kbd {
+  margin-left: 6px;
+  font-size: 11px;
+  background: transparent;
+  border-color: currentColor;
+  color: inherit;
+}
+
+.call.copilot.on {
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 /* ---- the call under way, and lines that came while reading back up ---- */

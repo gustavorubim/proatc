@@ -101,6 +101,29 @@ def named_path(
     return points
 
 
+def published(procedure: Procedure, kind: str, runway: str | None, route: list[str] | None) -> dict[str, dict[str, int]]:
+    """What the chart prints beside each waypoint flown, for the map: "above" and "below" in feet (the same for an "at"),
+    "kt" for a speed. As published: what a controller has cancelled or replaced since is still there."""
+    flown, ordered = _legs(procedure, kind, runway, route)
+    found: dict[str, dict[str, int]] = {}
+    for leg in flown if ordered else []:
+        limit: dict[str, int] = {}
+        upper, lower = leg.altitude_ft, leg.altitude2_ft
+        if leg.alt_descr in ("", "@") and upper:
+            limit = {"above": upper, "below": upper}
+        elif leg.alt_descr == "+" and upper:
+            limit = {"above": upper}
+        elif leg.alt_descr == "-" and upper:
+            limit = {"below": upper}
+        elif leg.alt_descr == "B":
+            limit = {name: feet for name, feet in (("above", lower), ("below", upper)) if feet}
+        if leg.speed_kt:
+            limit["kt"] = leg.speed_kt
+        if leg.fix and limit:
+            found.setdefault(leg.fix, limit)
+    return found
+
+
 NO_LEVEL_FT = 60000  # the level of a restriction that is a speed limit only: above any aircraft, it asks for no descent
 
 

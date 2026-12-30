@@ -29,6 +29,8 @@ NEAR_LUTON = {
 
 
 class FakeBridge:
+    callsign = ""
+
     def __init__(self, state, connected=True):
         self.state, self.connected = state, connected
 

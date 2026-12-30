@@ -139,12 +139,26 @@ export interface RouteProgress {
   note: 'direct' | 'vectors' | 'deviating' | ''
 }
 
-/** A waypoint of the flight plan: its name, latitude, longitude, and the part of the route it belongs to. */
+/**
+ * What a departure or an arrival publishes at a waypoint: at or above, at or below (the same for "at"), in feet, and
+ * a speed. As printed on the chart: a controller may have said otherwise since.
+ */
+export interface RouteLimit {
+  above?: number
+  below?: number
+  kt?: number
+}
+
+/**
+ * A waypoint of the flight plan: its name, latitude, longitude, the part of the route it belongs to, and what is
+ * published there, if anything.
+ */
 export type RoutePoint = [
   string,
   number,
   number,
-  'airport' | 'sid' | 'route' | 'star' | 'approach' | 'runway' | 'start'
+  'airport' | 'sid' | 'route' | 'star' | 'approach' | 'runway' | 'start',
+  RouteLimit?
 ]
 
 /**
@@ -444,6 +458,8 @@ export interface EngineState {
     hold_short?: string
     service?: string
     cleared_level?: string
+    /** Why the departure cleared is not the one filed: it does not leave from the runway in use. */
+    sid_note?: string
   } | null
   plan: {
     origin?: string
@@ -462,6 +478,8 @@ export interface EngineState {
     /** An airport of it is in the United States: the FAA's charts can be asked for with `charts`. Another one when the
      * charts the flight needs change. */
     charts?: string
+    /** Words of a route typed in that are in none of the sim's data: left out of the route. */
+    not_found?: string[]
   } | null
   /** null: no navigation data was found in the X-Plane folder. */
   navdata?: NavData | null
@@ -509,6 +527,8 @@ export interface EngineState {
       atc: {
         holding: 'never' | 'sometimes' | 'always'
         copilot: 'off' | 'readbacks' | 'full'
+        /** What the copilot does once it is switched on: what it did last. */
+        copilot_help: 'readbacks' | 'full'
         traffic: boolean
         chatter: 'off' | 'some' | 'busy'
         second_radio: boolean

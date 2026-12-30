@@ -42,6 +42,7 @@ from .procedures import (
     choose_sid,
     choose_star,
     circling_approach,
+    filed_procedure,
     given_approach,
     route_fixes,
     spoken_name,
@@ -496,6 +497,11 @@ def _departure_from(engine: Engine, airport: Airport, runway: str | None, faa: b
     if plan.cruise_ft:
         initial = min(initial, plan.cruise_ft)
     flight.sid, flight.cleared_ft, flight.clearance_runway = (sid.name if sid else None), initial, runway
+    filed = filed_procedure(engine.procedures(airport.ident).sids, plan.route, plan.sid)
+    flight.sid_note = ""
+    if filed and runway and not filed.serves(runway):
+        instead = f"{sid.name} was given instead" if sid else "none was given instead"
+        flight.sid_note = f"The departure filed, {filed.name}, does not leave from runway {runway}: {instead}."
     fixes = route_fixes(plan.route)
     flight.sid_constraints = restrictions.build_sid(engine, sid, airport, runway, fixes) if sid else []
     flight.sid_fixes = restrictions.named_path(engine, sid, "SID", airport, runway, fixes) if sid else []

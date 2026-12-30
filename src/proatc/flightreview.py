@@ -369,10 +369,13 @@ def _near(records: list[dict], record: dict) -> dict:
 def no_readback(records: list[dict]) -> list[dict]:
     """With the copilot on, an instruction nobody read back: the copilot did not see that it was waited for."""
     session = next((r for r in records if r.get("type") == "session"), {})
-    if session.get("copilot") in (None, "", "off"):
-        return []
+    mode = session.get("copilot")
     missed = []
     for index, record in enumerate(records):
+        if record.get("type") == "copilot":
+            mode = record.get("copilot")  # switched on or off in the flight
+        if mode in (None, "", "off"):
+            continue
         if record.get("type") != "atc" or not READ_BACK.search(record.get("text", "")) or not _airborne(record):
             continue
         answered = False

@@ -212,7 +212,7 @@ def matching(action: str, calls: list[dict]) -> list[dict]:
 
 def right_call(did: str, given: object, action: str, calls: list, before: list | None, frequency: str | None) -> None:
     assert did == action
-    if action in ("what_next", "explain"):
+    if action in ("what_next", "explain", "copilot"):  # no radio call
         assert given is None
     elif action == "tune":
         assert given == frequency
@@ -224,7 +224,7 @@ def right_call(did: str, given: object, action: str, calls: list, before: list |
 
 
 def why_not(action: str, calls: list[dict], just_changed: bool, frequency: str | None) -> bool:
-    if action in ("what_next", "explain"):
+    if action in ("what_next", "explain", "copilot"):  # no radio call
         return False
     if action == "tune":
         return not frequency

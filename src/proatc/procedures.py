@@ -312,13 +312,37 @@ def route_fixes(route: list[str]) -> list[str]:
     return fixes
 
 
+# A procedure's name: its waypoint or beacon, the number of its revision, and in most of the world a letter for its runway.
+PROCEDURE_NAME = re.compile(r"([A-Z]{3,5})\d([A-Z]?)")
+
+
+def _same_but_revised(name: str, other: str) -> bool:
+    """WLDKT3 and WLDKT4 are one departure, before and after it was revised. BPK7F and BPK5J are not: their letters
+    are for different runways."""
+    one, two = PROCEDURE_NAME.fullmatch(name), PROCEDURE_NAME.fullmatch(other)
+    return bool(one and two and one.groups() == two.groups())
+
+
+def filed_procedure(table: dict[str, Procedure], route: list[str], filed: str | None = None) -> Procedure | None:
+    """The departure or arrival the plan names, of those in `table`: in its own field, as SimBrief gives it, else among
+    the words of the route, as it is typed. One the data has only in another revision is taken as that one."""
+    names = [filed.upper()] if filed else [word.upper() for word in route]
+    for name in names:
+        if name in table:
+            return table[name]
+    for name in names:
+        revised = [other for other in table if _same_but_revised(name, other)]
+        if revised:
+            return table[max(revised)]
+    return None
+
+
 def choose_sid(procedures: Procedures, runway: str | None, route: list[str], filed: str | None = None) -> Procedure | None:
     """The filed SID if it serves the runway, otherwise the one that ends at the route's first fix."""
     usable = [sid for sid in procedures.sids.values() if runway is None or sid.serves(runway)]
-    if filed:
-        for sid in usable:
-            if sid.name == filed.upper():
-                return sid
+    named = filed_procedure({sid.name: sid for sid in usable}, route, filed)
+    if named:
+        return named
     fixes = route_fixes(route)
     for fix in fixes[:2]:
         matches = sorted((sid for sid in usable if fix in sid.end_fixes()), key=lambda sid: sid.name)
@@ -329,8 +353,9 @@ def choose_sid(procedures: Procedures, runway: str | None, route: list[str], fil
 
 def choose_star(procedures: Procedures, route: list[str], filed: str | None = None) -> Procedure | None:
     """The filed STAR, otherwise the one that starts at one of the route's last fixes."""
-    if filed and filed.upper() in procedures.stars:
-        return procedures.stars[filed.upper()]
+    named = filed_procedure(procedures.stars, route, filed)
+    if named:
+        return named
     fixes = route_fixes(route)
     for fix in reversed(fixes[-2:]):
         matches = sorted((star for star in procedures.stars.values() if fix in star.start_fixes()), key=lambda s: s.name)

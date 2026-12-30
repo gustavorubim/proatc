@@ -2,7 +2,15 @@
 // The engine sends metres east and north; on screen, y runs down, so north is negated here and nowhere else.
 // The traffic map gets latitudes and longitudes: project() turns them into the same metres east and north.
 
-import type { Chart, RoutePoint, RouteProgress, TaxiView, TrafficTarget, TrafficView } from '../../shared/protocol'
+import type {
+  Chart,
+  RouteLimit,
+  RoutePoint,
+  RouteProgress,
+  TaxiView,
+  TrafficTarget,
+  TrafficView
+} from '../../shared/protocol'
 
 export interface Box {
   x: number
@@ -612,6 +620,30 @@ export interface RouteMark {
   when: 'flown' | 'next' | 'ahead'
   /** Whether its name is written. */
   named: boolean
+  /** What is published there, as it is written; empty for nothing. */
+  limit: string
+  /** Whether that is written under the name. */
+  limited: boolean
+}
+
+/** An altitude as a chart prints it: in feet, or a flight level from 18,000 ft, where they begin in the United States. */
+const level = (feet: number): string => (feet >= 18000 ? `FL${Math.round(feet / 100)}` : feet.toLocaleString('en-US'))
+
+/** What is published at a waypoint, in words short enough for the map: "6,700 or above", "FL240 to FL200 · 280 kt". */
+export function limitText(limit: RouteLimit | undefined): string {
+  if (!limit) return ''
+  const { above, below, kt } = limit
+  const altitude =
+    above && below
+      ? above === below
+        ? `at ${level(above)}`
+        : `${level(above)} to ${level(below)}`
+      : above
+        ? `${level(above)} or above`
+        : below
+          ? `${level(below)} or below`
+          : ''
+  return [altitude, kt ? `${kt} kt` : ''].filter(Boolean).join(' · ')
 }
 
 /**
@@ -630,11 +662,11 @@ export function routeMarks(
   most = 40
 ): RouteMark[] {
   const marks: RouteMark[] = []
-  points.forEach(([name, lat, lon, kind], index) => {
+  points.forEach(([name, lat, lon, kind, published], index) => {
     const at = screen(project({ lat, lon }, centre))
     if (!inBox(box, at)) return
     const when = next === null || index > next ? 'ahead' : index === next ? 'next' : 'flown'
-    marks.push({ index, name, kind, at, when, named: false })
+    marks.push({ index, name, kind, at, when, named: false, limit: limitText(published), limited: false })
   })
   const rank = (mark: RouteMark): number =>
     mark.when === 'next' ? -1 : mark.when === 'ahead' ? mark.index : 2 * points.length - mark.index
@@ -653,6 +685,21 @@ export function routeMarks(
     mark.named = true
     chosen.push(mark)
   }
+  // What is published at a waypoint goes under its name, where it covers no name and nothing written before it. Behind
+  // the aircraft it no longer matters.
+  const covers = (one: RouteMark, other: RouteMark, below: number, high: number, long: string): boolean =>
+    Math.abs(one.at[1] + 7 * unit - (other.at[1] + below * unit)) < high * unit &&
+    other.at[0] - 4 * unit < one.at[0] + wide(one.limit) &&
+    one.at[0] - 4 * unit < other.at[0] + wide(long)
+  for (const mark of chosen) {
+    if (!mark.limit || mark.when === 'flown') continue
+    const crowded = chosen.some(
+      (other) =>
+        other !== mark &&
+        (covers(mark, other, -4, 11, other.name) || (other.limited && covers(mark, other, 7, 11, other.limit)))
+    )
+    mark.limited = !crowded
+  }
   return marks
 }
 
@@ -667,10 +714,20 @@ export function clearOfRoute(marks: RouteMark[], at: XY, from: XY, to: XY, unit:
     const right = (mark.at[0] - at[0]) / unit
     const below = (mark.at[1] - at[1]) / unit
     // A waypoint's mark and its name: from just left of it to the end of the name, the name above the line.
+    const long = Math.max(mark.name.length, mark.limited ? mark.limit.length : 0)
     return (
-      from[0] < right + 9 + mark.name.length * 6.5 && to[0] > right - 5 && from[1] < below + 4 && to[1] > below - 14
+      from[0] < right + 9 + long * 6.5 &&
+      to[0] > right - 5 &&
+      from[1] < below + (mark.limited ? 11 : 4) &&
+      to[1] > below - 14
     )
   })
+}
+
+/** What a waypoint says when it is pointed at: its name, whether it is the next one, and what is published there. */
+export function waypointTitle(mark: RouteMark): string {
+  const name = mark.when === 'next' ? `${mark.name}: your next waypoint` : mark.name
+  return mark.limit ? `${name}, published: ${mark.limit}` : name
 }
 
 /** A distance as the readout writes it: "3.8 nm" close in, "136 nm" further out. */
@@ -680,12 +737,13 @@ function miles(nm: number): string {
 
 /**
  * How the flight is following its plan, in a line or two: the waypoint being flown to and how far it is, then
- * how far to which side of the track the aircraft is, or why that is not said.
+ * how far to which side of the track the aircraft is, or why that is not said. `limit`: what is published there.
  */
-export function routeReadout(route: RouteProgress): string[] {
+export function routeReadout(route: RouteProgress, limit = ''): string[] {
   const lines: string[] = []
   if (route.next !== null && route.to_next_nm !== null) {
     lines.push(`Next ${route.to || 'waypoint'} · ${miles(route.to_next_nm)}`)
+    if (limit) lines.push(limit)
   }
   if (route.note === 'direct') lines.push(`Direct to ${route.to || 'it'}`)
   else if (route.note === 'vectors') lines.push('On a heading from the controller')

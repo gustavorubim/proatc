@@ -19,6 +19,7 @@ import httpx
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
+from .outside import read_json
 from .phraseology import filed_callsign, spoken_callsign
 
 if TYPE_CHECKING:
@@ -62,6 +63,7 @@ DATAREFS = {
     "com2_power": "sim/cockpit2/radios/actuators/com2_power",
     "bus_volts": "sim/cockpit2/electrical/bus_volts",
     "aircraft_file": "sim/aircraft/view/acf_relative_path",
+    "livery": "sim/aircraft/view/acf_livery_index",  # its number; its folder is read apart (airframes.py)
     "zulu_seconds": "sim/time/zulu_time_sec",
     # Weather at the aircraft (names from the sim's DataRefs.txt).
     "wx_qnh_pas": "sim/weather/aircraft/qnh_pas",
@@ -352,6 +354,21 @@ class XPBridge:
             raise SimUnavailable(f"X-Plane did not answer: {error}") from error
         if response.status_code != 200:
             raise SimUnavailable(f"X-Plane refused the change ({response.status_code}).")
+
+    def read_text(self, name: str) -> str:
+        """One dataref by its own name, read once: for text the sim is slow to give. Empty when the sim has none so called."""
+        try:
+            response = httpx.get(f"{self.rest}/datarefs", params={"filter[name]": name}, timeout=5)
+            found = read_json(response.text)["data"] if response.status_code == 200 else []
+            if not found:
+                return ""
+            response = httpx.get(f"{self.rest}/datarefs/{int(found[0]['id'])}/value", timeout=5)
+            text = decode_value(found[0]["value_type"], read_json(response.text)["data"])
+            return text if isinstance(text, str) else ""
+        except httpx.HTTPError as error:
+            raise _unavailable(error) from error
+        except (ValueError, LookupError, AttributeError, TypeError, OverflowError) as error:  # no answer the sim gives
+            raise SimUnavailable(f"X-Plane did not give {name}.") from error
 
     def read_once(self) -> SimState:
         """One REST read of every dataref; used by `proatc check`."""

@@ -17,6 +17,7 @@ import {
   finalLines,
   inBox,
   labelled,
+  limitText,
   linesBox,
   linesServe,
   longestRunway,
@@ -36,6 +37,7 @@ import {
   screenLine,
   showsIdent,
   targetLabel,
+  waypointTitle,
   targetTitle,
   tilePlace,
   tileSize,
@@ -334,7 +336,7 @@ export function TrafficMap({
   const cities = (on('cities') ? placesShown(allPlaces(), bounds, centre, unit) : []).filter((place) =>
     clearOfRoute(marks, place.at, [-3, -7], [5 + place.name.length * 6.5, 7], unit)
   )
-  const readout = following ? routeReadout(following) : []
+  const readout = following ? routeReadout(following, limitText(waypoints?.[following.next ?? -1]?.[4])) : []
   const off = view.status.off === true
 
   return (
@@ -494,7 +496,7 @@ export function TrafficMap({
 
         {marks.map((mark) => (
           <g key={mark.index} className={`tmap-waypoint tmap-waypoint-${mark.when}`} transform={pixels(mark.at)}>
-            <title>{mark.when === 'next' ? `${mark.name}: your next waypoint` : mark.name}</title>
+            <title>{waypointTitle(mark)}</title>
             <circle className="tmap-hit" r={7} />
             {mark.kind === 'airport' || mark.kind === 'runway' || mark.kind === 'start' ? (
               <circle className="tmap-waypoint-mark" r={mark.when === 'next' ? 4 : 2.5} />
@@ -507,6 +509,11 @@ export function TrafficMap({
             {mark.named && (
               <text className="tmap-text tmap-waypoint-name" x={7} y={-4}>
                 {mark.name}
+              </text>
+            )}
+            {mark.limited && (
+              <text className="tmap-text tmap-waypoint-limit" x={7} y={7}>
+                {mark.limit}
               </text>
             )}
           </g>

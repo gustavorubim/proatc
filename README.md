@@ -34,7 +34,7 @@ The tutorial goes from installing the app through a complete flight to every fea
 - **Arrivals paced like real ones.** Approach slows you down where real airliners slow down, measured on 48,400 real arrivals: nothing below 250 knots while you are still high, 220 or 210 on the way round, 180 near final. No two arrivals are slowed at exactly the same mile. Your final is as long as the traffic makes it: about 9 miles when nobody else is landing, 12 behind three others, measured on 20,370 real arrivals. Approach leaves you on the arrival you filed for as long as it takes you where it would. You can ask for normal speed or for a short approach, and a centre may give you a shortcut. [How it works](docs/how-it-works.md).
 - **Airport map.** Your taxi route is highlighted on a map of the airport, with the runway to hold short of.
 - **Speak, click or type.** Every call you can make is also a button, so you never get stuck.
-- **Help when you need it.** "What do I say?" gives you the next call, "Phraseology" turns what you type in your own words into the proper call, and a copilot can do the radio for you.
+- **Help when you need it.** "What do I say?" gives you the next call, "Phraseology" turns what you type in your own words into the proper call, and a copilot can do the radio for you, switched on and off with one button.
 - **Real-world traffic.** The real aircraft around you on a live map, with controllers who see them and fit you in. You get the runway they are really using, and you hear them on the frequency. [More below](#real-world-traffic).
 - **Datalink (CPDLC), on trial.** Clearances, levels and hand-offs by text on the aircraft's own screens, for the Zibo 737 and the ToLiss Airbuses. All on your computer, with no network account. [How to use it](docs/cpdlc.md).
 - **Plan and sim on the same data.** Pro ATC shows which navigation data cycle (AIRAC) your sim has and whether it is the current one, and tells you when a SimBrief plan was made on another one, naming a filed departure or arrival the sim does not have.
@@ -67,7 +67,9 @@ The window comes in two layouts, and both show the same things. "Panels" is the 
 
 ![The Flight card with "Cirrus 4 Golf Romeo" being typed, and after it is set, when the tower calls the flight Cirrus four Golf Romeo](docs/callsign.png)
 
-The controllers use the callsign of the flight plan and, with none filed, the registration in the aircraft's file. To fly under another one, press "change callsign" on the Flight card and type it: an airline's flight number (BAW123 is spoken "Speedbird one two three"), a registration (N512SR), or a name and a number (Cirrus 4GR is spoken "Cirrus four Golf Romeo"). "Cirrus 4 Golf Romeo" and "Speedbird 123" are read too. It needs no flight plan and no change to the aircraft's files, and it is kept for the next flights. "Use the plan's or the aircraft's", in the same place, goes back, and so does loading a flight plan that has a callsign of its own.
+The controllers use the callsign of the flight plan and, with none filed, the registration in the aircraft's file. To fly under another one, press "change callsign" on the Flight card and type it: an airline's flight number (BAW123 is spoken "Speedbird one two three"), a registration (N512SR), or a name and a number (Cirrus 4GR is spoken "Cirrus four Golf Romeo"). "Cirrus 4 Golf Romeo" and "Speedbird 123" are read too. It needs no flight plan and no change to the aircraft's files.
+
+It is kept for the aircraft and its livery, and comes back with them: the airliner in one airline's colours keeps its flight number, and the Cessna its own. "Use the plan's or the aircraft's", in the same place, forgets it. A flight plan with a callsign of its own is flown under that one, and the one typed is back when the plan is cleared.
 
 ## The radio bar
 
@@ -92,6 +94,10 @@ Over X-Plane in full screen, the bar has been reported to open but to take the s
 ![The traffic map: a departure at Los Angeles held for a real aircraft on a two mile final](docs/traffic-map.png)
 
 Switch on "Real-world traffic" in Settings and the aircraft flying right now around where you are in the sim appear on a live map in the window. The controllers see them too: tower holds your departure for a real aircraft on final, tells you that you are number two, and radar calls the traffic that will pass close.
+
+Your route is drawn with its departure (SID) and arrival (STAR), and each waypoint says which altitude and speed are published there ("6,700 or above · 250 kt"). A controller may have cleared you to something else: then that counts.
+
+![The route on the map: the next waypoint of the departure at 6,700 or above and 250 knots, the one after it between 12,000 and 15,000](docs/map-limits.png)
 
 Under the aircraft the map shows your route, the terrain, the water, borders, airspace and the names of cities: each can be switched on and off under "Layers". Terrain, water, borders and airspace come from your own X-Plane, so nothing is downloaded for them. With real-world traffic off the map is still there, without the real aircraft, and sends nothing.
 

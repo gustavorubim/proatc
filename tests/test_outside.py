@@ -66,6 +66,7 @@ from proatc import (
 )
 from proatc import config as config_module
 from proatc import phraseology as say
+from proatc.airframes import LIVERY, Airframes
 from proatc.centers import CenterIndex
 from proatc.config import Config, Llm
 from proatc.engine import Engine
@@ -74,7 +75,7 @@ from proatc.intents import Intent, parse_json
 from proatc.navdata import AirportDB, build_index, distance_nm
 from proatc.outside import read_json
 from proatc.ptt import PushToTalk
-from proatc.xpbridge import DATAREFS, XPBridge
+from proatc.xpbridge import DATAREFS, SimUnavailable, XPBridge
 
 from . import test_datalink
 from .hostile import NASTY, damaged, not_numbers, spoiled
@@ -127,6 +128,12 @@ def from_a_file(name: str, read: Callable[[Path], Any]) -> Callable[[str], Any]:
         return read(path)
 
     return take
+
+
+def callsigns_kept(path: Path) -> dict[str, str]:
+    known = Airframes(XPBridge(), path, lambda callsign: None)
+    known.name_of = "Aircraft/a.acf | liveries/Blue"
+    return {known.name_of: known.callsign()}
 
 
 def controller() -> llm.Controller:
@@ -238,6 +245,9 @@ WAYS: dict[str, Way] = {
     "the last sound check": Way({"verdict": "fine", "steps": []}, from_a_file("sound-check.json", lambda path: soundcheck.last(path.parent)), numbers=False),
     "radios that had power": Way({"Aircraft/a.acf": ["com1", "volts"]},
                                  from_a_file("radios.json", lambda path: radiopower.RadioPower(path).off(FLYING))),
+    "the callsigns of the aircraft": Way({"Aircraft/a.acf | liveries/Blue": "WLD451"}, from_a_file("callsigns.json", callsigns_kept), numbers=False),
+    "the livery": Way({"data": [{"id": 5, "value_type": "data", "name": "x"}]}, from_the_web(lambda: XPBridge().read_text(LIVERY)),
+                      (SimUnavailable,), numbers=False),
 }  # fmt: skip
 
 
@@ -427,6 +437,7 @@ READ_BY = {  # module.function: the way it belongs to, a test of this file, or w
     "server.AppServer._serve": "test_the_window", "server.AppServer._page": INSTALLED, "server.save_key": OURS,
     "datalink._Handler": "test_the_datalink", "datalink._Handler.do_POST": "test_the_datalink",
     "config._parsed": "settings.json", "config.load_config": "settings.json", "config._env_text": "test_the_key_is_found", "config.write_whole": WRITES,
+    "airframes.Airframes.__init__": "the callsigns of the aircraft", "airframes.Airframes.look": "the livery", "xpbridge.XPBridge.read_text": "the livery",
     "radiopower.RadioPower.__init__": "radios that had power", "soundcheck.last": "the last sound check",
     "report.journal_copy": "a journal", "report.write": WRITES, "replay.load": "a journal", "flightlog.has_flight": "a journal",
     "flightlog.FlightLog.keep_journal": WRITES, "flightreview.flights": "a journal", "flightreview.share": "a journal",

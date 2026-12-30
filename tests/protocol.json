@@ -253,7 +253,8 @@
                 "stand?": "string",
                 "hold_short?": "string",
                 "service?": "string",
-                "cleared_level?": "string"
+                "cleared_level?": "string",
+                "sid_note?": "string"
               }
             }
           ]
@@ -273,7 +274,8 @@
                 "source?": "string",
                 "airac?": "string",
                 "briefing?": "string",
-                "charts?": "string"
+                "charts?": "string",
+                "not_found?": { "list": "string" }
               }
             }
           ]
@@ -490,6 +492,7 @@
                   "fields": {
                     "holding": { "any": [{ "is": "never" }, { "is": "sometimes" }, { "is": "always" }] },
                     "copilot": { "any": [{ "is": "off" }, { "is": "readbacks" }, { "is": "full" }] },
+                    "copilot_help": { "any": [{ "is": "readbacks" }, { "is": "full" }] },
                     "traffic": { "any": [{ "is": false }, { "is": true }] },
                     "chatter": { "any": [{ "is": "off" }, { "is": "some" }, { "is": "busy" }] },
                     "second_radio": { "any": [{ "is": false }, { "is": true }] },
@@ -876,8 +879,10 @@
                   { "is": "runway" },
                   { "is": "start" }
                 ]
-              }
-            ]
+              },
+              { "fields": { "above?": "number", "below?": "number", "kt?": "number" } }
+            ],
+            "least": 4
           }
         }
       }
