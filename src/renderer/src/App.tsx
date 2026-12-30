@@ -574,11 +574,10 @@ function CentreCard({ engine, send }: CardProps) {
   )
 }
 
-function AirportCard({ engine, send }: CardProps) {
+function AirportCard({ engine, send, onAtis }: CardProps & { onAtis: (airport: string) => void }) {
   const radio = engine?.radio
   const airport = engine?.airport
   const canTune = Boolean(engine?.status.can_tune && engine.status.sim)
-  const [reading, setReading] = useState(false)
   if (!airport) return null
   return (
     <section className="card grow">
@@ -614,10 +613,7 @@ function AirportCard({ engine, send }: CardProps) {
           </div>
         )
       )}
-      <RealAtisLine real={airport.real_atis} onOpen={() => setReading(true)} />
-      {reading && airport.real_atis && (
-        <RealAtisDialog real={airport.real_atis} airport={airport.ident} onClose={() => setReading(false)} />
-      )}
+      <RealAtisLine real={airport.real_atis} onOpen={() => onAtis(airport.ident)} />
       <ul className="freqs">
         {airport.frequencies.map((frequency) => (
           <li
@@ -726,6 +722,7 @@ export function App() {
     })
   }, [])
   const [planOpen, setPlanOpen] = useState<PlanTab | null>(null)
+  const [atisOpen, setAtisOpen] = useState<string | null>(null)
   const [mapOpen, setMapOpen] = useState(savedMapChoice)
   const [mapKind, setMapKind] = useState<MapKind>(savedMapKind)
   const [layout, setLayout] = useState<Layout>(savedLayout)
@@ -792,6 +789,10 @@ export function App() {
     if (askBriefing) send({ cmd: 'briefing' })
   }, [askBriefing, briefingId, send])
   if (planOpen && engine && !briefingId && !engine.plan?.charts) setPlanOpen(null) // the plan was cleared
+  // The real ATIS is open for one airport: at another, or once it has none, it is closed and stays closed.
+  const readable = atisOpen && engine?.airport?.ident === atisOpen ? engine.airport.real_atis : undefined
+  const atis = readable?.broadcasts.length ? readable : undefined
+  if (atisOpen && engine && !atis) setAtisOpen(null)
   const runwaysInUse = [...(engine?.airport?.runways_in_use ?? []), engine?.flight?.assigned_runway ?? ''].filter(
     Boolean
   )
@@ -1001,7 +1002,7 @@ export function App() {
           <aside className="side">
             <TunedCard engine={engine} send={send} />
             <CentreCard engine={engine} send={send} />
-            <AirportCard engine={engine} send={send} />
+            <AirportCard engine={engine} send={send} onAtis={setAtisOpen} />
           </aside>
         ) : (
           <aside className="side">
@@ -1009,7 +1010,7 @@ export function App() {
             <FlightCard engine={engine} send={send} />
             <PlanCard engine={engine} send={send} onOpen={setPlanOpen} />
             <CentreCard engine={engine} send={send} />
-            <AirportCard engine={engine} send={send} />
+            <AirportCard engine={engine} send={send} onAtis={setAtisOpen} />
           </aside>
         )}
 
@@ -1204,6 +1205,7 @@ export function App() {
           onClose={() => setPlanOpen(null)}
         />
       )}
+      {atis && atisOpen && <RealAtisDialog real={atis} airport={atisOpen} onClose={() => setAtisOpen(null)} />}
       {store.debrief && <DebriefDialog debrief={store.debrief} onClose={closeDebrief} />}
       {store.review && (
         <ReviewDialog

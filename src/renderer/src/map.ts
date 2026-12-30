@@ -325,8 +325,13 @@ export function seenRunwaysText(airport: string, seen: TrafficView['status']['ru
 export const TRAFFIC_OFF =
   'Real-world traffic is off: no real aircraft are shown. To switch it on: Settings, Controllers'
 
-/** The traffic map's caption: where the aircraft come from and how fresh they are, then anything worth a line. */
-export function trafficCaption(status: TrafficView['status']): CaptionLine[] {
+/**
+ * The traffic map's caption: where the aircraft come from and how fresh they are, then anything worth a line. With
+ * `info` off only what the pilot has to know is left: what is wrong with the feed, and what the controller is
+ * holding the flight for.
+ */
+export function trafficCaption(status: TrafficView['status'], info = true): CaptionLine[] {
+  if (!info) return trafficCaption(status).filter((line) => line.tone !== 'plain')
   if (status.off) return [{ text: TRAFFIC_OFF, tone: 'plain' }]
   const first = [status.recorded ? 'Saved feed' : 'Real traffic']
   if (status.age_s === null) {
