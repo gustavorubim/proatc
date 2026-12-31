@@ -44,7 +44,7 @@ SHAPES: dict[str, tuple[int, ...]] = {
 LEADS = (75, 105)  # an arrival with a part for each runway, that ends where an approach to it begins
 TOWNS = (
     ("Ash", "Birch", "Cold", "Dun", "Elm", "Fair", "Green", "Hazel", "Iron", "King"),
-    ("bridge", "bury", "combe", "field", "ford", "haven", "mouth", "port", "stead", "wick", "ton", "well"),
+    ("bridge", "bury", "combe", "field", "ford", "haven", "mouth", "port", "stead", "wick", "ton", "well", "stock", "worth"),
 )
 PLAIN = ("joins", "short", "beside", "none")
 LEVELS = ("at", "windows", "none", "above", "below", "close", "speeds", "mixed", "hole", "last")
@@ -122,6 +122,13 @@ ADDED: tuple[dict[str, str], ...] = (
     # No centre over the airport.
     {"arrival": "short", "levels": "windows", "centres": "none over it"},
     {"arrival": "none", "levels": "none", "centres": "none over it"},
+    # An arrival for each runway, as most of Europe has them, from the same waypoint and flown to final: filed for the
+    # other runway than the one in use. They end where an approach begins, or at the final approach fix of one that
+    # has no first fix in the data.
+    {"arrival": "one each", "approach": "ils", "levels": "at"},
+    {"arrival": "one each", "approach": "bare ils", "levels": "none"},
+    {"arrival": "one each", "approach": "letters", "levels": "windows", "grid": "high"},
+    {"arrival": "one each", "approach": "bare ils", "levels": "above", "sectors": "one mountain"},
 )
 
 COMMON = "ALL"
@@ -202,7 +209,8 @@ class Approach:
     def legs(self, fix: str) -> list[Leg]:
         """From this initial fix to the last fix before the runway."""
         legs: list[Leg] = []
-        for leg in [*self.ways_in[fix], *self.final]:
+        joined = next((n for n, leg in enumerate(self.final) if leg.fix == fix), 0) if not self.ways_in[fix] else 0
+        for leg in [*self.ways_in[fix], *self.final[joined:]]:
             if not legs or legs[-1].fix != leg.fix:
                 legs.append(leg)
         return legs
@@ -212,6 +220,10 @@ class Approach:
 class Star:
     name: str
     parts: dict[str, list[Leg]]  # "ALL", then one for each runway end that has its own
+    names: dict[str, str] = field(default_factory=dict)  # an arrival of its own for each runway end: what each is called
+
+    def named(self, runway: Runway) -> str:
+        return self.names.get(runway.end, self.name)
 
     def legs(self, runway: Runway | None) -> list[Leg]:
         """As flown to this runway; to no runway yet, what is common to them all."""
@@ -383,6 +395,9 @@ def _approaches(place: Place, runway: Runway, kind: str, side: int, names: Names
         found = [Approach(f"H{ident}{letter('Y')}", runway, {near.fix: way}, [way[-1]])]
     elif kind in ("vor", "bare ils"):
         found = [Approach(f"{'D' if kind == 'vor' else 'I'}{ident}", runway, {}, final)]
+        if place.made_of["arrival"] == "one each":
+            found[0].ways_in[faf.fix] = []  # the arrivals end at it
+            return found, faf
     elif kind == "no heights":
         bare = [Leg(each.fix, each.at, role=each.role) for each in final]
         found = [Approach(f"I{ident}", runway, {}, bare)]
@@ -477,6 +492,7 @@ def _arrival(place: Place, side: int, ways_in: dict[str, Leg | None], names: Nam
         "beside": [runway.at(30, 6 * side), runway.at(15, 2 * side)],
         "parts": [place.out(40)],
         "leads": [place.out(40)],
+        "one each": [place.out(40)],
     }
     spaced = _more if place.made_of.get("waypoints") == "many" else list
     points = spaced([*outer, *tails[shape]])
@@ -489,6 +505,7 @@ def _arrival(place: Place, side: int, ways_in: dict[str, Leg | None], names: Nam
         "beside": 16.0,
         "parts": 50.0,
         "leads": 50.0,
+        "one each": 50.0,
     }.get(shape, 19.0)
     joins = iaf is not None and shape in ("joins", "loop", "beyond", "across")
 
@@ -504,18 +521,22 @@ def _arrival(place: Place, side: int, ways_in: dict[str, Leg | None], names: Nam
         return legs
 
     parts = {COMMON: drawn(points, onward, iaf if joins else None)}
-    if shape in ("parts", "leads"):
+    if shape in ("parts", "leads", "one each"):
         splits = parts[COMMON][-1]
         for end in place.runways.values():
             here = 1 if distance_nm(*end.at(0, 9), *splits.at) < distance_nm(*end.at(0, -9), *splits.at) else -1
             behind = distance_nm(*end.at(-14, 7 * here), *splits.at) < distance_nm(*end.at(14, 7 * here), *splits.at)
             way = [end.at(0, 8 * here), end.at(14, 7 * here)] if behind else [end.at(24, 7 * here), end.at(15, 3 * here)]
-            last = ways_in[end.end] if shape == "leads" else None
+            last = ways_in[end.end] if shape != "parts" else None
             if last is not None:
                 here = 1 if distance_nm(*end.at(15, 7), *last.at) < distance_nm(*end.at(15, -7), *last.at) else -1
                 way = [end.at(-3, 9 * here), end.at(8, 9 * here), last.at] if behind else [last.at]
             parts[end.end] = [splits, *drawn(spaced([splits.at, *way]), 22.0 if last is None else 19.0, last)[1:]]
-    return Star(f"{parts[COMMON][0].fix[:4]}{rng.randrange(1, 9)}{'A' if not place.american else ''}", parts)
+    star = Star(f"{parts[COMMON][0].fix[:4]}{rng.randrange(1, 9)}{'A' if not place.american else ''}", parts)
+    if shape == "one each":
+        star.names = {end: f"{star.name[:5]}{letter}" for end, letter in zip(place.runways, "STUV")}
+        star.name = next(name for end, name in star.names.items() if end != runway.end)
+    return star
 
 
 def _departure(place: Place, number: int, names: Names) -> Sid:
@@ -729,7 +750,9 @@ class World:
         place.star = _arrival(place, side, ways, names, rng)
         if place.star and number % 4 == 1:
             self.navaids.append(_begin_at_navaid(place, place.star.parts[COMMON], number))
-            place.star.name = place.star.parts[COMMON][0].fix + place.star.name[4:]
+            begins = place.star.parts[COMMON][0].fix
+            place.star.name = begins + place.star.name[4:]
+            place.star.names = {end: begins + name[4:] for end, name in place.star.names.items()}
         _safe_altitudes(place, made_of["sectors"], made_of["grid"], side)
         self._rows(place, number)
         return place
@@ -767,7 +790,7 @@ class World:
     def _aside(self, place: Place, number: int) -> Place:
         """The airport a flight may divert to: with charts of its own, and its approach controller on the frequency of
         another airport that lies nearer to where the flight turns away."""
-        letters, step = "ABCDEFGHJKLM", number * 25 % 900
+        letters, step = "ABCDEFGHJKLMNPQRSTUV", number * 25 % 900
         ident, at = f"VQ{letters[number // 10]}{letters[number % 10]}", place.out(*ASIDE)
         elevation, kind = (100, 4900, 1500)[number % 3], ("letters", "ils", "vor", "ils and rnav")[number % 4]
         strips = _runways(at, (number * 50 + 10) % 360, False, False)
@@ -799,7 +822,13 @@ class World:
     def _rows(self, place: Place, number: int) -> None:
         """The place's charts as the sim's files have them."""
         rows: list[str] = []
-        if place.star:
+        if place.star and place.star.names:
+            for end, called in place.star.names.items():
+                rows += [
+                    "STAR:" + leg.row(f"{(index + 1) * 10:03d},5,{called},RW{place.runways[end].padded}", index == 0)
+                    for index, leg in enumerate(place.star.legs(place.runways[end]))
+                ]
+        elif place.star:
             for part, legs in place.star.parts.items():
                 name = place.runways[part].padded if part in place.runways else ""
                 part_of = f"RW{name}" if name else "ALL"

@@ -75,10 +75,10 @@ def test_a_pilot_who_asks_for_the_rnav_z_is_cleared_for_it_via_the_fix_the_arriv
     assert asked.text == f"{CALLSIGN}, roger, expect R NAV Zulu approach runway two seven"
     engine.flight.pending = None
     cleared = engine.tick(approach, WESTERLY, ON_THE_ARRIVAL)
-    assert "route direct Wside" in cleared.text
+    assert "continue on the West one Alfa arrival" in cleared.text  # which ends there: not direct past it
     assert "cleared R NAV Zulu approach runway two seven via Wside, report established" in cleared.text
     arrival = engine.flight.arrival
-    assert (arrival.procedure.ident, arrival.via, engine.flight.direct_to) == ("R27-Z", "WSIDE", "WSIDE")
+    assert (arrival.procedure.ident, arrival.via, engine.flight.direct_to) == ("R27-Z", "WSIDE", None)
     labels = [item["label"] for item in engine.suggestions(approach, WESTERLY, ON_THE_ARRIVAL)]
     assert "Request RNAV Y approach" not in labels  # cleared already: no switching now
     # Short of the initial fix the aircraft is not on the approach: "established" is not offered, and said anyway

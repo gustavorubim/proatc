@@ -499,7 +499,7 @@ def build_state(session: Session, db: AirportDB | None, failed: list | None = No
         "airport": None,
         "flight": None,
         "plan": None,
-        "simbrief_user": _part(failed, "SimBrief name", lambda: load_settings().get("simbrief_user", ""), ""),
+        "simbrief_user": _part(failed, "SimBrief name", lambda: str(load_settings().get("simbrief_user") or ""), ""),
         "callsign_set": str(getattr(getattr(session, "bridge", None), "callsign", "") or ""),
         "suggestions": [],
         "airspace": [],

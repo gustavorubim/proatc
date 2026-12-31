@@ -344,7 +344,8 @@ def test_an_initial_approach_fix_beyond_the_runway_is_not_flown_to(world):  # no
     airport = db.airport("LFXX")
     fixes = {"FARSD": (51.0, 4.9), "NEARS": (51.0, 5.75)}  # west of the field, and out on the approach to 27
     engine.navfix = SimpleNamespace(position=lambda fix, lat, lon, within=400: fixes.get(fix))
-    approach = SimpleNamespace(kind="R", initial_fixes=lambda: [("FARSD", 4000), ("NEARS", 4000)])
+    fixed = [("FARSD", 4000), ("NEARS", 4000)]
+    approach = SimpleNamespace(kind="R", initial_fixes=lambda: fixed, ways_in=lambda: fixed)
     arrival = ifr.Arrival("LFXX", "27", "R NAV", 2500, 270.0, (51.0, 5.37), procedure=approach)
     from_the_west = at(51.0, 4.5, feet=9000, heading=90)
     position = locate(from_the_west["lat"], from_the_west["lon"], arrival.threshold, arrival.course_true)
@@ -370,7 +371,8 @@ def test_an_r_nav_approach_is_never_cleared_below_the_minimum_sector_altitude(wo
     fixes = {"NEARS": (51.0, 5.75), "FARRR": (51.0, 6.45)}  # 14 and 40 miles out on the approach to 27
     engine.navfix = SimpleNamespace(position=lambda fix, lat, lon, within=400: fixes.get(fix), grid_safe_ft=lambda *_: 0)
     for fix, aircraft_lon, expected in (("FARRR", 7.2, 14400), ("NEARS", 6.2, None)):
-        procedure = SimpleNamespace(kind="R", initial_fixes=lambda fix=fix: [(fix, 4000)], transitions={}, final=[])
+        begins = lambda fix=fix: [(fix, 4000)]  # noqa: E731
+        procedure = SimpleNamespace(kind="R", initial_fixes=begins, ways_in=begins, transitions={}, final=[])
         engine.flight.arrival = ifr.Arrival("LFXX", "27", "R NAV", 2500, 270.0, (51.0, 5.37), procedure=procedure)
         raw = at(51.0, aircraft_lon, feet=22000, heading=270)
         position = locate(raw["lat"], raw["lon"], (51.0, 5.37), 270.0)

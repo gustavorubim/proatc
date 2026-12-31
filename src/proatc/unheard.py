@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 # What deciding an instruction may change in a flight. Not what was seen of the aircraft in the same look: that stands.
 DECIDED = (
     "phase", "runway", "cleared_ft", "level_said", "arrival", "star", "star_procedure", "star_path", "star_fixes", "star_runway",
+    "constraints",
     "descent_given", "descent_discretion", "via_arrival", "via_to_ft", "told_approach", "approach_told_by", "told_sector",
     "left_sector", "sector_ahead", "told_departure", "told_vacate", "told_leaving", "direct_to", "next_frequency",
     "next_contact", "handoffs", "heading_assigned", "qnh_told", "shortcut_decided", "awaiting_landing", "cleared_behind", "going_around",

@@ -342,7 +342,7 @@ def expected_approach(engine: Engine, airport: Airport, issue: Issue | None, raw
     weather = issue.weather if issue else weather_at(engine, airport, raw)
     runway = landing_runway(engine, airport, active, weather)
     procedures = engine.procedures(airport.ident)
-    fixes = ifr.arrival_fixes(engine, airport)
+    fixes = ifr.arrival_fixes(engine, airport, runway)
     in_use = real_approach(airport.ident, runway)
     found = given_approach(procedures, runway, flight.requested_approach, flight.requested_variant, in_use, fixes)
     named = f"{found.spoken} {say.PHONETIC[found.variant]}" if found and found.variant else found.spoken if found else "visual"
@@ -849,7 +849,8 @@ def runway_request(
         if station.kind == "approach" and not is_centre(station):
             new = ifr.replan(engine, station, issue, raw)
             if new:
-                return _reply(engine, f"{callsign}, {hello}roger, expect {new.words()}", {"runway": new.runway})
+                arrival_given = ifr._new_star(engine, airport)
+                return _reply(engine, f"{callsign}, {hello}roger, {arrival_given}expect {new.words()}", {"runway": new.runway})
         return _reply(engine, f"{callsign}, {hello}roger, expect runway {spoken}")
     if flight.phase in (Phase.LANDING_CLEARED, Phase.TAKEOFF_CLEARED) and flight.runway:
         cleared = "cleared to land" if airborne else "cleared for takeoff"

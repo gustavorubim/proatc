@@ -336,7 +336,7 @@ def test_on_the_way_to_an_initial_fix_beyond_the_runway_an_aircraft_crossing_fin
         *[line for line in STAR if line.startswith("APPCH")],
     ]
     # South west of the field, past the runway's far end; its legs run east, south of final, and turn in at IF27.
-    fixes = NavFix(fixes={**FIXES.fixes, "SJOIN": [(50.5, 4.6)], "IAFSW": [(50.83, 5.15)], "BASES": [(50.83, 5.65)]})
+    fixes = NavFix(fixes={**FIXES.fixes, "SJOIN": [(50.3, 6.0)], "IAFSW": [(50.83, 5.15)], "BASES": [(50.83, 5.65)]})
     filed = FlightPlan("EGXX", "LFXX", ["SJOIN", "SOUT1A"], 36000, star="SOUT1A", arrival_runway="27")
     _, engine, approach, _ = make(tmp_path, east=beyond, navfix=fixes, plan=filed)
     cleared = engine.handle(Intent("check_in"), approach, WESTERLY, at(51.3, 6.2, feet=7000, heading=235))

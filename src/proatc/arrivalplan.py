@@ -109,18 +109,19 @@ def vectored(
 
 def on_arrival(
     runway: str, points: list[tuple[float, float]], threshold: tuple[float, float], course_true: float, final_nm: float,
-    downwind_within_deg: float,
+    downwind_within_deg: float, closes: bool = False,
 ) -> Plan:  # fmt: skip
     """The plan of an aircraft that is flying its arrival (STAR) and is left on it. `points`: where it is, then
     the arrival's waypoints still ahead. Along the arrival to where a downwind leg of it comes to the base turn,
     and from there across to final and in; or to the arrival's end, and from there straight onto final where it
-    ends beside it, else round the pattern the vectors make from there."""
+    ends beside it, else round the pattern the vectors make from there. `closes`: it goes on from its downwind leg to
+    final, and is flown to its end."""
     reciprocal = (course_true + 180) % 360
     turn_at = final_nm + BASE_BEYOND_NM  # how far out a base leg is turned
     legs: list[Leg] = []
     for a, b in itertools.pairwise(points):
         length = distance_nm(*a, *b)
-        if length > 0.1 and _apart(bearing(*a, *b), reciprocal) <= downwind_within_deg:
+        if not closes and length > 0.1 and _apart(bearing(*a, *b), reciprocal) <= downwind_within_deg:
             start, end = (locate(*point, threshold, course_true) for point in (a, b))
             if start.along_nm >= turn_at:
                 # Already beyond where base is turned: across from here, and in.
@@ -137,7 +138,7 @@ def on_arrival(
                 return Plan(runway, None, final_nm, (*legs, *turn))
         legs.append(Leg("arrival", a, b, length))
     last = locate(*points[-1], threshold, course_true)
-    onto_final = last.cross_nm <= CLOSE_NM and last.along_nm >= final_nm - LATEST_JOIN_NM
+    onto_final = last.cross_nm <= CLOSE_NM and (closes or last.along_nm >= final_nm - LATEST_JOIN_NM)
     stage = "intercept" if onto_final else None
     return Plan(runway, stage, final_nm, (*legs, *pattern(points[-1], threshold, course_true, final_nm, stage)))
 
