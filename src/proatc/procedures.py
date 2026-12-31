@@ -26,6 +26,7 @@ DESCRIPTION, PATH = 8, 11  # waypoint description code (its fourth letter is the
 ALT_DESCR, ALT1, ALT2, TRANS_ALT, SPEED_DESCR, SPEED = 22, 23, 24, 25, 26, 27
 IAF_ROLES = "ACD"  # fourth letter of the description code: an initial approach fix
 FAF_ROLE = "F"
+RNAV_ARRIVALS = ("4", "5", "6")  # the route types of an R NAV arrival's three parts
 
 # Approach type letter -> how a controller says it, best first.
 APPROACH_TYPES = {
@@ -71,6 +72,7 @@ class Leg:
 class Procedure:
     name: str
     transitions: dict[str, list[Leg]] = field(default_factory=dict)  # transition -> legs in order
+    route_type: str = ""  # as the data has it: tells an R NAV arrival (4 to 6) from one flown on beacons (1 to 3)
 
     def runways(self) -> set[str] | None:
         """Runway ends this procedure serves; None means all."""
@@ -84,6 +86,12 @@ class Procedure:
     def serves(self, runway: str) -> bool:
         runways = self.runways()
         return runways is None or runway in runways
+
+    def leads_to(self, runway: str) -> bool:
+        """Whether an arrival is published for this runway, read as `chain` reads it: 'RW14B' is every 14 there is."""
+        parts = [end_key(name[2:]) for name in self.transitions if name.startswith("RW")]
+        wanted = end_key(runway)
+        return not parts or any(wanted == part or part.endswith("B") and wanted.rstrip("LRC") == part[:-1] for part in parts)
 
     def fixes(self) -> list[str]:
         """Every named fix, in file order, without repeats."""
@@ -171,6 +179,22 @@ class Approach:
                 found.append((first.fix or name, altitude))
         return found
 
+    def ways_in(self) -> list[tuple[str, int | None]]:
+        """(fix, altitude to cross it at) for every fix an aircraft may be cleared for the approach from: the initial
+        ones, and those of its final segment down to the final approach fix. Many arrivals end at one of those, on
+        final already: Lulea's all do, and the I L S begins there, with no initial fix in the data."""
+        found = self.initial_fixes()
+        named = {fix for fix, _ in found}
+        for leg in self.final:
+            if leg.fix.startswith("RW") or leg.role == "M":
+                break
+            if leg.fix and leg.fix not in named:
+                named.add(leg.fix)
+                found.append((leg.fix, leg.altitude_ft))
+            if leg.role == FAF_ROLE:
+                break
+        return found
+
     @property
     def spoken(self) -> str:
         return APPROACH_TYPES.get(self.kind, "instrument")
@@ -183,7 +207,7 @@ class Approach:
 
     def starts_at(self, fixes: set | tuple) -> list[str]:
         """Its initial approach fixes among `fixes`: where an arrival through those fixes joins it."""
-        return [fix for fix, _ in self.initial_fixes() if fix in fixes]
+        return [fix for fix, _ in self.ways_in() if fix in fixes]
 
 
 @dataclass
@@ -280,6 +304,7 @@ def parse_cifp(lines: list) -> Procedures:
             table = found.sids if kind == "SID" else found.stars
             procedure = table.setdefault(f[NAME], Procedure(f[NAME]))
             procedure.transitions.setdefault(f[TRANSITION] or "ALL", []).append(leg)
+            procedure.route_type = procedure.route_type or f[ROUTE_TYPE]
             transition = _altitude(f[TRANS_ALT])
             if kind == "SID" and transition:
                 found.transition_altitude_ft = transition
@@ -362,6 +387,23 @@ def choose_star(procedures: Procedures, route: list[str], filed: str | None = No
         if matches:
             return matches[0]
     return None
+
+
+def arrival_to_runway(procedures: Procedures, star: Procedure, runway: str, route: list[str]) -> Procedure | None:
+    """The arrival (STAR) to fly to this runway in place of `star`: `star` itself when it is published for the runway,
+    else the one that is and begins at the same waypoint, as a controller clears it when the runway is not the one
+    filed. In most of Europe every arrival is for one runway: at Lulea GOSDI 1S is for 14 and GOSDI 1T for 32. Of
+    several, one of the same kind (R NAV, or flown on beacons). None when no arrival from there leads to the runway."""
+    if star.leads_to(runway):
+        return star
+
+    def begins(each: Procedure, end: str | None) -> str | None:
+        return next((leg.fix for leg in each.chain("STAR", end, route) if leg.fix), None)
+
+    first = begins(star, None)
+    others = [each for each in procedures.stars.values() if each.leads_to(runway) and begins(each, runway) == first]
+    kind = star.route_type in RNAV_ARRIVALS
+    return min(others, key=lambda each: ((each.route_type in RNAV_ARRIVALS) != kind, each.name), default=None) if first else None
 
 
 def choose_approach(

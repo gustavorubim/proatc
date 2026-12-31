@@ -318,6 +318,7 @@ class Flight:
     sid_path: list[tuple[float, float]] = field(default_factory=list)  # the SID's track over the ground, for route watching
     star_path: list[tuple[float, float]] = field(default_factory=list)
     star_runway: str | None = None  # the runway the arrival's track was last laid out to, once approach has given one
+    star_looked_at: float | None = None  # when the centre last looked whether the arrival leads to the runway in use
     sid_fixes: list[tuple[str, float, float]] = field(
         default_factory=list
     )  # the SID's waypoints as (name, lat, lon): the way back to it
@@ -363,7 +364,7 @@ class Flight:
 OF_THE_WAY_THERE = (
     "runway", "touch_and_go", "touched", "low_approach", "awaiting_landing", "cleared_behind", "going_around", "go_arounds", "told_vacate",
     "sid", "sid_note", "sid_constraints", "sid_path", "sid_fixes", "clearance_runway", "star", "star_procedure", "star_path", "star_fixes",
-    "star_runway", "constraints", "route_points", "direct_to", "on_track", "off_route_since", "off_route_called",
+    "star_runway", "star_looked_at", "constraints", "route_points", "direct_to", "on_track", "off_route_since", "off_route_called",
     "shortcut_decided", "deviating", "arrival", "descent_given", "descent_discretion", "via_arrival", "via_to_ft", "qnh_told",
     "told_approach", "approach_told_by", "told_sector", "left_sector", "sector_ahead", "next_frequency", "next_contact",
     "handoffs_held_until", "level_held_until", "heading_assigned", "requested_runway", "requested_approach", "requested_variant", "pending",

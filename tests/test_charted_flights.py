@@ -16,8 +16,8 @@ from dataclasses import replace
 
 import pytest
 
+from proatc import ifr, restrictions
 from proatc import phraseology as say
-from proatc import restrictions
 from proatc.atis import Issue
 from proatc.engine import Engine
 from proatc.flightplan import FlightPlan
@@ -46,6 +46,7 @@ ORDERS = {
     r"\bcontact .* (decimal|point)\b": "frequency",
 }
 THROUGH_NM = 1.0  # beside final by more than this it is on one side of it, not on it
+OVERHEAD_NM = 3.0  # out along final: any nearer the runway is over the airport
 STEEP = 220  # this much more a mile than the glide path is more than an airliner comes down on
 
 Rule = Callable[[ChartedFlight], Iterator[str]]
@@ -406,7 +407,8 @@ def not_through(flight: ChartedFlight) -> Iterator[str]:
     side = None
     for moment in flight.moments:
         here = on_final(flight.place, flight.landing_runway, moment.at)
-        now = here.side if here.cross_nm > THROUGH_NM and 0 < here.along_nm < 20 else None
+        # Nearer than that it is over the airport, where an arrival may end, and is turned out from there.
+        now = here.side if here.cross_nm > THROUGH_NM and OVERHEAD_NM < here.along_nm < 20 else None
         if moment.lateral == "heading" and now and side and now != side:
             yield f"at {moment.feet:,.0f} ft, {here.along_nm:.0f} NM out"
             return
@@ -495,7 +497,7 @@ def can_be_flown(flight: ChartedFlight) -> Iterator[str]:
     place = flight.place
     for said in flight.heard:
         end = flight.runway_told(said)
-        if "cleared" not in said.text or "approach runway" not in said.text or not end or flight.changed:
+        if not re.search(r"cleared [^,]*approach runway", said.text) or not end or flight.changed:
             continue
         via = re.search(r"approach runway [a-z ]+? via ([A-Z][^,]*)", said.text)
         level = said.level or said.held or 0
@@ -713,8 +715,6 @@ KNOWN: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("the arrival's altitudes are kept", ("levels: above",),
      "an arrival with nothing but 'at or above' is come down as if it had no altitudes"),
     ("the arrival's altitudes are kept", ("centres: ocean",), "an oceanic controller gives descents with no heed to them"),
-    ("the pilot is answered, and told when it goes wrong", ("arrival: leads", "asks for vectors"),
-     "asked for vectors on the arrival, approach may say only which level to keep, and nothing of vectors"),
 )  # fmt: skip
 
 
@@ -890,11 +890,12 @@ def test_a_procedure_is_flown_as_it_is_drawn_however_its_runway_is_written(world
         for kind, chart, found in (("SID", place.sid, read.sids), ("STAR", place.star, read.stars)):
             for runway in place.runways.values() if chart else ():
                 drawn = [leg.fix for leg in chart.legs(runway)]
+                called = chart.name if kind == "SID" else chart.named(runway)
                 for written in sorted(spellings(runway.end)):
-                    path = restrictions.named_path(engine, found[chart.name], kind, airport, written, [])
+                    path = restrictions.named_path(engine, found[called], kind, airport, written, [])
                     apart = [fix for fix, lat, lon in path if distance_nm(lat, lon, *place.fixes[fix]) > 0.5]
                     if [fix for fix, _, _ in path] != drawn or apart:
-                        wrong.append(f"{place}: {chart.name} for runway {written} is {drawn}, and read as {path}")
+                        wrong.append(f"{place}: {called} for runway {written} is {drawn}, and read as {path}")
     assert not wrong, "\n".join(wrong[:5])
 
 
@@ -1051,3 +1052,12 @@ def test_each_rule_finds_what_breaks_it(good, name):
     assert not list(RULES[name](good))
     BROKEN[name](flight)
     assert list(RULES[name](flight))
+
+
+def test_a_flight_taken_off_its_arrival_before_the_end_is_found(world, monkeypatch):
+    """With approach blind to the arrivals, as it was to those published for one runway. (Where an R NAV approach begins
+    at the arrival's end, it is cleared from there all the same.)"""
+    of = {"arrival": "one each", "approach": "bare ils"}
+    numbers = [number for number, place in enumerate(world.places) if of.items() <= place.made_of.items()]
+    monkeypatch.setattr(ifr, "_on_its_star", lambda *_: None)
+    assert numbers and all("turned off its arrival" in "".join(flown(world, [number])) for number in numbers)

@@ -117,7 +117,8 @@ def test_an_r_nav_reached_down_the_arrival_is_not_cleared_direct(tmp_path, faa):
     # mountains, on an arrival that goes to Fernn and publishes every altitude to it.
     engine, station, _ = arrive(tmp_path)
     arrival, raw = engine.flight.arrival, at(51.0, 4.25, feet=9800, heading=90)
-    arrival.procedure = SimpleNamespace(kind="R", initial_fixes=lambda: [("ECHOX", 4000)], transitions={}, final=[])
+    begins = lambda: [("ECHOX", 4000)]  # noqa: E731
+    arrival.procedure = SimpleNamespace(kind="R", initial_fixes=begins, ways_in=begins, transitions={}, final=[])
     arrival.stage, arrival.via = "descend", None
     position = ifr.locate(raw["lat"], raw["lon"], arrival.threshold, arrival.course_true)
     reply = ifr._via_initial_fix(engine, station, ISSUE, raw, CALLSIGN, "", position, 9000, True)

@@ -202,6 +202,14 @@ def test_a_paired_device_cannot_key_the_microphone_capture_keys_or_change_what_i
     assert not app.session.ptt.pressed.is_set()
 
 
+def test_a_simbrief_id_written_as_a_number_in_the_settings_file_is_sent_as_text(app):
+    """The window trims it as text: a number, from a settings file changed by hand, left the plan card broken."""
+    server.save_settings({"simbrief_user": 123456})
+    assert server.build_state(app.session, None)["simbrief_user"] == "123456"
+    server.save_settings({"simbrief_user": None})
+    assert server.build_state(app.session, None)["simbrief_user"] == ""
+
+
 def test_a_paired_device_is_not_sent_the_simbrief_id_the_settings_or_file_paths(app):
     server.save_settings({"simbrief_user": "pilot-id-123"})
     app.emit({"type": "log_saved", "path": "C:/Users/someone/logs/flight.txt"})

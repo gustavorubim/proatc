@@ -42,7 +42,7 @@ from .flightplan import FlightPlan
 from .intents import Intent
 from .navdata import AirportDB, bearing, distance_nm, end_key, wrap_lon
 from .navfix import open_navfix
-from .procedures import NavaidNames
+from .procedures import NavaidNames, arrival_to_runway, route_fixes
 from .radio import current_station
 from .replychecks import ReplyWatch
 from .vectors import locate
@@ -338,6 +338,7 @@ STAR_BEFORE_NM = 40.0  # and when that waypoint is this far from the origin at l
 STREAM_GAP_NM = 5.0  # between the aircraft of a stream on final: two minutes apart at the speed they fly
 STREAM_KT = 140.0
 STREAM_LANDS_NM = 0.5  # this close to the threshold an aircraft of the stream has landed, and is gone
+ARRIVAL_FLOWN_NM = 5.0  # with no more of its arrival left than this, a flight may be given a heading
 ARRIVAL_TOO_LONG_NM = 150.0  # flown with the destination's controllers without reaching final
 HANDED_BY_NM = 20.0  # this close and still not with the destination's own controller
 NOT_VACATED_S = 120.0
@@ -627,9 +628,18 @@ class GateToGate:
         same, self.star_seen = path == self.star_seen, path
         if same:
             return  # laid again as it was: nothing to fly differently (and not back to a waypoint behind)
+        airport = (self.destination.lat, self.destination.lon)
         ahead = ifr.points_ahead(path, self.plane.lat, self.plane.lon) if len(path) > 1 else None
         if ahead is not None:
-            self.lateral = ("route", [*ahead[1], (self.destination.lat, self.destination.lon)])
+            self.lateral = ("route", [*ahead[1], airport])
+            return
+        # Not on it yet: from the waypoint it is sent direct to, or along the route to where the arrival begins.
+        direct = next((n for n, fix in enumerate(self.engine.flight.star_fixes) if fix[0] == self.engine.flight.direct_to), None)
+        begins = next((n for n, at in enumerate(self.lateral[1]) if path and distance_nm(at[0], at[1], *path[0]) < 1.0), None)
+        if direct is not None:
+            self.lateral = ("route", [*path[direct:], airport])
+        elif begins is not None:
+            self.lateral = ("route", [*self.lateral[1][:begins], *path, airport])
 
     # ---- what went wrong ------------------------------------------------------------------------------------------
 
@@ -966,6 +976,7 @@ class GateToGate:
             ours = station.airport is not None and station.airport.ident == self.destination.ident
             if ours and station.kind in ("approach", "departure"):
                 self.vectors += 1
+                self._check_arrival_flown(text)
                 if self.vectors > TOO_MANY_VECTORS:
                     self.problem("vectors never converge", f"{self.vectors} headings from {station.callsign}", stop=True)
             if self.approach_runway and re.search(r"cleared .*approach runway", text):
@@ -977,6 +988,27 @@ class GateToGate:
             self.khz = round(float(expect["frequency"]) * 1000)
             self.handed_to = text.split("contact ", 1)[-1]
         self._ground_instruction(reply)
+
+    def _check_arrival_flown(self, text: str) -> None:
+        """A heading to a flight still flying its arrival (STAR): it was cleared for all of it. Right where the arrival
+        is flown, on a downwind leg of it (the base turn), where it runs in along final and the heading comes with the
+        clearance for the approach, and where nothing leads from its first waypoint to the runway."""
+        engine, flight, expected = self.engine, self.engine.flight, self.expected_runway
+        arrival, star, plan = flight.arrival, flight.star_procedure, flight.plan
+        if self.lateral[0] != "route" or self.star_seen is None or not (expected and arrival and star and plan):
+            return
+        if arrival.go_arounds or flight.emergency or arrival.vectored or arrival.short or flight.deviating:
+            return
+        points = [(self.plane.lat, self.plane.lon), *self.lateral[1][:-1]]
+        left = sum(distance_nm(*a, *b) for a, b in zip(points, points[1:]))
+        if left <= ARRIVAL_FLOWN_NM:
+            return
+        if arrival_to_runway(engine.procedures(self.destination.ident), star, expected, route_fixes(plan.route)) is None:
+            return
+        away = abs((bearing(*points[0], *points[1]) - self._course(self.destination, expected)) % 360 - 180)
+        onto_final = away >= 120 and "cleared" in text  # beside final already, and cleared for the approach
+        if away > ifr.DOWNWIND_WITHIN_DEG and not onto_final:
+            self.problem("turned off its arrival", f"{left:.0f} NM of it still to fly: {text}")
 
     def _approach_words(self, station: AnyStation, text: str) -> None:
         """The approach and the runways, as the controller names them."""
@@ -1011,7 +1043,7 @@ class GateToGate:
         found = None
         for approach in engine.procedures(airport.ident).approaches.values():
             named = f"{approach.spoken} {say.PHONETIC[approach.variant]}" if approach.variant else approach.spoken
-            for fix, _ in approach.initial_fixes() if approach.runway == runway else []:
+            for fix, _ in approach.ways_in() if approach.runway == runway else []:
                 if ifr._fix_word(engine, fix, airport.lat, airport.lon) == fix_words.strip():
                     if found is None or f"cleared {named} approach" in text:
                         found = (approach, fix)
@@ -1019,12 +1051,19 @@ class GateToGate:
         if where is None or found is None:
             self.problem("approach fix not on the chart", f"via {fix_words} for runway {runway}", stop=True)
             return
+        if " direct " in text:
+            self._check_arrival_flown(text)
         threshold, course = engine._threshold(airport, runway), self._course(airport, runway)
         legs = ifr.procedure_points(engine, found[0], found[1], airport)
         legs = legs if legs and legs[0] == where else [where, _on_centreline(threshold, course, JOIN_NM)]
         self.past_iaf, self.iaf, self.windows = False, where, []
         if "descend via the" in text:
             legs = [*self._down_the_arrival(where), *legs]
+        elif " arrival, " in text and self.lateral[0] == "route":
+            self._arrival_to_the_runway()
+            ahead: list[tuple[float, float]] = self.lateral[1]
+            at_fix = next((index for index, point in enumerate(ahead) if distance_nm(*point, *where) < 1.0), None)
+            legs = [*ahead[:at_fix], *legs] if at_fix is not None else legs
         self.lateral = ("procedure", legs)
         self._crossing_said(text)
 
@@ -1712,7 +1751,9 @@ class GateToGate:
             self.problem("flown into the ground", f"{plane.feet:,.0f} ft, as cleared", stop=True)
         if self.stage == "arrival":
             self.arrival_nm += miles
-            if self.arrival_nm > ARRIVAL_TOO_LONG_NM and self.lateral[0] != "final":
+            path = self.engine.flight.star_path if self.stars else []  # an arrival is flown to its end first
+            longest = ARRIVAL_TOO_LONG_NM + sum(distance_nm(*a, *b) for a, b in zip(path, path[1:]))
+            if self.arrival_nm > longest and self.lateral[0] != "final":
                 self.problem(
                     "vectors never converge", f"{self.arrival_nm:.0f} NM with the destination without reaching final", stop=True
                 )

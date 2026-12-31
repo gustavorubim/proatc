@@ -47,7 +47,7 @@ def star(name: str, fixes: list[str], runways: dict[str, list[str]] | None = Non
 # runway: a downwind leg that ends twelve miles out. Over one Alfa comes from the north and ends over the airport.
 # Join one Alfa comes up from the south-east and ends beside final, fourteen miles out.
 FIXES = {
-    "INBND": [(50.55, 4.80)], "TURNP": [(51.10, 4.85)], "DWEND": [(51.10, 5.70)],
+    "INBND": [(50.55, 4.80)], "INBNW": [(50.55, 4.80)], "TURNP": [(51.10, 4.85)], "DWEND": [(51.10, 5.70)],
     "NORTH": [(51.60, 5.34)], "FIELD": [(51.00, 5.34)],
     "SPLIT": [(51.10, 4.20)], "LEFTY": [(51.10, 5.70)], "RIGHT": [(51.00, 4.60)],
     "DELTA": [(51.0, 3.5)], "ECHOX": [(51.0, 4.9)],
@@ -56,6 +56,7 @@ FIXES = {
 ARRIVALS = [
     *CIFP_EAST,
     *star("BEND1A", ["INBND", "TURNP", "DWEND"]),
+    *star("BEND1W", [], {"09": ["INBNW", "TURNP", "DWEND"]}),
     *star("OVER1A", ["NORTH", "FIELD"]),
     *star("JOIN1A", ["SOUTH", "ONFIN"]),
     *star("FORK1A", ["INBND", "SPLIT"], {"27": ["SPLIT", "TURNP", "LEFTY"], "09": ["SPLIT", "RIGHT"]}),
@@ -151,16 +152,35 @@ def test_off_its_arrival_or_asking_for_vectors_an_aircraft_is_given_a_heading(ar
 
     engine.reset()
     file(engine, "BEND1A", "INBND")
-    _, first = check_in(db, engine, at(50.75, 4.82, feet=13000, heading=183))  # on the arrival's line, flying away
+    _, first = check_in(db, engine, at(51.10, 5.45, feet=13000, heading=270))  # on the arrival's line, the other way
     assert "heading" in first.text
 
 
-def test_an_arrival_that_ends_over_the_airport_is_left_for_vectors_as_before(arrivals):
+def test_an_arrival_that_ends_over_the_airport_is_flown_there_and_the_vectors_begin_from_it(arrivals):
+    # It used to be left at once, twenty miles out, as one that leads nowhere: the pilot had been cleared for it.
     db, engine = arrivals
     file(engine, "OVER1A", "NORTH")
-    # Twenty miles north, flying south along the arrival to the airport: nothing to turn onto final from at its end.
-    _, first = check_in(db, engine, at(51.33, 5.34, feet=9000, heading=180))
-    assert "heading" in first.text
+    approach, first = check_in(db, engine, at(51.33, 5.34, feet=9000, heading=180))
+    assert "heading" not in first.text
+    for lat in (51.25, 51.17, 51.09, 51.055):
+        assert "heading" not in said(engine, approach, at(lat, 5.34, feet=5000, heading=180))
+    assert "heading" in said(engine, approach, at(51.03, 5.34, feet=5000, heading=180))  # flown: less than three miles left
+
+
+def test_a_turn_flown_wide_does_not_take_an_aircraft_off_its_arrival(arrivals):
+    db, engine = arrivals
+    clock = [1000.0]
+    engine.now = lambda: clock[0]
+    file(engine, "BEND1A", "INBND")
+    approach, first = check_in(db, engine, at(50.95, 4.84, feet=9000, heading=3))
+    assert "heading" not in first.text
+    clock[0] += 40
+    assert "heading" not in said(engine, approach, at(51.19, 4.88, feet=9000, heading=30))  # five miles past the corner
+    clock[0] += 40
+    assert "heading" not in said(engine, approach, at(51.12, 5.00, feet=9000, heading=100))  # and back on it
+    # Off it for good, it is not flying it.
+    clock[0] += ifr.STRAYED_S + 30
+    assert "heading" in said(engine, approach, at(51.25, 5.00, feet=9000, heading=0))
 
 
 def test_on_its_arrival_an_aircraft_comes_down_by_the_miles_it_has_to_fly_not_the_distance_to_the_airport(arrivals):
@@ -244,14 +264,19 @@ class HighGround:
         return getattr(self.navfix, name)
 
 
-def test_over_high_ground_an_aircraft_on_its_arrival_is_vectored_as_before(arrivals):
+def test_over_high_ground_an_arrival_to_another_runway_is_left_for_vectors(arrivals):
     # Found by the flights that file an arrival, at airports in the mountains: the downwind leg is flown at the sector
     # altitude, and the long way round the controller's own pattern is what gets the aircraft down. Left on an arrival
-    # that ends beside final, it came to final at the sector altitude (over the threshold 1,300 ft up).
+    # that ends beside final, it came to final at the sector altitude (over the threshold 1,300 ft up). That is for an
+    # arrival not published for the runway: one that is leads there over the same ground, and is flown.
     db, engine = arrivals
     engine.navfix = HighGround(engine.navfix)
-    file(engine, "BEND1A", "INBND")
     here = at(50.75, 4.82, feet=13000, heading=3)
+    file(engine, "BEND1A", "INBND")
+    _, first = check_in(db, engine, here)
+    assert "heading" not in first.text
+    engine.reset()
+    file(engine, "BEND1W", "INBNW")  # the same track, published for runway 09 only
     _, first = check_in(db, engine, here)
     assert "heading" in first.text
     assert ifr._arrival_ahead(engine, engine.flight.arrival, db.airport("LFXX"), here) is None
