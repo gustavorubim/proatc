@@ -412,10 +412,16 @@ def navdata_view(session: Session) -> dict | None:
 
 
 def flight_view(engine: Engine) -> dict:
-    """The flight as ATC has it and, until a controller has cleared it, whether it is taken for I F R or V F R."""
+    """The flight as ATC has it and, until a controller has cleared it, whether it is taken for I F R or V F R, and
+    whether that was said or is only what a flight like it is taken for."""
     taken = engine.rules_taken()
-    note = engine.flight.sid_note
-    return {**engine.summary(), **({"rules_taken": taken} if taken else {}), **({"sid_note": note} if note else {})}
+    said, note = engine.flight.said_rules if taken else None, engine.flight.sid_note
+    return {
+        **engine.summary(),
+        **({"rules_taken": taken} if taken else {}),
+        **({"rules_said": said} if said in ("IFR", "VFR") else {}),
+        **({"sid_note": note} if note else {}),
+    }
 
 
 def left_out(session: Session) -> list[str]:
@@ -438,9 +444,10 @@ def left_out(session: Session) -> list[str]:
 def plan_view(engine: Engine, missing: list[str] | None = None) -> dict:
     """The plan card: the plan as ATC has it, the words of its route that were not found, and the names of its briefing
     and of its charts when there are any to open."""
-    plan, charts = engine.flight.plan, faacharts.key(engine)
+    plan, charts, left = engine.flight.plan, faacharts.key(engine), engine.left_from()
     assert plan is not None, "shown only when there is one"
     return {
+        **({"origin": left.ident} if left else {}),  # where the plan itself does not say
         **plan.summary(),
         **({"briefing": plan.briefing["id"]} if plan.briefing else {}),
         **({"charts": charts} if charts else {}),
@@ -493,6 +500,7 @@ def build_state(session: Session, db: AirportDB | None, failed: list | None = No
             "ptt_key": session.talk_key(),
             "stt_device": session.stt.device if session.ready else None,
             "copilot": config.atc.copilot,
+            "copilot_help": config.atc.copilot_help,  # here and not only in the settings: a paired device has the button too
         },
         "aircraft": None,
         "radio": None,

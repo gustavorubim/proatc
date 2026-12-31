@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from proatc import atis, centers, navdata, routemap
+from proatc import atis, centers, faacharts, navdata, routemap
 from proatc.atis import AtisBook
 from proatc.datis import RealRunways
 from proatc.engine import Reply
@@ -21,7 +21,9 @@ from proatc.intents import Intent
 from proatc.navdata import distance_nm, prefer_airports
 from proatc.radio import current_station, who_answers
 from proatc.replychecks import CONTACT
+from proatc.server import plan_view
 from proatc.taxi import aircraft_category
+from proatc.voice_loop import known_names
 from proatc.weather import Cloud, Weather
 
 from .anypilot import LEFT_OVER, AnyPilot, told, wind_from, with_traffic
@@ -52,6 +54,32 @@ def test_at_any_moment(worlds, origin, destination):
     pilot = AnyPilot(worlds["messy"], origin, destination, seed=5)
     problems, _ = pilot.run()
     assert not told(problems), told(problems)
+
+
+@pytest.mark.parametrize("origin, destination", PAIRS)
+def test_a_plan_typed_in_is_flown_like_one_that_names_its_departure_airport(worlds, origin, destination):
+    """The app is given a plan in two ways, and only a loaded one says where the flight leaves from. The controllers say
+    the same words to both, and all the way the window and the words listened for have the same departure airport."""
+    heard, shown = {}, {}
+    for how in ("loaded", "typed"):
+        pilot = AnyPilot(worlds["messy"], origin, destination, seed=5, questions=())
+        if how == "typed":
+            pilot.engine.set_plan(replace(pilot.engine.flight.plan, origin=None))
+        step, seen = pilot._radio, []
+
+        def radio(raw: dict, pilot=pilot, step=step, seen=seen) -> None:
+            step(raw)
+            engine = pilot.engine
+            charts = faacharts.flight_airports(engine)[0]
+            seen.append((plan_view(engine).get("origin"), charts["role"], charts["ident"], origin in known_names(engine)))
+
+        pilot._radio = radio
+        problems, heard[how] = pilot.run()
+        shown[how] = dict.fromkeys(seen)
+        assert not told(problems), f"{how}: {told(problems)}"
+    differ = next(((a, b) for a, b in zip(heard["loaded"], heard["typed"], strict=False) if a != b), None)
+    assert differ is None and len(heard["loaded"]) == len(heard["typed"]), f"{differ}"
+    assert list(shown["loaded"]) == list(shown["typed"]) == [(origin, "Departure", origin, True)]
 
 
 @pytest.mark.parametrize("origin, destination", PAIRS)
@@ -701,7 +729,7 @@ def test_showers_do_not_each_bring_a_new_letter(worlds):
 # What the window or another thread asks of the engine waits for a call being answered. These do not: they change nothing
 # and look at one thing only, or are the engine's own, called while it is already held.
 WAITS = {
-    "chart", "confirm_request", "handle", "on_air", "opening", "parked", "reset", "rules_taken", "say_rules", "set_plan", "standing_at",
+    "chart", "confirm_request", "handle", "left_from", "on_air", "opening", "parked", "reset", "rules_taken", "say_rules", "set_plan", "standing_at",
     "suggestions", "summary", "taxi_map", "tick",
 }  # fmt: skip
 FREE = {

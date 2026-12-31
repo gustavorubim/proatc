@@ -389,6 +389,8 @@ export interface EngineState {
     provider?: Provider
     /** What the copilot does on the radio. */
     copilot?: 'off' | 'readbacks' | 'full'
+    /** What it does once it is switched on: what it did last. */
+    copilot_help?: 'readbacks' | 'full'
     /** The link to X-Plane (xpbridge.status): null before the engine is ready. */
     xplane?: XPlaneLink | null
   }
@@ -439,6 +441,9 @@ export interface EngineState {
     flight_rules?: string
     /** Not cleared either way yet: what the controllers take the flight for. */
     rules_taken?: FlightRules
+    /** With `rules_taken`: as the pilot has said or chosen. Without it, a flight with a plan is taken for IFR and one
+     * without for VFR. */
+    rules_said?: FlightRules
     destination?: string
     assigned_squawk?: string
     assigned_runway?: string
@@ -498,10 +503,11 @@ export interface EngineState {
   map?: TaxiView | null
   /** With real-world traffic on: the aircraft around, for the traffic map. */
   traffic?: TrafficView | null
-  simbrief_user: string
+  /** Not sent to a paired phone or tablet, like `settings`, `hotkeys` and the rest of what is the computer's own. */
+  simbrief_user?: string
   /** The callsign given in the app, when it is the one in use; empty otherwise. */
   callsign_set?: string
-  settings: {
+  settings?: {
     values: {
       audio: {
         input_name: string | null
@@ -811,6 +817,9 @@ export type EngineEvent =
 export type RunwayEnd = [name: string, lat: number, lon: number]
 
 export type EngineMessage = EngineState | EngineEvent
+
+/** The state as the app's own window has it. A paired phone or tablet is not sent the settings. */
+export type AppState = EngineState & Required<Pick<EngineState, 'settings'>>
 
 export type FlightRules = 'IFR' | 'VFR'
 

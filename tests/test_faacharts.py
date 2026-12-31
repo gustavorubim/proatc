@@ -95,7 +95,8 @@ class Faa:
 def flight(origin="KXAA", destination="KXAA", arrival=None, **plan):
     plan = FlightPlan(origin=origin, destination=destination, **plan)
     return types.SimpleNamespace(
-        flight=types.SimpleNamespace(plan=plan, arrival=arrival, sid=None, star=None, origin_ident=origin)
+        flight=types.SimpleNamespace(plan=plan, arrival=arrival, sid=None, star=None, origin_ident=origin),
+        left_from=lambda: None,
     )
 
 

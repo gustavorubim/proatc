@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { BuiltinModel, BuiltinModels, Command, EngineState } from '../../shared/protocol'
+import type { AppState, BuiltinModel, BuiltinModels, Command, EngineState } from '../../shared/protocol'
 import { Row, Toggle } from './Row'
 
 type Send = (command: Command) => void
@@ -67,7 +67,7 @@ function BuiltinRow({
 }
 
 /** Which language model reads the calls: OpenRouter's, a small one the app downloads and runs itself, or the user's own. */
-export function LanguageModel({ engine, send, onKey }: { engine: EngineState; send: Send; onKey: () => void }) {
+export function LanguageModel({ engine, send, onKey }: { engine: AppState; send: Send; onKey: () => void }) {
   const { llm } = engine.settings.values
   const builtin = engine.builtin
   // The built-in models are shown before one is there to be used: until then nothing changes.

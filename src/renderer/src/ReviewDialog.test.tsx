@@ -52,6 +52,7 @@ describe('Review my flight', () => {
   it('names a flight by when it began and its route', () => {
     expect(flightName(review)).toBe('2026-11-17 10:00 · EGXX to LFXX')
     expect(flightName(review.flights[1]!)).toBe('2026-11-16 09:00 · no flight plan')
+    expect(flightName({ ...review, origin: '' })).toBe('2026-11-17 10:00 · to LFXX') // typed in
   })
 
   it('lists what there is to look at, the flights to pick from, and the copy to share', () => {

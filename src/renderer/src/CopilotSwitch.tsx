@@ -16,7 +16,7 @@ export function CopilotSwitch({
   const now = engine?.status.copilot
   if (!now) return null
   const on = now !== 'off'
-  const help = on ? now : engine.settings.values.atc.copilot_help
+  const help = on ? now : engine.status.copilot_help
   const key = keyFor(engine.hotkeys, 'copilot')
   const does = help === 'full' ? 'reads instructions back, tunes hand-offs and checks in' : 'reads instructions back'
   return (

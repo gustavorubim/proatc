@@ -2423,13 +2423,17 @@ a.button {
   color: var(--text);
 }
 
-/* IFR or VFR, under the flight plan. */
+/* IFR or VFR, under the flight plan or among the fields of one being typed. */
 .rules {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-top: 10px;
   color: var(--muted);
+}
+
+.plan-form .rules {
+  margin-top: 0;
 }
 
 .chips:empty {

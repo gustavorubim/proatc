@@ -39,6 +39,7 @@
             "can_tune?": { "any": [{ "is": false }, { "is": true }] },
             "provider?": { "any": [{ "is": "openrouter" }, { "is": "local" }, { "is": "builtin" }] },
             "copilot?": { "any": [{ "is": "off" }, { "is": "readbacks" }, { "is": "full" }] },
+            "copilot_help?": { "any": [{ "is": "readbacks" }, { "is": "full" }] },
             "xplane?": {
               "any": [
                 "null",
@@ -232,6 +233,7 @@
                 "phase?": "string",
                 "flight_rules?": "string",
                 "rules_taken?": { "any": [{ "is": "IFR" }, { "is": "VFR" }] },
+                "rules_said?": { "any": [{ "is": "IFR" }, { "is": "VFR" }] },
                 "destination?": "string",
                 "assigned_squawk?": "string",
                 "assigned_runway?": "string",
@@ -443,9 +445,9 @@
             }
           ]
         },
-        "simbrief_user": "string",
+        "simbrief_user?": "string",
         "callsign_set?": "string",
-        "settings": {
+        "settings?": {
           "fields": {
             "values": {
               "fields": {

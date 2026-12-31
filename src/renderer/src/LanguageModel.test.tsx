@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import type { BuiltinModels, EngineState } from '../../shared/protocol'
+import type { AppState, BuiltinModels } from '../../shared/protocol'
 import { builtinLight, LanguageModel } from './LanguageModel'
 
 const MODEL = { size_gb: 3.1, memory_gb: 3.1, right: 44, asked: 8, seconds: 0.3, licence: 'Apache 2.0', page: '' }
@@ -18,7 +18,7 @@ const builtin = (over: Partial<BuiltinModels> = {}): BuiltinModels => ({
   ],
   ...over
 })
-const engine = (llm: Record<string, unknown> = {}, over: Record<string, unknown> = {}): EngineState =>
+const engine = (llm: Record<string, unknown> = {}, over: Record<string, unknown> = {}): AppState =>
   ({
     status: { sim: true, has_key: true, model: 'Model A' },
     settings: {
@@ -36,8 +36,8 @@ const engine = (llm: Record<string, unknown> = {}, over: Record<string, unknown>
     },
     builtin: builtin(),
     ...over
-  }) as unknown as EngineState
-const draw = (state: EngineState): string =>
+  }) as unknown as AppState
+const draw = (state: AppState): string =>
   renderToStaticMarkup(<LanguageModel engine={state} send={() => {}} onKey={() => {}} />)
 
 describe('which language model reads the calls', () => {

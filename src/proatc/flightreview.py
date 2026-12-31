@@ -515,11 +515,8 @@ def as_text(findings: list[dict], about: dict | None = None) -> str:
     """The review for the terminal, and for the file that goes with a shared flight."""
     lines = []
     if about:
-        route = (
-            f"{about['origin']} to {about['destination']}"
-            if about.get("origin") and about.get("destination")
-            else "no flight plan"
-        )
+        # A plan typed in names no departure airport.
+        route = f"{about.get('origin') or ''} to {about['destination']}".strip() if about.get("destination") else "no flight plan"
         lines.append(f"Flight of {about['started']}, {route}: {about['minutes']} min, {about['calls']} calls by the pilot")
         if about.get("response"):
             lines.append(response_text(about["response"]))

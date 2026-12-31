@@ -3,7 +3,7 @@ import type {
   Command,
   ComputerCheck,
   Datalink,
-  EngineState,
+  AppState,
   HotkeyAction,
   SoundCheckAnswer,
   SoundCheckEvent
@@ -317,7 +317,7 @@ export function SettingsDialog({
   onLayout,
   hotkeyActions
 }: {
-  engine: EngineState
+  engine: AppState
   hotkeyActions: HotkeyAction[]
   send: Send
   onClose: () => void

@@ -179,7 +179,8 @@ def flight_airports(engine: Engine) -> list[dict]:
     if plan is None:
         return []
     arrival = flight.arrival
-    origin, destination = (plan.origin or flight.origin_ident or "").upper(), (plan.destination or "").upper()
+    left = engine.left_from()
+    origin, destination = (plan.origin or (left.ident if left else "")).upper(), (plan.destination or "").upper()
     found = [{"role": "Departure", "ident": origin, "sid": flight.sid or plan.sid or ""}]
     landing = {
         "role": "Destination",

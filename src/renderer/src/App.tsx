@@ -315,6 +315,7 @@ function PlanCard({ engine, send, onOpen }: CardProps & { onOpen: (tab: PlanTab)
             value={route}
             onChange={(e) => setRoute(e.target.value)}
           />
+          <RulesChoice engine={engine} send={send} planned={Boolean(destination.trim())} />
           <div className="row">
             <button type="button" className="link" onClick={() => setManual(false)}>
               use SimBrief
@@ -347,7 +348,7 @@ function PlanCard({ engine, send, onOpen }: CardProps & { onOpen: (tab: PlanTab)
           </div>
         </form>
       )}
-      <RulesChoice engine={engine} send={send} />
+      {!manual && <RulesChoice engine={engine} send={send} />}
     </section>
   )
 }
@@ -1169,9 +1170,9 @@ export function App() {
         )}
       </div>
 
-      {settingsOpen && engine && (
+      {settingsOpen && engine?.settings && (
         <SettingsDialog
-          engine={engine}
+          engine={{ ...engine, settings: engine.settings }}
           hotkeyActions={store.hotkeyActions}
           layout={layout}
           onLayout={chooseLayout}
