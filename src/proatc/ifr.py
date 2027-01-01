@@ -116,6 +116,13 @@ DESCENT_REST_FT = DESCENT_STEPS_FT[0]
 # to 340 the first descent was where the rule puts it. From a cruise below 260 the real ones left it later than the
 # rule: ten miles later below flight level 240, where the rule's lead is now a little less than none, and later
 # still the further the arrival takes them round (see HIGHER_FT_PER_TRACK_NM).
+# Elsewhere the cruise is left later: from below flight level 300 about where the path begins, or after it, and some ten
+# miles before it only from 380 up. The ten miles in hand are then ten too many, and were heard as such (an arrival at
+# Trondheim, 2027). Crews in Europe selected their first lower level 14 miles after the rule below puts it from under
+# flight level 260, 8 to 11 after it from there to 340, and 2 to 8 before it from higher (240 arrivals of five days);
+# Swedish controllers gave it a median of 14 track miles ahead, and the crews started down two and a half minutes later.
+# So it is given this far ahead of the path, as long as it takes to read it back, and is the pilot's to start.
+AHEAD_NM = 3
 US_DESCENT_EARLY_NM = ((24000, -3), (26000, 7), (30000, 14), (34000, 17), (99000, 20))
 LOW_CRUISE_FT = 26000  # a cruise below this leaves its level later when the arrival adds miles; a higher one does not
 # An arrival that flies further than the straight line is higher when it reaches approach: it has those miles to
@@ -810,6 +817,12 @@ def _descend(
     return _reply(engine, f"{callsign}, {lead}{verb} {_level(engine, target, ident, faa)}{tail}", {"altitude": target})
 
 
+def _level_by(engine: Engine, limit: restrictions.Constraint) -> str:
+    """', level by Inpip, speed two five zero knots or less at Inpip'."""
+    word = _fix_word(engine, limit.fix, limit.lat, limit.lon)
+    return f", level by {word}" + (f", speed {say.digits(limit.speed_kt)} knots or less at {word}" if limit.speed_kt else "")
+
+
 def _descend_verb(faa: bool, discretion: bool) -> str:
     if discretion:
         return "descend at pilot's discretion, maintain" if faa else "when ready, descend"
@@ -922,6 +935,11 @@ def _descent_target(engine: Engine, destination: Airport | None, raw: SimState |
     """The level to be at when handed to approach: about 9000 ft above where the approach is joined, higher for an
     arrival that still has a long way round to fly from there (not counted without `track`), and never below the
     minimum off-route altitude of the terrain being crossed."""
+    return _above_terrain(engine, destination, raw, _clear_target(engine, destination, track))
+
+
+def _clear_target(engine: Engine, destination: Airport | None, track: bool = True) -> int:
+    """`_descent_target` where no terrain is in the way."""
     platform = 3000 + (destination.elev_ft if destination else 0)
     # To approach at 45 miles: 9000 ft above the platform. To a tower at 25: lower, or it cannot get down.
     to_approach = not destination or engine._handoff(destination, "approach")
@@ -929,7 +947,7 @@ def _descent_target(engine: Engine, destination: Airport | None, raw: SimState |
     if track and destination and to_approach:
         higher = min(HIGHER_AT_MOST_FT, HIGHER_FT_PER_TRACK_NM * _extra_track_nm(engine, destination))
         target = math.ceil(target / 1000) * 1000 + round(higher / 1000) * 1000
-    return _above_terrain(engine, destination, raw, target)
+    return int(math.ceil(target / 1000) * 1000)
 
 
 def _above_terrain(engine: Engine, destination: Airport | None, raw: SimState | None, target: float) -> int:
@@ -1143,10 +1161,13 @@ def _center(engine: Engine, intent: Intent, station: CenterStation, raw: SimStat
             return _descend(engine, floor, None, faa, callsign, f"{lead}unable {_level(engine, wanted, None, faa)} due terrain, ")
         if flight.descent_given and flight.cleared_ft is not None and flight.cleared_ft < _feet(raw) - 500:
             # Already cleared down and not there yet: the same level again, not a new one worked out from here.
-            # Given at the pilot's discretion, it still is: asking does not turn it into "start down now".
+            # Given at the pilot's discretion, it still is: asking does not turn it into "start down now". And where it
+            # is to be reached by a waypoint, it still is: said without, the waypoint was no longer part of it.
             level = _level(engine, flight.cleared_ft, destination.ident if destination else None, faa)
             verb = _descend_verb(faa, flight.descent_discretion)
-            return _reply(engine, f"{callsign}, {lead}{verb} {level}", {"altitude": flight.cleared_ft})
+            waiting = [c for c in flight.constraints or [] if c.issued and not (c.passed or c.covered)]
+            by = next((_level_by(engine, c) for c in waiting if c.altitude_ft == flight.cleared_ft), "")
+            return _reply(engine, f"{callsign}, {lead}{verb} {level}{by}", {"altitude": flight.cleared_ft})
         return _descent(engine, station, raw, callsign, lead, faa) or _level_request(
             engine, intent, station, raw, callsign, lead, faa
         )
@@ -3243,10 +3264,14 @@ def _centre_handoff(
     return _reply(engine, text, {"frequency": f"{station.khz / 1000:.3f}"})
 
 
+def _contiguous_us(ident: str) -> bool:
+    return len(ident) == 4 and ident.startswith("K")
+
+
 def _descent_lead_nm(ident: str, feet: float = 45000) -> int:
     """How much sooner than elsewhere a descent to this airport begins, from this level: in the contiguous United
     States only, and the more the higher the cruise."""
-    if len(ident) != 4 or not ident.startswith("K"):
+    if not _contiguous_us(ident):
         return 0
     return next(miles for below, miles in US_DESCENT_EARLY_NM if feet < below)
 
@@ -3265,9 +3290,9 @@ def _descent_due(
     flight = engine.flight
     cleared = flight.cleared_ft or 0
     goal = _handoff_level(engine, destination, raw)
-    # Three degrees is about 300 ft per mile; ten miles in hand for slowing down, and more where descents begin early.
+    # Three degrees is about 300 ft per mile; where descents begin early, ten miles in hand for slowing down and more.
     ident, feet = destination.ident, _feet(raw)
-    early = _descent_lead_nm(ident, feet)
+    in_hand, early = (10, _descent_lead_nm(ident, feet)) if _contiguous_us(ident) else (0, AHEAD_NM)
     # The later start below flight level 240 is of flights that cruise there: one on its way down from higher is
     # stepped down through those levels with the lead it had above them.
     margin = gate + 10 + _descent_lead_nm(ident, max(feet, US_DESCENT_EARLY_NM[0][0]))
@@ -3275,7 +3300,10 @@ def _descent_due(
         # From a low cruise the level is left later when the arrival adds miles, as the level it goes down to is
         # higher. From a high one it is not: real crews start down where they would for the straight line.
         start = _descent_target(engine, destination, raw, track=feet < LOW_CRUISE_FT)
-        needed = (feet - start) / 300 + gate + 10
+        if gate < APPROACH_HANDOFF_NM and start > _clear_target(engine, destination, track=feet < LOW_CRUISE_FT):
+            # High ground holds it up, and a tower takes it 25 miles out: what is left to lose there takes all of those.
+            in_hand = 10  # so it is down to that level in good time (Zhob to Qazvin, over the threshold at 5,300 ft)
+        needed = (feet - start) / 300 + gate + in_hand
         if remaining <= needed + early:
             # Given before the path needs it: when to start down is the pilot's to choose.
             return _descent(engine, station, raw, callsign, "", faa, discretion=remaining > needed)
@@ -3696,7 +3724,7 @@ def tick(
             _star_in_use(engine, destination, raw)
             constraints = flight.constraints or []
             crossed = restrictions.update_passed(constraints, raw, destination)
-            if crossed and restrictions.late(crossed, _feet(raw)):
+            if crossed and restrictions.late(crossed, _feet(raw), crossed.miles(raw)):
                 level = _level(engine, crossed.altitude_ft, destination.ident, faa)
                 word = _fix_word(engine, crossed.fix, crossed.lat, crossed.lon)
                 return _reply(
@@ -3718,15 +3746,16 @@ def tick(
             # restriction once the aircraft is over lower ground.
             floor = safe_floor_ft(engine, raw) - 100
             left = [c for c in constraints if c.issued or c.altitude_ft >= floor]
-            due = restrictions.next_due(left, raw, _feet(raw))
+            # Only the descent from the cruise is given closer: on the way down the next one follows in good time.
+            close = not flight.descent_given and not _contiguous_us(destination.ident)
+            due = restrictions.next_due(left, raw, _feet(raw), close)
             if due:
                 for constraint in left[: left.index(due)]:
                     constraint.covered = constraint.covered or not (constraint.passed or constraint.issued)
                 due.issued = True
-                word = _fix_word(engine, due.fix, due.lat, due.lon)
-                speed = f", speed {say.digits(due.speed_kt)} knots or less at {word}" if due.speed_kt else ""
-                tail = f", level by {word}{speed}{_announce_star(engine, destination)}"
-                return _descend(engine, due.altitude_ft, destination.ident, faa, callsign, "", tail)
+                tail = f"{_level_by(engine, due)}{_announce_star(engine, destination)}"
+                spare = restrictions.ahead_nm(due, raw, _feet(raw)) - restrictions.run_in_nm(due)
+                return _descend(engine, due.altitude_ft, destination.ident, faa, callsign, "", tail, close and spare > 0)
             limit = restrictions.speed_ahead(constraints, _feet(raw))
             if limit and limit.speed_kt and limit.miles(raw) <= SPEED_SAID_WITHIN_NM:
                 # A speed limit where no descent is asked for: said as the waypoint comes up. It holds back nothing:

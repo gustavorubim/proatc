@@ -50,17 +50,18 @@ def test_the_next_centre_is_given_before_the_boundary_is_crossed(world):  # noqa
     east = tuned(db, EAST, nearly)
     assert engine.handle(Intent("check_in"), east, None, nearly).text == f"{CALLSIGN}, Eastland Control, identified"
     engine.flight.pending = None
-    worked = engine.tick(east, None, at(51.0, 1.95, feet=36000, heading=90, speed=230.0))
+    short_of_it = at(51.0, 1.95, feet=36000, heading=90, speed=230.0)
+    assert engine.tick(east, None, short_of_it) is None and engine.flight.sector_ahead == "EASTLAND"
+    worked = engine.handle(Intent("request_descent"), east, None, short_of_it)
     assert worked.text.startswith(f"{CALLSIGN}, descend flight level two eight zero")  # its to descend, not to send back
     engine.flight.pending = None
-    assert engine.flight.sector_ahead == "EASTLAND"
     inside = at(51.0, 2.4, feet=36000, heading=90, speed=230.0)
     assert engine.tick(tuned(db, EAST, inside), None, inside) is None and engine.flight.sector_ahead is None
     # Flying along the boundary, not toward it, nobody is handed anywhere.
     db, engine = in_the_cruise(world)
+    engine.flight.descent_given = False  # level again, and not on its way down yet
     along = at(51.0, 1.85, feet=36000, heading=0, speed=230.0)
-    said = engine.tick(tuned(db, WEST, along), None, along)
-    assert "contact" not in said.text and engine.flight.sector_ahead is None  # worked as usual, by the same centre
+    assert engine.tick(tuned(db, WEST, along), None, along) is None and engine.flight.sector_ahead is None
 
 
 def test_just_across_the_boundary_the_last_centre_still_answers_and_hands_over(world):  # noqa: F811
@@ -168,12 +169,12 @@ def low_cruise(world):  # noqa: F811
     engine.flight.cleared_ft = 30000
     destination = db.airport("LFXX")
     out = lambda miles, feet: at(51.0, destination.lon - miles / (60 * 0.6293), feet=feet, heading=90, speed=230.0)  # noqa: E731
-    start = out(111, 30000)  # (30000 - 13000) / 300 + 45 + 10 = 112 miles: the descent begins
+    start = out(104, 30000)  # (30000 - 13000) / 300 + 45 = 102 miles: the descent is given just before
     station = tuned(db, EAST, start)
     engine.handle(Intent("check_in"), station, None, start)
     engine.flight.pending = None
     first = engine.tick(station, None, start)
-    assert first.text.startswith(f"{CALLSIGN}, descend flight level two zero zero")
+    assert first.text.startswith(f"{CALLSIGN}, when ready, descend flight level two zero zero")
     engine.flight.pending = None
     return engine, station, out
 
@@ -181,7 +182,7 @@ def low_cruise(world):  # noqa: F811
 def test_the_next_step_down_waits_for_the_distance(world):  # noqa: F811
     engine, station, out = low_cruise(world)
     # Down to FL210 in six miles: far steeper than three degrees. On the real flight the next level came at once.
-    assert engine.tick(station, None, out(105, 21000)) is None
+    assert engine.tick(station, None, out(98, 21000)) is None
     # A three degree path leaves FL200 at (20000 - 13000) / 300 + 45 + 10 = 78 miles; the step comes 5 before.
     assert engine.tick(station, None, out(90, 20200)) is None
     assert engine.tick(station, None, out(83, 20000)).text == f"{CALLSIGN}, descend flight level one three zero"

@@ -165,10 +165,11 @@ def test_descent_follows_the_stars_level_restriction(tmp_path):
     engine.flight.cleared_ft = 36000
     west = centers.on_frequency(127500, 51.0, 0.0)
     engine.handle(Intent("check_in"), west, None, at(51.0, 0.5, feet=36000, heading=90))
-    # DELTA is to be crossed at FL100: (36000 - 10000) / 300 + 10 = about 97 NM before it.
+    # DELTA is to be crossed at FL100: (36000 - 10000) / 300, and 4 to slow down: about 91 NM before it. It is given
+    # 4 before that, and is the pilot's to start.
     assert engine.tick(west, None, at(51.0, 0.8, feet=36000, heading=90)) is None
     descent = engine.tick(west, None, at(51.0, 1.0, feet=36000, heading=90))
-    assert descent.text == f"{CALLSIGN}, descend flight level one zero zero, level by Delta, Delta one Echo arrival"
+    assert descent.text == f"{CALLSIGN}, when ready, descend flight level one zero zero, level by Delta, Delta one Echo arrival"
     assert descent.expect == {"altitude": 10000} and engine.flight.star == "DELT1E"
     assert engine.tick(west, None, at(51.0, 1.5, feet=30000, heading=90)) is None  # no generic step on top of it
 

@@ -328,9 +328,10 @@ def test_a_crossing_held_for_real_aircraft_landing_is_given_when_the_wait_runs_o
     engine, ground, clock = crossing(tmp_path)
     short = taxiing(50.9990)
     landing = real(short, final(1.5, elev_ft=100.0))  # for 27L, the runway in the way
-    assert engine.tick(ground, ISSUE, landing) is None
+    why = f"{CALLSIGN}, hold short runway zero niner right, landing traffic"
+    assert engine.tick(ground, ISSUE, landing).text == why  # what it waits for is said, once
     held = engine.handle(Intent("request_crossing"), ground, ISSUE, landing)
-    assert held.text == f"{CALLSIGN}, hold short runway zero niner right, landing traffic"
+    assert held.text == why
     limit = fitting.WAIT_S["crossing"]
     assert engine.fit.waiting() == {"crossing EGXX 09R/27L": limit}
     assert ticks(engine, ground, clock, landing, limit - 10) == []
@@ -343,9 +344,11 @@ def test_a_crossing_waits_for_the_sims_own_aircraft_however_long(tmp_path):
     engine, ground, clock = crossing(tmp_path)
     short = taxiing(50.9990)
     landing = real(with_traffic(short, sim_final(1.5)), final(2.5))
-    assert ticks(engine, ground, clock, landing, 4 * fitting.WAIT_S["crossing"]) == []
+    why = f"{CALLSIGN}, hold short runway zero niner right, landing traffic"
+    said = ticks(engine, ground, clock, landing, 4 * fitting.WAIT_S["crossing"])
+    assert [text for _, text in said] == [why]  # once in all that time, and no crossing
     held = engine.handle(Intent("request_crossing"), ground, ISSUE, landing)
-    assert held.text == f"{CALLSIGN}, hold short runway zero niner right, landing traffic"
+    assert held.text == why
 
 
 def test_a_crossing_is_held_by_a_real_aircraft_using_the_runway_either_way_and_not_by_one_crossing_it(tmp_path):

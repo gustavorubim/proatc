@@ -335,9 +335,14 @@ class ChartedFlight(GateToGate):
 
     def _target_feet(self) -> float:
         target = super()._target_feet()
+        if self.when_ready and self.lateral[0] == "route" and self.reach is not None and target < self.plane.feet:
+            # Level by a waypoint, when ready: down when a path to that waypoint is reached, not one to the runway.
+            away = distance_nm(self.plane.lat, self.plane.lon, *self.reach[0].at)
+            return max(target, min(self.plane.feet, self.reach[1] + self.slope * max(away - 2.0, 0.0)))
         if self.when_ready and self.lateral[0] == "route" and target < self.plane.feet:
             # At the pilot's discretion: down when a path to the runway is reached.
-            return max(target, min(self.plane.feet, self.place.elevation + 300 * self.chart_miles()))
+            # One it can fly: an aircraft that comes down on a shallower one starts down sooner.
+            return max(target, min(self.plane.feet, self.place.elevation + min(self.slope, 300) * self.chart_miles()))
         if self.by_sight:
             return max(self.place.elevation + 2500, min(self.plane.feet, self.place.elevation + 300 * self._away()))
         if self.off_level and target < self.plane.feet + 2 * WRONG_FT and self.lateral[0] == "route":

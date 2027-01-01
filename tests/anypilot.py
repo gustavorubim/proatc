@@ -232,6 +232,8 @@ class AnyPilot(GateToGate):
                     )
                 over = {*self.crossing_cleared, known.strip(named[-1]).name}
                 left = [strip.name for strip in known.crossed(self.way(raw)) if strip.name not in over]
+                own = known.strip(named[-1])  # the runway it goes from can lie across the way to its own threshold
+                left += [own.name] if known.goes_across(own, self.way(raw)) else []
                 if left:
                     when = ", after landing" if self.landed else ""
                     yield f"cleared for takeoff with a runway still to cross{when}", ", ".join(left)
@@ -251,6 +253,11 @@ class AnyPilot(GateToGate):
                 crossed = {
                     s.name for s in known.crossed([place, *points]) if goal not in s.ends and s is not on and s not in last
                 }
+                crossed |= {
+                    s.name for s in known.strips if goal in s.ends and s is not on and known.goes_across(s, [place, *points])
+                }
+                if goal and "expect back" in text and on is None and known.comes_to_the_start(place, goal):
+                    yield "told to backtrack where a taxiway leads to the start of the runway", goal
                 told_of = {known.strip(each.split("/")[0]).name for each in flight.crossings}
                 if crossed - told_of - self.crossing_cleared:
                     yield "a taxi route over a runway that is not named", ", ".join(crossed - told_of)

@@ -12,7 +12,11 @@ from .navdata import bearing, distance_nm, end_key, latlon, wrap_lon
 if TYPE_CHECKING:
     from typing import Any
 
-CROSSING_PENALTY_M = 3000  # prefer routes that do not cross another runway
+CROSSING_PENALTY_M = 3000  # prefer routes that do not cross a runway
+# Two taxiways that meet a runway from either side this near each other are one way across it. At Trondheim taxiway B1
+# ends on the runway 21 m from A5 on the other side: with no way over, a flight from the south apron was told to
+# expect a backtrack along 1,450 m of runway.
+OFFSET_CROSSING_M = 100
 STAND_REACH_M = 200  # a stand this close to a taxiway node can be taxied to
 START_OFF_RUNWAY_M = 300  # a node off the runways this near is where a route starts, rather than one on one
 UNNAMED = ("none", "null")  # what some scenery tools write for a taxiway with no name
@@ -29,6 +33,8 @@ class Edge:
     name: str
     length_m: float
     runway: bool
+    over: tuple[int, int] | None = None  # straight across a runway: where it goes onto it, and where it leaves it
+    onto: str = ""  # ... and the taxiway it goes onto it by
 
 
 @dataclass
@@ -81,6 +87,7 @@ class Route:
     points: list[tuple[float, float]] = field(default_factory=list)  # (lat, lon) along the route, for the map
     crossing_index: dict[str, int] = field(default_factory=dict)  # crossed runway -> where in `points` it is met
     available_m: float | None = None  # for a departure from an intersection: the runway left ahead of it
+    along: list[str] = field(default_factory=list)  # the taxiway to each of `points` after the first, "" without a name
     backtrack: bool = False  # ends where the runway is entered and taxied along to the threshold (a tower clearance)
 
 
@@ -147,7 +154,7 @@ def use_airport_runway_names(net: TaxiNetwork, idents: list[str]) -> TaxiNetwork
     return net
 
 
-def _shortest(net: TaxiNetwork, graph: dict[int, list[Edge]], start: int, target_runway: str | None) -> tuple:
+def _shortest(net: TaxiNetwork, graph: dict[int, list[Edge]], start: int) -> tuple:
     """Dijkstra over taxiways only. Returns (cost, previous-step) maps."""
     cost = {start: 0.0}
     previous: dict[int, tuple[int, Edge]] = {}
@@ -160,7 +167,8 @@ def _shortest(net: TaxiNetwork, graph: dict[int, list[Edge]], start: int, target
             if edge.runway:
                 continue
             step = edge.length_m
-            if net.runway_of(edge.to, excluding=target_runway):
+            # The departure runway too: a way to the threshold on this side of it comes before one that crosses it.
+            if edge.over or net.runway_of(edge.to):
                 step += CROSSING_PENALTY_M
             if dist + step < cost.get(edge.to, float("inf")):
                 cost[edge.to] = dist + step
@@ -177,7 +185,13 @@ def _build(net: TaxiNetwork, previous: dict, start: int, goal: int, target_runwa
     while node != start:
         prior, edge = previous[node]
         distance += edge.length_m
-        steps.append((edge.name, bearing(*net.nodes[prior], *net.nodes[node])))
+        steps.append((edge.name, bearing(*net.nodes[edge.over[1] if edge.over else prior], *net.nodes[node])))
+        if edge.over:  # across a runway: onto it by one taxiway, off it by the other
+            path += reversed(edge.over)
+            steps += [
+                ("", bearing(*net.nodes[prior], *net.nodes[node])),
+                (edge.onto, bearing(*net.nodes[prior], *net.nodes[edge.over[0]])),
+            ]
         node = prior
         path.append(node)
     steps.reverse()
@@ -198,15 +212,44 @@ def _build(net: TaxiNetwork, previous: dict, start: int, goal: int, target_runwa
                 turns.append("right" if change > 25 else "left" if change < -25 else "")
             names.append(name)
         heading = direction
-    return Route(names, crossings, distance, turns, [net.nodes[n] for n in path], crossing_index)
+    along = [name for name, _ in steps]
+    return Route(names, crossings, distance, turns, [net.nodes[n] for n in path], crossing_index, along=along)
+
+
+def _with_ways_over(net: TaxiNetwork, graph: dict[int, list[Edge]]) -> dict[int, list[Edge]]:
+    """The graph, and the ways across a runway from a taxiway on one side to one that leaves it on the other side no
+    further along than `OFFSET_CROSSING_M`. Each is one edge, `over` the two places on the runway."""
+    more: dict[int, list[Edge]] = {}
+    for name, on_it in net.runway_nodes.items():
+        line = _centreline(net, name)
+        if line is None:
+            continue
+        # Where each taxiway leaves the runway, and on which side: for a one-way one, only the way it goes.
+        side = {n: _side_m(line, net.nodes[n]) for node in on_it for n in (e.to for e in net.both_ways.get(node, []))}
+        off = {node: [e for e in graph.get(node, []) if not e.runway and e.to not in on_it] for node in on_it}
+        onto: dict[int, list[tuple[int, Edge]]] = {}
+        for node in on_it:
+            for near in {e.to for e in net.both_ways.get(node, []) if not e.runway and e.to not in on_it}:
+                onto.setdefault(node, []).extend((near, e) for e in graph.get(near, []) if e.to == node and not e.runway)
+        for a, ways_on in onto.items():
+            for b, ways_off in off.items():
+                gap = distance_nm(*net.nodes[a], *net.nodes[b]) * 1852
+                if a == b or not ways_off or gap > OFFSET_CROSSING_M:
+                    continue
+                for near, first in ways_on:
+                    for last in ways_off:
+                        if side[near] * side[last.to] < 0:
+                            length = first.length_m + gap + last.length_m
+                            more.setdefault(near, []).append(Edge(last.to, last.name, length, False, (a, b), first.name))
+    return {node: [*graph.get(node, []), *more.get(node, [])] for node in {*graph, *more}}
 
 
 def _route(net: TaxiNetwork, start: int, goals: dict[int, float], target_runway: str | None) -> Route | None:
     """Best route to any goal; `goals` maps node -> extra cost. One-way rules are dropped only if they block every route.
-    A route is never made along a runway (a backtrack needs its own clearance from the tower, which is not modelled):
-    where the taxiways alone do not connect, there is no route."""
-    for graph in (net.edges, net.both_ways):
-        cost, previous = _shortest(net, graph, start, target_runway)
+    A route is never made along a runway (a backtrack needs its own clearance from the tower): where the taxiways
+    alone do not connect, the only other way is straight over a runway, between two that meet it opposite each other."""
+    for graph in (net.edges, net.both_ways, _with_ways_over(net, net.edges), _with_ways_over(net, net.both_ways)):
+        cost, previous = _shortest(net, graph, start)
         reachable = [(cost[g] + extra, g) for g, extra in goals.items() if g in cost]
         if reachable:
             return _build(net, previous, start, min(reachable)[1], target_runway)

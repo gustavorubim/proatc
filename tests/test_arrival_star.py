@@ -323,10 +323,13 @@ def test_a_descent_given_before_it_is_needed_is_the_pilots_to_start(arrivals, mo
         engine.flight.descent_given, engine.flight.cleared_ft = False, 24000
         return ifr._descent_due(engine, centre, raw, CALLSIGN, destination, remaining, ifr.APPROACH_HANDOFF_NM, faa)
 
-    # Nowhere but the contiguous United States is a descent given before a three degree path needs it.
-    assert due(needed + 5, True) is None
-    assert "discretion" not in due(needed - 1, True).text and "when ready" not in due(needed - 1, False).text
+    # Elsewhere than in the contiguous United States it is given three miles before a three degree path begins, with no
+    # ten miles in hand.
+    assert due(needed - 6, False) is None
+    assert "when ready, descend" in due(needed - 8, False).text
+    assert "discretion" not in due(needed - 11, True).text and "when ready" not in due(needed - 11, False).text
     # There it comes earlier, and is then the pilot's to start: "at pilot's discretion".
+    monkeypatch.setattr(ifr, "_contiguous_us", lambda ident: True)
     monkeypatch.setattr(ifr, "_descent_lead_nm", lambda ident, feet=45000: 7)
     assert due(needed + 8, True) is None
     early = due(needed + 5, True)
