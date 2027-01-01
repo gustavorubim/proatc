@@ -238,7 +238,7 @@ What the tests cover with stand-ins only, as of 0.68.0. Take a line out when som
 | The callsign kept for each livery | 0.65.1 | The livery's path (`acf_livery_path`) was never read from the real sim |
 | X-Plane's own ATIS kept silent | 0.65.0 | The switch was tried against a stand-in for the sim |
 | Hotkeys on a joystick's buttons | 0.59.0 | Not tried on a real one. On macOS joysticks were reported not to be found (Logitech Extreme 3D, Honeycomb Foxtrot); the cause is not known, and since 0.59.0 the settings show why none can be read |
-| Radios that need power | 0.57.0 | What each add-on aircraft says about its electrics |
+| Radios that need power | 0.57.0 | Flown with one airliner, on 0.62.0, with no radio wrongly silent. What other add-on aircraft say about their electrics is not known |
 | Local accents | 0.55.0 | Measured for being understood; nobody has said how they sound |
 | The radio bar over a full-screen sim | 0.49.0 | Reported to take the sim back to a window; not seen here |
 | Datalink | 0.35.0 | The Zibo 737; with the ToLiss, anything after the departure clearance ([cpdlc.md](cpdlc.md)) |
