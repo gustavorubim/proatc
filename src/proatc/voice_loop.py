@@ -1519,7 +1519,8 @@ def known_names(engine: Engine) -> list[str]:
     flight, plan = engine.flight, engine.flight.plan
     names: list[str] = []
     if plan:
-        names += [name for name in (plan.origin, plan.destination, plan.alternate) if name]
+        left = engine.left_from()
+        names += [name for name in (plan.origin or (left.ident if left else ""), plan.destination, plan.alternate) if name]
         names += route_fixes(plan.route)
         names += [name for name, _, _ in engine.route()]
     for procedure in (flight.star_procedure,):

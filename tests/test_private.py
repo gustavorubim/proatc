@@ -63,7 +63,7 @@ STATE_OF_THE_COMPUTER = {
     "model_test": "the computer's own model",
     "status.ptt_key": "a phone cannot key the computer's microphone",
 }
-STATUS_FOR_PHONES = {"sim", "has_key", "model", "provider", "stt_device", "copilot", "xplane", "can_tune"}
+STATUS_FOR_PHONES = {"sim", "has_key", "model", "provider", "stt_device", "copilot", "copilot_help", "xplane", "can_tune"}
 
 MESSAGES_FOR_PHONES = {"state", "atc", "atis", "briefing", "calling", "capture", "chart", "chart_page", "charts", "chatter", "coach",
                        "debrief", "error", "hotkey_actions", "info", "key_checked", "loading", "map_lines", "map_route", "map_tile",
@@ -150,6 +150,15 @@ def test_a_phone_is_sent_the_parts_of_the_state_that_are_for_phones(app):
     sent = server.for_remote(state)
     assert set(sent) == STATE_FOR_PHONES & set(state), "a phone is sent what is the computer's own"
     assert set(sent["status"]) == STATUS_FOR_PHONES & set(state["status"]), "a phone is sent what is the computer's own"
+
+
+def test_the_window_is_told_what_a_phone_goes_without():
+    """The copilot's button read the settings, which a phone is not sent, and its page went blank. What may be missing is
+    optional in protocol.ts: then the window does not compile where it takes it for granted."""
+    fields = contract.PROTOCOL["messages"]["state"]["fields"]
+    always = {name for name in server.PRIVATE_STATE if name in fields}
+    always |= {name for name in fields["status"]["fields"] if not name.endswith("?") and name not in STATUS_FOR_PHONES}
+    assert not always, f"not sent to a phone, and protocol.ts has it as always there: {always}"
 
 
 def test_a_phone_is_told_what_is_for_phones_whether_it_was_there_or_comes_later(app):

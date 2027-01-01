@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { ChartAirport, Charts, EngineState } from '../../shared/protocol'
-import { chartGroups, cycleNote, findChart, noCharts } from './charts'
+import { chartGroups, chartSearch, cycleNote, findChart, noCharts } from './charts'
 import { fromBase64 } from './pdf'
 import { PlanDialog } from './PlanDialog'
 import { initialStore, reduce } from './store'
@@ -77,6 +77,20 @@ describe('the FAA’s charts', () => {
       'ILS OR LOC RWY 34L'
     ])
     expect(chartGroups(KDEN, 'nothing')).toEqual([])
+  })
+
+  it('finds an airport of the flight by its code, and a chart of it', () => {
+    const KJAX: ChartAirport = { ...KDEN, ident: 'KJAX', role: 'Departure' }
+    const search = (filter: string): [string[], string] => {
+      const { airports, title } = chartSearch([KJAX, KDEN], filter)
+      return [airports.map((airport) => airport.ident), title]
+    }
+    expect(search('kjax ')).toEqual([['KJAX'], ''])
+    expect(search('JAX')).toEqual([['KJAX'], ''])
+    expect(search('ils  KDEN rwy 16R')).toEqual([['KDEN'], 'ILS RWY 16R'])
+    expect(search('rwy 16r')).toEqual([['KJAX', 'KDEN'], 'RWY 16R'])
+    expect(search('KATL')).toEqual([['KJAX', 'KDEN'], 'KATL'])
+    expect(search('')).toEqual([['KJAX', 'KDEN'], ''])
   })
 
   it('keeps the chart shown when the list comes again, and drops one that is gone', () => {

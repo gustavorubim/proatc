@@ -35,7 +35,6 @@ SOONER_NM = 0.05  # the next leg is the one being flown once it is this much nea
 AS_NEAR_NM = 2.0  # legs within this of the nearest are as near as it: two that lie over each other, bent or not
 ALONG_DEG, AGAINST_DEG = 60, 120  # pointing within this of a leg is flying it; beyond this, flying away from it
 ELSEWHERE_NM = 3.0  # the aircraft is taken to be on another part of the route only when that is this much nearer
-PARKED_AT_NM = 5  # an aircraft parked this close to an airport is at it
 NO_RUNWAY = "-"  # a runway no procedure names: the part of a SID that depends on the runway is left out
 AIRPORT, SID, ROUTE, STAR, APPROACH, RUNWAY, START = "airport", "sid", "route", "star", "approach", "runway", "start"
 VECTORED = ("downwind", "base", "intercept")  # stages of an arrival flown on headings
@@ -100,7 +99,7 @@ def route_limits(engine: Engine, points: list[Point]) -> dict[int, dict[str, int
     leaving: dict[str, dict[str, int]] = {}
     arriving: dict[str, dict[str, int]] = {}
     if any(point[3] == SID for point in points):
-        origin = engine.db.airport(plan.origin or flight.origin_ident or "") or engine.leaving_from()
+        origin = engine.left_from()
         sids = engine.procedures(origin.ident) if origin else None
         cleared = flight.sid_constraints is not None
         runway = flight.clearance_runway if cleared else _filed_runway(engine, origin)
@@ -141,10 +140,7 @@ def route_points(engine: Engine, raw: SimState) -> list[Point]:
     flight, plan = engine.flight, engine.flight.plan
     if plan is None or not plan.destination:
         return []
-    origin = engine.db.airport(plan.origin or flight.origin_ident or "")
-    if origin is None and flight.origin:
-        # A plan that names only its destination: the flight leaves from the airport it was first seen parked at.
-        origin = next((airport for _, airport in engine.db.nearest(*flight.origin, PARKED_AT_NM, 1)), None)
+    origin = engine.left_from()
     destination = engine.db.airport(plan.destination)
     fixes = route_fixes(plan.route)
     path: list[Point] = []

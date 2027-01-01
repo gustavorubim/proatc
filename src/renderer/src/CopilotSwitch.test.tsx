@@ -8,8 +8,7 @@ function pressed(copilot: string, help: string): Command[] {
   const sent: Command[] = []
   const engine = {
     ready: true,
-    status: { copilot },
-    settings: { values: { atc: { copilot, copilot_help: help } } }
+    status: { copilot, copilot_help: help }
   } as unknown as EngineState
   const button = CopilotSwitch({ engine, send: (command) => sent.push(command), className: '' }) as ReactElement<{
     onClick: () => void

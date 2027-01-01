@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 // The whole window, as the app opens it, before a made-up engine that says anything the protocol allows.
 
+import { readFileSync } from 'node:fs'
 import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { EngineMessage, EngineState, RealAtis, Suggestion } from '../../shared/protocol'
+import type { AppState, ChartAirport, EngineMessage, EngineState, RealAtis, Suggestion } from '../../shared/protocol'
 import { FakeSocket, MESSAGES, message, pick, seeded, type Shape, state } from '../../testing/engine'
 
 const scrolled = vi.fn()
@@ -134,10 +135,11 @@ const NOT_SHOWN: [path: RegExp, why: string][] = [
   [/^status\.stt_device$|^navdata\.source$/, 'for reports'],
   [/^aircraft\.(?!callsign$|aircraft_type$)/, 'for reports and the language model: the cockpit shows it'],
   [/^status\.xplane\.connected$/, 'status.sim says it'],
+  [/^settings\.values\.atc\.copilot_help$/, 'status.copilot_help says it'],
   [/\.id$|^map\.ident$|\.models\.0\.key$|\.models\.0\.page$/, 'tells things apart: not to be read'],
   [/^radio\.off$|^radio\.second\.kind$|^airport\.frequencies\.0\.kind$/, 'shown when the station has no name'],
   [/^airport\.atis\.0\.value$/, 'its first row is the letter, said by atis_name'],
-  [/^flight\.rules_taken$/, 'before a clearance only: RulesChoice.test.tsx'],
+  [/^flight\.rules_(taken|said)$/, 'before a clearance only: RulesChoice.test.tsx'],
   [/^plan\.source$/, 'of three words, each with its own: PLAN_SOURCE in App.tsx'],
   [/^plan\.(sid|star)$/, 'the flight’s own are shown instead'],
   [
@@ -213,6 +215,12 @@ interface Look {
   with?: (flight: EngineState) => unknown
 }
 
+/** The settings, which the app's own window always has. */
+const own = (flight: EngineState): AppState['settings'] => {
+  if (!flight.settings) throw new Error('no settings')
+  return flight.settings
+}
+
 /** The screens there are to look at, and the flights whose window has them. */
 const SCREENS: Look[] = [
   { layout: 'strip' },
@@ -222,9 +230,9 @@ const SCREENS: Look[] = [
   { with: (flight) => void (flight.status.sim = false) },
   { with: ({ radio }) => radio && (radio.off = null) },
   { with: (flight) => void (flight.status.provider = 'builtin') },
-  { open: 'Settings', with: (flight) => void (flight.settings.values.llm.provider = 'local') },
-  { open: 'Settings', with: (flight) => void (flight.settings.values.llm.provider = 'builtin') },
-  { open: 'Settings', with: (flight) => void (flight.settings.values.llm.provider = 'openrouter') },
+  { open: 'Settings', with: (flight) => void (own(flight).values.llm.provider = 'local') },
+  { open: 'Settings', with: (flight) => void (own(flight).values.llm.provider = 'builtin') },
+  { open: 'Settings', with: (flight) => void (own(flight).values.llm.provider = 'openrouter') },
   { open: 'Read' }
 ]
 
@@ -483,5 +491,105 @@ describe('the text on the traffic map', () => {
     expect(document.querySelector('.tmap-caption')).toBeNull()
     press(button('Info'))
     expect(caption()).toContain('7 aircraft')
+  })
+})
+
+/** Written in a field as a person does it. */
+const write = (field: HTMLInputElement | null, text: string): void => {
+  if (!field) throw new Error('no such field')
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+describe('a flight plan typed in', () => {
+  it('is filled in from the top, with Set last, and choosing VFR does not send it', async () => {
+    const socket = await openApp()
+    const flight = { rules_taken: 'VFR' as const }
+    say(socket, state(seeded(5), false, { ready: true, plan: null, flight }))
+    press(button('enter by hand'))
+    const form = page.querySelector<HTMLFormElement>('.plan-form')
+    const chosen = (): string | undefined => form?.querySelector('[aria-checked="true"]')?.textContent
+    expect([...(form?.querySelectorAll('button') ?? [])].map((each) => each.textContent)).toEqual([
+      'IFR',
+      'VFR',
+      'use SimBrief',
+      'Set'
+    ])
+    expect(page.querySelectorAll('.rules')).toHaveLength(1)
+    write(page.querySelector('input[placeholder^="Destination"]'), 'KDAB')
+    expect(chosen(), 'what the plan will make of it').toBe('IFR')
+    socket.sent.length = 0
+    press(button('VFR'))
+    expect(socket.sent).toEqual([{ cmd: 'rules', rules: 'VFR' }])
+    say(socket, state(seeded(5), false, { ready: true, plan: null, flight: { ...flight, rules_said: 'VFR' } }))
+    expect(chosen()).toBe('VFR')
+    press(form?.querySelector<HTMLButtonElement>('button[type="submit"]') ?? undefined)
+    expect(socket.sent.at(-1)).toEqual({ cmd: 'plan', destination: 'KDAB', cruise: '', route: '' })
+  })
+})
+
+describe('the charts of a flight', () => {
+  it('are found by the airport they are of, and it is said which airports there are', async () => {
+    const socket = await openApp()
+    const airport = (ident: string, role: string): ChartAirport => ({
+      ident,
+      role,
+      name: '',
+      us: true,
+      charts: [
+        { kind: 'airport', name: 'AIRPORT DIAGRAM', files: [`${ident}AD.PDF`] },
+        { kind: 'approach', name: `ILS OR LOC RWY ${ident === 'KJAX' ? '08' : '07L'}`, files: [`${ident}I.PDF`] }
+      ],
+      needed: [{ chart: 0 }]
+    })
+    const plan = { origin: 'KJAX', destination: 'KDAB', charts: 'c1' }
+    say(socket, state(seeded(5), false, { ready: true, plan }), {
+      type: 'charts',
+      id: 'c1',
+      cycle: '2613',
+      current: true,
+      airports: [airport('KJAX', 'Departure'), airport('KDAB', 'Destination')]
+    })
+    press(button('Charts'))
+    const list = (): string => page.querySelector('.chart-list')?.textContent ?? ''
+    const find = (text: string): void => write(page.querySelector('.chart-list input'), text)
+    expect(list()).toContain('KJAX')
+    expect(list()).toContain('KDAB')
+    find('KJAX')
+    expect(list()).toContain('RWY 08')
+    expect(list()).not.toContain('KDAB')
+    find('ils')
+    expect(list()).toContain('RWY 08')
+    expect(list()).toContain('RWY 07L')
+    find('KATL')
+    expect(list()).toContain('No chart of that name')
+    expect(list()).toContain('KJAX, KDAB')
+  })
+})
+
+describe('the page of a paired phone or tablet', () => {
+  /** What the engine leaves out of the state for one. */
+  const kept = /PRIVATE_STATE = \(([^)]*)\)/.exec(readFileSync('src/proatc/server.py', 'utf8'))?.[1] ?? ''
+  const withheld = [...kept.matchAll(/"(\w+)"/g)].map((each) => each[1])
+
+  it.each([1, 2, 3, 4])('is shown without what is only for the computer (%i)', async (seed) => {
+    expect(withheld).toContain('settings')
+    vi.resetModules() // the page works out once whether the app is around it
+    delete (window as { proatc?: unknown }).proatc
+    localStorage.setItem('proatc-pairing-code', 'a paired one')
+    const random = seeded(seed)
+    const socket = await openApp()
+    for (let round = 0; round < 40; round += 1) {
+      const sent = Object.entries(state(random)).filter(([name]) => !withheld.includes(name))
+      const now = Object.fromEntries(sent) as unknown as EngineState
+      now.status.copilot = pick(random, ['off', 'readbacks', 'full'] as const)
+      say(socket, now)
+      expect(page.querySelector('.app'), `the page after ${JSON.stringify(now).slice(0, 400)}`).toBeTruthy()
+      expect(button('Copilot')).toBeTruthy()
+      const found = buttons().filter((each) => !each.disabled)
+      if (found.length && random() < 0.3) press(pick(random, found))
+    }
   })
 })

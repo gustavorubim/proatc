@@ -62,9 +62,8 @@ describe('the radio bar', () => {
   })
 
   it('has the copilot on a button, and says what it does', () => {
-    const settings = { values: { atc: { copilot_help: 'full' } } }
     const bar = (copilot: string): string =>
-      draw(heard(state({ settings, status: { sim: true, has_key: true, copilot }, hotkeys: undefined })))
+      draw(heard(state({ status: { sim: true, has_key: true, copilot_help: 'full', copilot }, hotkeys: undefined })))
     expect(bar('off')).toMatch(/aria-pressed="false"[^>]*>Copilot · off</)
     expect(bar('off')).toContain('tunes hand-offs and checks in')
     expect(bar('readbacks')).toMatch(/aria-pressed="true"[^>]*>Copilot · reads back</)

@@ -5,10 +5,20 @@ const RULES: { id: FlightRules; hint: string }[] = [
   { id: 'VFR', hint: 'The flight finds its own way: controllers give no headings and no levels unless asked' }
 ]
 
-/** IFR or VFR, for a flight no controller has cleared yet. Once one has, it is what the clearance says. */
-export function RulesChoice({ engine, send }: { engine: EngineState | null; send: (command: Command) => void }) {
-  const taken = engine?.flight?.rules_taken
-  const cleared = engine?.flight?.flight_rules
+/** IFR or VFR, for a flight no controller has cleared yet. Once one has, it is what the clearance says. While a plan is
+ * being typed (`planned`) it shows what the flight will be with it: IFR, unless the pilot has said otherwise. */
+export function RulesChoice({
+  engine,
+  send,
+  planned = false
+}: {
+  engine: EngineState | null
+  send: (command: Command) => void
+  planned?: boolean
+}) {
+  const flight = engine?.flight
+  const taken = planned && flight?.rules_taken ? (flight.rules_said ?? 'IFR') : flight?.rules_taken
+  const cleared = flight?.flight_rules
   if (!taken && !cleared) return null
   return (
     <div className="rules">
@@ -22,6 +32,7 @@ export function RulesChoice({ engine, send }: { engine: EngineState | null; send
           {RULES.map((choice) => (
             <button
               key={choice.id}
+              type="button" // it is among the fields of a plan being typed, and does not send it
               role="radio"
               aria-checked={taken === choice.id}
               className={taken === choice.id ? 'on' : ''}

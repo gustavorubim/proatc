@@ -29,6 +29,19 @@ export function chartGroups(airport: ChartAirport, filter = ''): [string, FaaCha
   ]).filter(([, charts]) => charts.length > 0)
 }
 
+/** What is looked for: the airports of the flight the text names, by their code with or without the K, and the words
+ * left, which are looked for in the titles. "KJAX" is all the charts of Jacksonville, "KJAX ILS" those of its ILS. */
+export function chartSearch(airports: ChartAirport[], filter: string): { airports: ChartAirport[]; title: string } {
+  const words = filter.trim().toUpperCase().split(/\s+/)
+  const named = (airport: ChartAirport, word: string): boolean =>
+    word === airport.ident || (airport.ident.length === 4 && `K${word}` === airport.ident)
+  const wanted = airports.filter((airport) => words.some((word) => named(airport, word)))
+  return {
+    airports: wanted.length ? wanted : airports,
+    title: words.filter((word) => !wanted.some((airport) => named(airport, word))).join(' ')
+  }
+}
+
 /** What to say of the charts' cycle, when it is not the one everything else is on. */
 export function cycleNote(charts: Charts): string | null {
   if (charts.current === false)

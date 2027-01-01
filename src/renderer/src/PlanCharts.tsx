@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { ChartAirport, ChartPage, Charts, Command, FaaChart } from '../../shared/protocol'
-import { chartGroups, cycleNote, findChart, noCharts, type Shown } from './charts'
+import { chartGroups, chartSearch, cycleNote, findChart, noCharts, type Shown } from './charts'
 import { openPdf } from './pdf'
 
 const ZOOMS = [1, 1.25, 1.5, 2, 2.5, 3, 4]
@@ -204,11 +204,14 @@ function Viewer({
 function Airport({
   airport,
   shown,
+  searching,
   filter,
   onShow
 }: {
   airport: ChartAirport
   shown: Shown | null
+  searching: boolean
+  /** The words looked for in the titles: none, when only an airport is. */
   filter: string
   onShow: (shown: Shown) => void
 }) {
@@ -225,7 +228,6 @@ function Airport({
       {note && <small>{note}</small>}
     </button>
   )
-  const searching = filter.trim() !== ''
   const groups = searching || all ? chartGroups(airport, filter) : []
   return (
     <section>
@@ -245,7 +247,6 @@ function Airport({
           {charts.map((chart) => entry(chart, `${chart.kind}${chart.name}`))}
         </div>
       ))}
-      {searching && !none && !groups.length && <p>No chart of that name.</p>}
       {!none && !searching && (
         <button className="link" onClick={() => setAll(!all)}>
           {all ? 'Only those of this flight' : `All ${airport.charts.length} charts`}
@@ -295,6 +296,10 @@ export function PlanCharts({
   if (!charts?.airports) return <p>Loading the charts…</p>
   const chart = findChart(charts, shown)
   const note = cycleNote(charts)
+  const searching = filter.trim() !== ''
+  const found = chartSearch(charts.airports, filter)
+  // An airport looked for by its code is listed even with no charts: it says why it has none.
+  const listed = found.airports.filter((airport) => !found.title || chartGroups(airport, found.title).length > 0)
   return (
     <div className={`charts${chart ? ' viewing' : ''}`}>
       <div className="chart-list">
@@ -310,12 +315,19 @@ export function PlanCharts({
             {note}
           </div>
         )}
-        {charts.airports.map((airport) => (
+        {!listed.length && (
+          <p>
+            No chart of that name. The charts here are those of the airports of this flight:{' '}
+            {charts.airports.map((airport) => airport.ident).join(', ')}.
+          </p>
+        )}
+        {listed.map((airport) => (
           <Airport
             key={`${airport.role}${airport.ident}`}
             airport={airport}
             shown={shown}
-            filter={filter}
+            searching={searching}
+            filter={found.title}
             onShow={setShown}
           />
         ))}

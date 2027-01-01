@@ -3,7 +3,8 @@ import type { FlightReview } from '../../shared/protocol'
 
 /** "2026-11-17 10:00 · EGLL to LFPG": one flight, as the list of flights names it. */
 export function flightName(flight: { started: string; origin: string; destination: string }): string {
-  const route = flight.origin && flight.destination ? `${flight.origin} to ${flight.destination}` : 'no flight plan'
+  // A plan typed in names no departure airport.
+  const route = flight.destination ? `${flight.origin} to ${flight.destination}`.trim() : 'no flight plan'
   return `${flight.started} · ${route}`
 }
 

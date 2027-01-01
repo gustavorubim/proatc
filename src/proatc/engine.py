@@ -122,6 +122,7 @@ READBACK_WORDS = {
 }
 STOPPING_MS = 8.0  # slower than this on the runway, a touch and go has become a landing
 JOINING_BEYOND_NM = 5.0  # a visual flight's call to the tower from further out is answered with how to join
+PARKED_AT_NM = 5.0  # parked this close to an airport is at it, when it is not standing on any
 AT_AIRPORT_NM = 2.0  # on the ground this close to an airport's nearest runway is at that airport
 # Calls another airport's controller answers all the same.
 ANSWERED_ANYWHERE = ("radio_check", "request_information", "request_weather", "unable", "report_leaving")
@@ -459,6 +460,7 @@ class Engine:
         if centers:
             centers.forget()  # nor a centre to be called again on the frequency it was last given
         self.last_raw: SimState = {}  # the latest sim snapshot the engine was shown
+        self._first_seen: tuple[tuple[float, float], Airport | None] | None = None  # where the flight began, and its airport
         self._parked_at = ""  # the airport the aircraft was last seen parked at
         self.lock = threading.RLock()
         self._networks: dict[str, TaxiNetwork] = {}
@@ -500,7 +502,9 @@ class Engine:
             stopped = bool(self.last_raw.get("on_ground", True)) and (self.last_raw.get("groundspeed_ms") or 0.0) < 1
             on_its_way = not flight.has_been_airborne and flight.phase not in (Phase.PARKED, Phase.TAXI_IN)
             if stopped and not on_its_way and (flight.has_been_airborne or flight.squawk or flight.contacted):
+                said = None if flight.has_been_airborne or flight.rules else flight.said_rules
                 self.reset()
+                self.flight.said_rules = said  # chosen for this flight before its plan was given: still what it is
             self.flight.plan = plan
             self.flight.route_points = self.flight.diverted_at = None
             prefer_airports([plan.origin, plan.destination, plan.alternate] if plan else [])
@@ -564,6 +568,8 @@ class Engine:
                 self._parked_at = ident
                 self._observe(raw)
                 self.share_plan_runways()
+            elif self.flight.origin is None and not self.flight.has_been_airborne:
+                self._observe(raw)  # a new flight from the same place, or from a field with no frequencies
 
     def leaving_from(self) -> Airport | None:
         """The airport the plan leaves from; for one typed in, which does not say, the one the aircraft is parked at."""
@@ -573,6 +579,21 @@ class Engine:
         if plan is None or flight.has_been_airborne:
             return self.db.airport(flight.origin_ident) if flight.origin_ident else None
         return self.standing_at(self.last_raw)
+
+    def left_from(self) -> Airport | None:
+        """The airport the flight leaves from, or left from, as far as anything tells: the plan, the controller called
+        there, or where the aircraft was parked. A plan typed in names none, and its first call may be a long way off."""
+        with self.lock:
+            flight, plan = self.flight, self.flight.plan
+            named = self.db.airport((plan.origin if plan else None) or flight.origin_ident or "")
+            if named or not flight.origin:
+                return named or self.leaving_from()
+            if self._first_seen is None or self._first_seen[0] != flight.origin:
+                lat, lon = flight.origin
+                near = next((airport for _, airport in self.db.nearest(lat, lon, PARKED_AT_NM, 1)), None)
+                here = self.standing_at({"lat": lat, "lon": lon, "on_ground": True})
+                self._first_seen = (flight.origin, here or near)
+            return self._first_seen[1]
 
     def _sid_runways(self, airport: Airport | None) -> frozenset[str]:
         """The runways the departure (SID) named in the plan leaves from; none when it names none, or leaves from all."""
@@ -2220,7 +2241,10 @@ class Engine:
         """Put in the sim's state the altitude the controller's radar shows (`ifr.radar_feet`), against the transition
         altitude of the airport the flight is leaving, or, once descending, the one it is going to."""
         flight, plan = self.flight, self.flight.plan
-        ident = plan.destination if flight.descent_given and plan else flight.origin_ident or (plan.origin if plan else None)
+        left = None if flight.origin_ident or (plan and plan.origin) else self.left_from()
+        ident = flight.origin_ident or (plan.origin if plan else None) or (left.ident if left else None)
+        if flight.descent_given and plan:
+            ident = plan.destination
         faa = uses_faa_style(ident) if ident else False
         feet = ifr.radar_feet(raw, ifr._transition_ft(self, ident, faa))
         if feet is not None:
