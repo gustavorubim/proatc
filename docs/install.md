@@ -54,7 +54,7 @@ Speech recognition runs on the processor: expect a second or two a call. Intel M
 
 1. Open Settings and look at **This computer** at the bottom. "Push-to-talk key" says whether macOS lets Pro ATC hear the key while X-Plane has the focus; if not, it says where to allow it (Input Monitoring). After allowing it, quit and reopen Pro ATC.
 2. With X-Plane closed, or the aircraft parked on the ground, click **Sound check** in Settings and answer its questions. The microphone step shows the level it recorded: if it stays silent while you speak, macOS is not letting Pro ATC hear the microphone (System Settings, Privacy & Security, Microphone).
-3. Click **Report a problem** in the header and attach the file it writes to an [issue](https://github.com/gustavorubim/proatc/issues/new), even when everything worked: nobody has flown the Mac version yet, and the sound check's result says how it went.
+3. Click **Report a problem** in the header and attach the file it writes to an [issue](https://github.com/gustavorubim/proatc/issues/new), even when everything worked: few people have flown the Mac version so far, and the sound check's result says how it went.
 
 ## Linux (x64)
 
@@ -68,7 +68,7 @@ The AppImage updates itself. Speech recognition runs on the processor.
 
 1. Open Settings and look at **This computer** at the bottom. It says whether the sound library (PortAudio) loaded, whether there are speakers and a microphone, and whether the push-to-talk key can work in this session (it cannot under Wayland).
 2. With X-Plane closed, or the aircraft parked on the ground, click **Sound check** in Settings and answer its questions.
-3. Click **Report a problem** in the header and attach the file it writes to an [issue](https://github.com/gustavorubim/proatc/issues/new), even when everything worked: nobody has flown the Linux version yet.
+3. Click **Report a problem** in the header and attach the file it writes to an [issue](https://github.com/gustavorubim/proatc/issues/new), even when everything worked: few people have flown the Linux version so far.
 
 ## All systems
 

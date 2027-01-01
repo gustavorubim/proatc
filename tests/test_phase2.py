@@ -46,7 +46,7 @@ def test_phraseology():
     assert say.altitude(12000) == "one two thousand"
     assert say.signed(-2) == "minus two"
     assert say.zulu_time(14 * 3600 + 50 * 60) == "one four five zero"
-    assert say.spoken_callsign("C-GTLT") == "Charlie Golf Tango Lima Tango"
+    assert say.spoken_callsign("C-GABC") == "Charlie Golf Alfa Bravo Charlie"
 
 
 def test_parse_apt_airports_runways_and_frequencies():

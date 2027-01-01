@@ -29,7 +29,7 @@ def letter(char: str) -> str:
 
 
 def spoken_callsign(tail_number: str) -> str:
-    """C-GTLT -> 'Charlie Golf Tango Lima Tango'."""
+    """C-GABC -> 'Charlie Golf Alfa Bravo Charlie'."""
     return " ".join(PHONETIC[c] for c in tail_number.upper() if c in PHONETIC)
 
 
