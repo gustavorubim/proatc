@@ -7,7 +7,6 @@ import { ControllerRail, ControllerTimeline } from './Controllers'
 import { CallsignForm } from './CallsignForm'
 import { CopilotSwitch } from './CopilotSwitch'
 import { FlightStrip } from './FlightStrip'
-import { RulesChoice } from './RulesChoice'
 import { FolderDialog } from './FolderDialog'
 import { KeyDialog } from './KeyDialog'
 import { builtinLight } from './LanguageModel'
@@ -16,7 +15,7 @@ import { useOthersShown } from './otherAircraft'
 import { keyFor, shortKey } from './hotkeys'
 import { controllers, formatLevel, KIND_LABEL, type Layout, rememberLayout, savedLayout } from './layout'
 import { downloadMb } from './loading'
-import { PlanCycle, PlanWarning } from './PlanAirac'
+import { PlanCard } from './PlanCard'
 import { PlanDialog, type PlanTab } from './PlanDialog'
 import { RealAtisDialog, RealAtisLine } from './RealAtis'
 import { SettingsDialog } from './Settings'
@@ -228,128 +227,6 @@ function Pill({ ok, label, detail }: { ok: boolean | 'wait'; label: string; deta
       <span className="dot" />
       {label}
     </span>
-  )
-}
-
-/** Where the plan shown came from, after its title. */
-const PLAN_SOURCE: Record<string, string> = { simbrief: ' · SimBrief', clearance: ' · from the clearance' }
-
-function PlanCard({ engine, send, onOpen }: CardProps & { onOpen: (tab: PlanTab) => void }) {
-  const plan = engine?.plan
-  const [user, setUser] = useState('')
-  const [destination, setDestination] = useState('')
-  const [cruise, setCruise] = useState('')
-  const [route, setRoute] = useState('')
-  const [manual, setManual] = useState(false)
-  const saved = engine?.simbrief_user ?? ''
-  const ready = Boolean(engine?.ready)
-
-  if (plan) {
-    return (
-      <section className="card">
-        <div className="eyebrow">
-          Flight plan{PLAN_SOURCE[plan.source ?? ''] ?? ''}
-          <button className="link" onClick={() => send({ cmd: 'clear_plan' })}>
-            clear
-          </button>
-        </div>
-        <div className="route-ends">
-          <span className="mono">{plan.origin ?? '····'}</span>
-          <span className="arrow">→</span>
-          <span className="mono">{plan.destination}</span>
-          {plan.cruise_ft ? <span className="chip">{formatLevel(plan.cruise_ft)}</span> : null}
-        </div>
-        {plan.route && <div className="route mono">{plan.route}</div>}
-        <RulesChoice engine={engine} send={send} />
-        <PlanCycle engine={engine} />
-        <PlanWarning engine={engine} />
-        {plan.not_found?.length ? (
-          <div className="plan-warning" role="note">
-            Not found in the sim’s navigation data and left out of the route: {plan.not_found.join(', ')}
-          </div>
-        ) : null}
-        {(plan.briefing || plan.charts) && (
-          <div className="plan-open">
-            {plan.briefing && (
-              <button
-                className="ghost"
-                title="Times, fuel, waypoints and weather, from SimBrief"
-                onClick={() => onOpen('overview')}
-              >
-                Open plan
-              </button>
-            )}
-            {plan.charts && (
-              <button
-                className="ghost"
-                title="The FAA's charts of the airports of this flight in the United States"
-                onClick={() => onOpen('charts')}
-              >
-                Charts
-              </button>
-            )}
-          </div>
-        )}
-      </section>
-    )
-  }
-  return (
-    <section className="card">
-      <div className="eyebrow">Flight plan</div>
-      {manual ? (
-        <form
-          className="plan-form"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (destination.trim()) send({ cmd: 'plan', destination, cruise, route })
-          }}
-        >
-          <input
-            placeholder="Destination, e.g. LFPG"
-            value={destination}
-            onChange={(e) => setDestination(e.target.value)}
-          />
-          <input placeholder="Cruise, e.g. FL360" value={cruise} onChange={(e) => setCruise(e.target.value)} />
-          <input
-            placeholder="Route, e.g. WLDKT4.HOTTT J50 PXR (optional)"
-            value={route}
-            onChange={(e) => setRoute(e.target.value)}
-          />
-          <RulesChoice engine={engine} send={send} planned={Boolean(destination.trim())} />
-          <div className="row">
-            <button type="button" className="link" onClick={() => setManual(false)}>
-              use SimBrief
-            </button>
-            <button type="submit" className="primary" disabled={!ready || !destination.trim()}>
-              Set
-            </button>
-          </div>
-        </form>
-      ) : (
-        <form
-          className="plan-form"
-          onSubmit={(event) => {
-            event.preventDefault()
-            send({ cmd: 'simbrief', user: user.trim() || saved })
-          }}
-        >
-          <input
-            placeholder={saved ? `SimBrief user (${saved})` : 'SimBrief username or pilot ID'}
-            value={user}
-            onChange={(e) => setUser(e.target.value)}
-          />
-          <div className="row">
-            <button type="button" className="link" onClick={() => setManual(true)}>
-              enter by hand
-            </button>
-            <button type="submit" className="primary" disabled={!ready || !(user.trim() || saved)}>
-              Load from SimBrief
-            </button>
-          </div>
-        </form>
-      )}
-      {!manual && <RulesChoice engine={engine} send={send} />}
-    </section>
   )
 }
 
@@ -1009,7 +886,7 @@ export function App() {
           <aside className="side">
             <TunedCard engine={engine} send={send} />
             <FlightCard engine={engine} send={send} />
-            <PlanCard engine={engine} send={send} onOpen={setPlanOpen} />
+            <PlanCard engine={engine} files={store.planFiles} send={send} onOpen={setPlanOpen} />
             <CentreCard engine={engine} send={send} />
             <AirportCard engine={engine} send={send} onAtis={setAtisOpen} />
           </aside>
@@ -1165,7 +1042,7 @@ export function App() {
           <aside className="side side-right">
             <ControllerTimeline steps={steps} />
             <FlightCard engine={engine} send={send} brief />
-            <PlanCard engine={engine} send={send} onOpen={setPlanOpen} />
+            <PlanCard engine={engine} files={store.planFiles} send={send} onOpen={setPlanOpen} />
           </aside>
         )}
       </div>

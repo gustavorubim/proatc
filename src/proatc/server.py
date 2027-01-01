@@ -7,7 +7,7 @@ Engine -> app: every event from events.py, plus a "state" message about once a s
 App -> engine: {"cmd": "ptt", "down": bool}, {"cmd": "say", "text": str},
                {"cmd": "click", "text": str, "intent": {...}}, {"cmd": "set_key", "key": str},
                {"cmd": "sound_check"}, {"cmd": "sound_check_answer", "heard": bool | "record" | None}, {"cmd": "report", "hide": bool},
-               {"cmd": "xplane_folder", "path": str}
+               {"cmd": "xplane_folder", "path": str}, {"cmd": "plan_files"}, {"cmd": "plan_file", "file": str, "cruise": str}
 
 The view for other devices (a phone or tablet on the same network) is a second listener, off
 until it is switched on in the settings. It serves the app's own page over plain HTTP: what it
@@ -41,14 +41,14 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 from websockets.sync.server import serve
 
-from . import airac, faacharts, leaving, soundcheck
+from . import airac, faacharts, leaving, planfile, soundcheck
 from . import phraseology as say
 from .airspace import CONTROLLED
 from .atis import decoded, pressure_shown, runways_in_use, uses_faa_style
 from .builtin import BY_KEY
 from .config import PROJECT_DIR, Config, editable_values, load_settings, save_settings, write_whole
 from .events import failure
-from .flightplan import PlanError, callsign_text, fetch_simbrief, manual
+from .flightplan import PlanError, callsign_text, cruise_level, fetch_simbrief, manual
 from .hotkeys import ACTIONS
 from .intents import Intent
 from .llm import check_key
@@ -93,7 +93,7 @@ CLOSE_WAIT_S = 5  # a connection being cut off that does not close by then is dr
 # about ATC or voices, the key and the model, files, the sound check.
 REMOTE_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief", "tune", "chart", "simbrief",
                              "plan", "callsign", "rules", "clear_plan", "new_flight", "settings", "map_tiles", "map_lines",
-                             "map_route", "briefing", "charts", "chart_page"))  # fmt: skip
+                             "map_route", "briefing", "charts", "chart_page", "plan_files", "plan_file"))  # fmt: skip
 REMOTE_SETTINGS = frozenset(("atc", "tts", "radio"))
 # Calls that may cost the user's OpenRouter credit: a paired device makes no more than this many a minute.
 PAID_COMMANDS = frozenset(("say", "click", "phrase", "explain", "what_next", "debrief"))
@@ -102,7 +102,7 @@ REMOTE_PAID_PER_HOUR = 120  # for all paired devices together: what they can spe
 # Free to the user but work for the computer (a download, a chart, a settings write): a budget for each device,
 # and the downloads and charts one at a time for all of them.
 REMOTE_BUSY_COMMANDS = frozenset(("chart", "simbrief", "tune", "settings", "plan", "callsign", "charts", "chart_page",
-                                  "rules", "clear_plan", "new_flight", "briefing"))  # fmt: skip
+                                  "rules", "clear_plan", "new_flight", "briefing", "plan_files", "plan_file"))  # fmt: skip
 REMOTE_BUSY_PER_MINUTE = 30
 # The map has a budget of its own. While it is moved the page asks for tiles every 0.3 s at most, and for its lines when
 # it has been still as long (ASK_AFTER_MS in TrafficMap.tsx): 200 a minute of each, if a hand never rested.
@@ -112,7 +112,8 @@ REMOTE_SLOW_COMMANDS = frozenset(("chart", "simbrief"))
 # Commands that wait for the network or read much from disk. Each connection does these one after another beside its
 # others: the talk button let go of while a plan is fetched was heard only when the plan had come.
 SLOW_COMMANDS = frozenset(("chart", "simbrief", "plan", "clear_plan", "set_key", "report", "review_flight", "share_flight",
-                           "save_log", "settings", "remove_hotkey", "builtin", "charts", "chart_page"))  # fmt: skip
+                           "save_log", "settings", "remove_hotkey", "builtin", "charts", "chart_page", "plan_files", "plan_file",
+                           "choose_plan_file"))  # fmt: skip
 CHART_COMMANDS = frozenset(("charts", "chart_page"))  # their answer is one the window waits for: a refusal is one too
 TUNE_ASKED_S = 0.2  # as long as the sim usually needs to be asked for a frequency, not to take it
 SLOW_WAITING = 16  # of those, for one connection: beyond it, it is not read until one is done
@@ -425,11 +426,11 @@ def flight_view(engine: Engine) -> dict:
 
 
 def left_out(session: Session) -> list[str]:
-    """The words of a route typed in that nothing in the sim's data has the name of, worked out once for each plan and
+    """The words of a route typed in, or read from a file, that nothing in the sim's data has the name of, worked out once for each plan and
     each airport it is taken to leave from."""
     engine = session.engine
     plan = engine.flight.plan
-    if plan is None or plan.source != "manual" or not plan.route:
+    if plan is None or plan.source not in ("manual", "file") or not plan.route:
         return []
     with engine.lock:
         origin = engine.leaving_from()
@@ -453,6 +454,54 @@ def plan_view(engine: Engine, missing: list[str] | None = None) -> dict:
         **({"charts": charts} if charts else {}),
         **({"not_found": missing} if missing else {}),
     }
+
+
+def plan_files(session: Session) -> planfile.PlanFiles:
+    """The plans the sim's folder has. One for the session, whichever window asks first."""
+    return session.__dict__.setdefault("_plan_files", planfile.PlanFiles())
+
+
+def plan_files_view(session: Session, elsewhere: bool, chosen: str = "") -> dict:
+    """The plan files to choose from, each as it would be flown or with the reason why not, the newest first.
+    `elsewhere`: with the files chosen from other folders. `chosen`: the one just added, for the window to open."""
+    engine, root = session.engine, session.db.xplane_root
+    listed, more = plan_files(session).listed(root, engine.airways, engine.navfix, elsewhere)
+    here = engine.left_from()
+    cruises = load_settings().get("plan_cruise")
+    files = []
+    for file, name, saved, plan in listed:
+        shown: dict[str, Any] = {"file": file, "name": name, "saved": saved}
+        if isinstance(plan, PlanError):
+            files.append({**shown, "error": str(plan)})
+            continue
+        origin = session.db.airport(plan.origin) if plan.origin else None
+        cruise = planfile.remembered_cruise(cruises, file, plan.cruise_ft)
+        files.append({
+            **shown, **{key: value for key, value in plan.summary().items() if key not in ("source", "cruise_ft")},
+            **({"cruise_ft": cruise} if cruise else {}),
+            **({"here": True} if here and origin and origin.ident == here.ident else {}),
+        })  # fmt: skip
+    folder = bool(root) and (Path(root) / planfile.FOLDER).is_dir()
+    return {"type": "plan_files", "folder": folder, "files": files, "more": more,
+            **({"at": here.ident} if here else {}), **({"chosen": chosen} if chosen else {})}  # fmt: skip
+
+
+def load_plan_file(session: Session, file: str, cruise: str, elsewhere: bool) -> FlightPlan:
+    """Load one file of the list. `cruise`: as the pilot gave it; empty for the file's own, or the one given for it before."""
+    engine, files = session.engine, plan_files(session)
+    plan, path, stamp = files.open(file, session.db.xplane_root, engine.airways, engine.navfix, elsewhere)
+    kept, written = load_settings().get("plan_cruise"), plan.cruise_ft
+    plan.cruise_ft = cruise_level(cruise) or planfile.remembered_cruise(kept, file, written)
+    if plan.cruise_ft is None and "VFR" not in (engine.flight.said_rules, engine.flight.rules):
+        raise PlanError("The file does not say how high the flight is planned: give the cruise level.")
+    files.use(path, stamp)
+    session.set_plan(plan)
+    if plan.cruise_ft is not None and plan.cruise_ft != planfile.remembered_cruise(kept, file, written):
+        try:
+            save_settings({"plan_cruise": planfile.remember_cruise(kept, file, plan.cruise_ft, written)})
+        except OSError:
+            pass  # it is asked for again the next time
+    return plan
 
 
 def _part(failed: list | None, name: str, make: Callable, default: list | str | tuple | None = None) -> Any:
@@ -529,6 +578,10 @@ def build_state(session: Session, db: AirportDB | None, failed: list | None = No
         state["settings"]["options"] = {**session.options, "joysticks": list(session.joystick.names)}
     if session.ready and session.engine.flight.plan:
         state["plan"] = _part(failed, "flight plan", lambda: plan_view(session.engine, left_out(session)))
+        if state["plan"] and state["plan"].get("source") == "file":
+            again = _part(failed, "plan file", lambda: plan_files(session).saved_again())
+            if again:
+                state["plan"]["saved_again"] = again
     if not state["status"]["sim"] or db is None:  # none yet: the session became ready a moment ago
         return state
     raw = session.bridge.snapshot()
@@ -1209,6 +1262,19 @@ class AppServer:
                           callsign=str(command.get("callsign", ""))[:CALLSIGN_MAX])  # fmt: skip
             session.set_plan(plan)
             self.emit({"type": "info", "text": f"Flight plan set: destination {plan.destination}."})
+        elif name == "plan_files":
+            if connection is not None:
+                self._to(connection, plan_files_view(session, elsewhere=not remote))
+        elif name == "choose_plan_file":
+            chosen = plan_files(session).choose(Path(str(command.get("path", ""))))
+            if connection is not None:
+                self._to(connection, plan_files_view(session, elsewhere=True, chosen=chosen))
+        elif name == "plan_file":
+            plan = load_plan_file(session, str(command.get("file", "")), str(command.get("cruise") or ""), elsewhere=not remote)
+            self.emit({"type": "info", "text": f"Flight plan loaded from a file: {plan.origin or 'here'} to {plan.destination}."})
+            warning = plan_warning(session, plan)
+            if warning:
+                self.emit({"type": "info", "text": warning})
         elif name == "callsign":
             callsign = callsign_text(str(command.get("callsign") or "")[:CALLSIGN_MAX])
             session.set_callsign(callsign)

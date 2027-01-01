@@ -277,6 +277,7 @@
                 "airac?": "string",
                 "briefing?": "string",
                 "charts?": "string",
+                "saved_again?": { "fields": { "file": "string", "name": "string", "saved": "number" } },
                 "not_found?": { "list": "string" }
               }
             }
@@ -1052,6 +1053,35 @@
         "error?": "string"
       }
     },
+    "plan_files": {
+      "fields": {
+        "type": { "is": "plan_files" },
+        "folder": { "any": [{ "is": false }, { "is": true }] },
+        "files": {
+          "list": {
+            "fields": {
+              "file": "string",
+              "name": "string",
+              "saved": "number",
+              "error?": "string",
+              "origin?": "string",
+              "destination?": "string",
+              "route?": "string",
+              "cruise_ft?": "number",
+              "sid?": "string",
+              "star?": "string",
+              "departure_runway?": "string",
+              "arrival_runway?": "string",
+              "airac?": "string",
+              "here?": { "any": [{ "is": false }, { "is": true }] }
+            }
+          }
+        },
+        "more": "number",
+        "at?": "string",
+        "chosen?": "string"
+      }
+    },
     "sound_check": {
       "fields": {
         "type": { "is": "sound_check" },
@@ -1099,6 +1129,9 @@
         "callsign?": "string"
       }
     },
+    "plan_files": { "fields": { "cmd": { "is": "plan_files" } } },
+    "plan_file": { "fields": { "cmd": { "is": "plan_file" }, "file": "string", "cruise": "string" } },
+    "choose_plan_file": { "fields": { "cmd": { "is": "choose_plan_file" }, "path": "string" } },
     "callsign": { "fields": { "cmd": { "is": "callsign" }, "callsign": "string" } },
     "rules": { "fields": { "cmd": { "is": "rules" }, "rules": { "any": [{ "is": "IFR" }, { "is": "VFR" }] } } },
     "clear_plan": { "fields": { "cmd": { "is": "clear_plan" } } },

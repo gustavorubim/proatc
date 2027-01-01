@@ -10,6 +10,7 @@ const electron = {
   outside: [] as string[],
   permission: { request: undefined as Handler | undefined, check: undefined as Handler | undefined },
   events: new Map<string, Handler>(),
+  picks: { canceled: true, filePaths: [] as string[] },
   quits: 0,
   stops: 0
 }
@@ -59,7 +60,7 @@ vi.mock('electron', async () => {
       exit: () => undefined
     },
     BrowserWindow,
-    dialog: { showOpenDialog: () => Promise.resolve({ canceled: true, filePaths: [] }) },
+    dialog: { showOpenDialog: () => Promise.resolve(electron.picks) },
     globalShortcut: { register: () => true, isRegistered: () => true, unregisterAll: () => undefined },
     ipcMain: { handle: (name: string, handler: Handler) => electron.handlers.set(name, handler) },
     screen: {
@@ -138,6 +139,14 @@ describe('the page', () => {
       navigates?.(event)
       expect(event.preventDefault).toHaveBeenCalled()
     }
+  })
+
+  it('gets the plan file the person picks, and nothing when they pick none', async () => {
+    const pick = (): unknown => electron.handlers.get('choose-plan')?.({})
+    expect(await pick()).toBeNull()
+    electron.picks = { canceled: false, filePaths: ['C:\\Plans\\a.fms'] }
+    expect(await pick()).toBe('C:\\Plans\\a.fms')
+    electron.picks = { canceled: true, filePaths: [] }
   })
 
   it('cannot have anything opened outside the app by what it says', async () => {

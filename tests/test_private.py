@@ -67,7 +67,7 @@ STATUS_FOR_PHONES = {"sim", "has_key", "model", "provider", "stt_device", "copil
 
 MESSAGES_FOR_PHONES = {"state", "atc", "atis", "briefing", "calling", "capture", "chart", "chart_page", "charts", "chatter", "coach",
                        "debrief", "error", "hotkey_actions", "info", "key_checked", "loading", "map_lines", "map_route", "map_tile",
-                       "phrase", "pilot", "silent", "sound_check", "status", "timings", "tx", "understood"}  # fmt: skip
+                       "phrase", "pilot", "plan_files", "silent", "sound_check", "status", "timings", "tx", "understood"}  # fmt: skip
 MESSAGES_OF_THE_COMPUTER = {"log_saved", "report_saved", "flight_review", "flight_shared", "xplane_folder", "hotkeys"}
 
 # What a paired phone may ask, and the most of it that gets through in a minute.
@@ -77,11 +77,11 @@ MAP = server.REMOTE_MAP_PER_MINUTE  # more than a hand that never rests asks for
 PHONES_MAY = {
     "say": PAID, "click": PAID, "phrase": PAID, "explain": PAID, "what_next": PAID, "debrief": PAID,
     "tune": WORK, "chart": WORK, "simbrief": WORK, "plan": WORK, "callsign": WORK, "settings": WORK, "charts": WORK, "chart_page": WORK,
-    "rules": WORK, "clear_plan": WORK, "new_flight": WORK, "briefing": WORK, "map_tiles": MAP, "map_lines": MAP, "map_route": MAP,
+    "plan_files": WORK, "plan_file": WORK, "rules": WORK, "clear_plan": WORK, "new_flight": WORK, "briefing": WORK, "map_tiles": MAP, "map_lines": MAP, "map_route": MAP,
 }  # fmt: skip
 ONLY_THE_COMPUTER = {"ptt", "set_key", "xplane_folder", "capture_ptt", "record_hotkey", "cancel_hotkey", "remove_hotkey",
                      "hotkey_actions", "typing", "clear_joystick", "save_log", "reset_cost", "review_flight", "share_flight",
-                     "lead_aircraft", "sound_check", "builtin", "sound_check_answer", "report", "pair_device",
+                     "lead_aircraft", "choose_plan_file", "sound_check", "builtin", "sound_check_answer", "report", "pair_device",
                      "forget_devices"}  # fmt: skip
 SETTINGS_FOR_PHONES = {"atc", "tts", "radio"}  # how the flight sounds and goes
 SETTINGS_OF_THE_COMPUTER = {"audio", "ptt", "hotkeys", "llm", "sim", "remote"}  # its devices, keys, files, accounts and doors
