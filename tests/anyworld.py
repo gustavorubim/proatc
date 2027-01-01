@@ -154,6 +154,14 @@ class Field:
                         found.append(strip)
         return found
 
+    def goes_across(self, strip: Strip, points: list[Point]) -> bool:
+        """Whether a way that ends on this runway goes from one side of it to the other first."""
+        way = [strip.off(*self.xy(point)) for point in points[:-1]]
+        sides = [(along, beside) for along, beside in way if abs(beside) > 25]
+        return any(
+            one[1] * other[1] < 0 and abs(one[0] + other[0]) < strip.length for one, other in zip(sides, sides[1:], strict=False)
+        )
+
     def led_from(self, stand: Stand) -> set[str]:
         """The nodes one can taxi to from this stand."""
         return self._joined({name for name, at in self.nodes.items() if math.dist(at, (stand.x, stand.y)) < 250})
@@ -162,6 +170,27 @@ class Field:
         while more := {end for a, b, _ in self.ways for end in (a, b) if a in near or b in near} - near:
             near |= more
         return near
+
+    def comes_to_the_start(self, place: Point, end: str) -> bool:
+        """Whether one can taxi from here to where this runway begins without going along a runway: over one is not along
+        it, also where the taxiway on the other side leaves it up to a hundred metres further on."""
+        strip, near = self.strip(end), min(math.dist(at, self.xy(place)) for at in self.nodes.values())
+        reached = {name for name, at in self.nodes.items() if math.dist(at, self.xy(place)) < near + 5}
+        while True:
+            before = len(reached)
+            self._joined(reached)
+            for node in list(reached):
+                over = self.on(self.at(*self.nodes[node]))
+                reached |= {
+                    name for name, at in self.nodes.items()
+                    if over and math.dist(at, self.nodes[node]) <= 100 and self.on(self.at(*at)) is over
+                }  # fmt: skip
+            if len(reached) == before:
+                break
+        start = -strip.length / 2 if end == strip.west else strip.length / 2
+        return any(
+            abs(beside) < 1 and abs(along - start) < 60 for along, beside in (strip.off(*self.nodes[name]) for name in reached)
+        )
 
     def at_the_runway(self, stand: Stand) -> bool:
         """Whether the stand is so near a runway that one holds short of it there."""
@@ -206,6 +235,12 @@ class Field:
                             more.add((other, said))
                         if said < len(names) and names[said] == name:
                             more.add((other, said + 1))
+            for node, said in reached:  # over a runway, to a taxiway that leaves it a little further along
+                strip = self.on(self.at(*self.nodes[node]))
+                more |= {
+                    (name, said) for name, at in self.nodes.items()
+                    if strip and math.dist(at, self.nodes[node]) <= 100 and self.on(self.at(*at)) is strip
+                }  # fmt: skip
             if more <= reached:
                 return {node for node, said in reached if said == len(names)}
             reached |= more
@@ -401,7 +436,19 @@ BAREHAM = Field(
     radios=(Radio("tower", 118750, "Bareham Tower", "BAREHAM TWR"),),
     stands=(Stand("1", 0, 0),),
 )  # fmt: skip
-FIELDS = (WESTMOOR, EASTBROOK, CROSSFIELD, LONGACRE, MILLPOND, FARPOINT, AUFIELD, LONELY, CROSSWICK, NARROWS, BAREHAM)
+FJORDFIELD = Field(
+    "ENFJ", "Fjordfield", "Fjordfield Arpt", 54.3, 3.2, 50, "Norway",
+    # The stands are on the far side of the runway from its taxiway, and the way over goes onto the runway a little
+    # further along than it leaves it (Trondheim's).
+    strips=(Strip("09", "27", 0, 0, 2800, in_network="09/27"),),
+    radios=(Radio("tower", 119400, "Fjordfield Tower", "FJORDFIELD TWR"), Radio("ground", 121825, "Fjordfield Ground", "FJORDFIELD GND")),
+    nodes={"r_w": (-1400, 0), "r_a": (0, 0), "r_b": (21, 0), "r_e": (1400, 0), "a_w": (-1400, 180), "a_m": (0, 180),
+           "a_e": (1400, 180), "b": (21, -150), "apron": (21, -290)},
+    ways=(("r_w", "a_w", "A1"), ("r_e", "a_e", "A8"), ("a_w", "a_m", "Y"), ("a_m", "a_e", "Y"), ("a_m", "r_a", "A5"),
+          ("r_b", "b", "B1"), ("b", "apron", "B1")),
+    stands=(Stand("M4", 40, -300), Stand("M5", -50, -300)),
+)  # fmt: skip
+FIELDS = (WESTMOOR, EASTBROOK, CROSSFIELD, LONGACRE, MILLPOND, FARPOINT, AUFIELD, LONELY, CROSSWICK, NARROWS, BAREHAM, FJORDFIELD)
 BY_IDENT = {known.ident: known for known in FIELDS}
 
 

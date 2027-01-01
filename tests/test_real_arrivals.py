@@ -81,6 +81,7 @@ def descents(arrivals, monkeypatch, name: str, first: str, runway: str | None, f
     engine.last_raw = raw
     lead = ifr._descent_lead_nm
     monkeypatch.setattr(ifr, "_descent_lead_nm", lambda ident, feet=45000: lead("KTPA", feet))  # as if it were there
+    monkeypatch.setattr(ifr, "_contiguous_us", lambda ident: True)
 
     def due(remaining: float, given: bool = False, cleared: int = feet):
         engine.flight.descent_given, engine.flight.cleared_ft, engine.flight.pending = given, cleared, None

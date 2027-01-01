@@ -99,7 +99,7 @@ A regression test finds one fault again. A guardrail finds the next one of its k
 | Code rules | `tests/test_code_rules.py` | What is wrong in this program only: longitudes subtracted without the date line, a measured 0 taken for nothing measured, a file written in place, a clock or a database shared between threads, a pattern that a long text freezes. Each rule says why, with an example of what is wrong and what is right |
 | The contract between the window and the engine | `src/shared/protocol.ts`, `tests/protocol.json`, `tests/contract.py` | Every message made in any test of the engine is one the window's types allow. After a change to `protocol.ts`: `node scripts/protocol-schema.mjs` |
 | What holds for every reply | `tests/invariants.py` | Everything a controller says, in every test there is: no climb to a level below, no frequency a radio does not have, no runway there is not, no clearance that does not fit where the aircraft is, no silence without its reason |
-| Any pilot, at any moment | `tests/anyworld.py`, `tests/anypilot.py`; `tests/test_any_pilot.py`, `test_any_situation.py`, `test_any_flight.py` | A made-up world written with the oddities of real data. At every new moment of a flight every question is asked and put aside again, and the world, not the engine, says whether the answer was right |
+| Any pilot, at any moment | `tests/anyworld.py`, `tests/anypilot.py`; `tests/test_any_pilot.py`, `test_any_situation.py`, `test_any_flight.py` | A made-up world written with the oddities of real data. At every new moment of a flight every question is asked and put aside again, and the world, not the engine, says whether the answer was right. No runway is excused: the one the flight leaves from can lie across its own way to the holding point, and was the one nobody looked at until 0.69 |
 | Any arrival and departure | `tests/charted.py`, `tests/charted_pilot.py`; `tests/test_charted_flights.py`, `test_charted_departures.py` | Hundreds of short flights into and out of airports with charts put together from lists of what real ones have. A pilot with the chart in hand judges them: height over the ground, altitudes at waypoints, how final is joined, who is spoken to and when |
 | The radio, in any order | `tests/storm.py`; `tests/test_radio_in_any_order.py`, `test_second_radio_in_any_order.py`, `test_keys_and_sound.py` | Keys, clicks, hand-offs, slow voices, lost devices and pauses at any moment. The radio is always free again, one voice at a time, and what was said was said to somebody |
 | Whatever comes from outside | `tests/hostile.py`; `tests/test_outside.py`, `test_let_in_and_out.py` | Every file, service, model and message, each spoiled in hundreds of ways. A new way in fails until it has an example |
@@ -229,10 +229,12 @@ To get a tester's results, ask for a **problem report** (the header's "Report a 
 
 ### Not tried in a real flight yet
 
-What the tests cover with stand-ins only, as of 0.68.0. Take a line out when somebody has flown it; a fault reported in one of these is to be expected.
+What the tests cover with stand-ins only, as of 0.69.0. Take a line out when somebody has flown it; a fault reported in one of these is to be expected.
 
 | What | Since | What is not known |
 |---|---|---|
+| The departure runway crossed on the way to its holding point, and what an aircraft waiting to cross is told | 0.69.0 | Flown in simulated flights only, Trondheim's among them |
+| The later first descent outside the United States | 0.69.0 | Measured against real arrivals; not flown by a person |
 | Plan files | 0.68.0 | No file exported by Navigraph Charts itself has been read |
 | Arrivals flown to their end | 0.67.1 | Flown in simulated flights only |
 | The callsign kept for each livery | 0.65.1 | The livery's path (`acf_livery_path`) was never read from the real sim |

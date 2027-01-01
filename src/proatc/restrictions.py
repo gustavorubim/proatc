@@ -25,6 +25,11 @@ PASSING_NM = 5  # this close to a waypoint counts as crossing it
 LATE_FT = 700  # how far above the restriction at the waypoint before the controller says so
 EARTH_NM = 3440.065  # the radius of the earth
 RUN_IN_NM = 10  # level this far before the waypoint
+# Outside the contiguous United States the descent from the cruise is given no sooner than it takes to read it back and
+# start down, and at a waypoint to be crossed slow, or low, with the miles that takes as well (see `ifr.AHEAD_NM`).
+AHEAD_NM = 4
+SLOW_DOWN_NM = 4
+SLOW_BELOW_FT = 10000  # at or below this an aircraft has slowed to 250 knots
 # The steepest a jet is asked to come down between two restrictions: the steeper quarter of real descents (US jet
 # arrivals between their level-offs, adsb.lol, five days: 320 to 330 ft a track mile from 6,000 ft above the field up).
 # Two restrictions that ask for more, one after the other, are given together (`next_due`).
@@ -340,18 +345,30 @@ def speed_ahead(constraints: list[Constraint], feet: float) -> Constraint | None
     return None
 
 
-def due(constraint: Constraint, raw: SimState, feet: float) -> bool:
+def due(constraint: Constraint, raw: SimState, feet: float, close: bool = False) -> bool:
     """Time to start down: a three degree path (300 ft a mile) plus a level run-in."""
-    return constraint.miles(raw) <= (feet - constraint.altitude_ft) / 300 + RUN_IN_NM
+    return ahead_nm(constraint, raw, feet) <= (run_in_nm(constraint) + AHEAD_NM if close else RUN_IN_NM)
 
 
-def next_due(constraints: list[Constraint], raw: SimState, feet: float) -> Constraint | None:
+def ahead_nm(constraint: Constraint, raw: SimState, feet: float) -> float:
+    """How many miles are left before a three degree path down to the waypoint begins."""
+    return constraint.miles(raw) - (feet - constraint.altitude_ft) / 300
+
+
+def run_in_nm(constraint: Constraint) -> int:
+    """How far before the waypoint a descent from the cruise is to be level, outside the contiguous United States."""
+    slow = bool(constraint.speed_kt) or constraint.altitude_ft <= SLOW_BELOW_FT
+    return SLOW_DOWN_NM if slow else 0
+
+
+def next_due(constraints: list[Constraint], raw: SimState, feet: float, close: bool = False) -> Constraint | None:
     """The restriction to give now, or None. The next that asks for a descent (`next_ahead`), when its descent is due
     (`due`); and a later one instead when waiting for the waypoint before it would ask for more than
     `STEEPEST_FT_PER_NM` after it, and its own descent is due. Given one at a time, each only once the last is crossed,
     two close restrictions ask for more than a jet does (Dallas's VKTRY2: FL300 by BELFR, then FL190 by LETNN 30 miles
     on, 370 ft a mile). Only while every restriction before it allows it: an aircraft starting down now at 300 ft a
-    mile is still above that one's floor at its waypoint. The ones passed over are `covered`."""
+    mile is still above that one's floor at its waypoint. The ones passed over are `covered`.
+    `close`: given no sooner than it is needed (`AHEAD_NM`), not `RUN_IN_NM` ahead of the path."""
     first = next_ahead(constraints, feet)
     if first is None:
         return None
@@ -378,7 +395,7 @@ def next_due(constraints: list[Constraint], raw: SimState, feet: float) -> Const
     # The lowest that every restriction before it allows, once its own descent or one before it is due: real
     # controllers give few descents and large ones.
     for at, constraint in reversed(list(enumerate(open_))):
-        if not any(due(earlier, raw, feet) for earlier in open_[: at + 1]):
+        if not any(due(earlier, raw, feet, close) for earlier in open_[: at + 1]):
             continue
         if all(
             earlier.covered or _allows(earlier, raw, feet, constraint.altitude_ft) for earlier in ahead[: ahead.index(constraint)]
@@ -395,5 +412,8 @@ def _allows(constraint: Constraint, raw: SimState, feet: float, level: float) ->
     return floor is None or floor >= NO_LEVEL_FT or level >= floor or feet - 300 * constraint.miles(raw) >= floor
 
 
-def late(constraint: Constraint, feet: float) -> bool:
-    return constraint.issued and constraint.upper and feet > (constraint.top_ft or constraint.altitude_ft) + LATE_FT
+def late(constraint: Constraint, feet: float, miles: float = 0.0) -> bool:
+    """Whether a level given is missed. A waypoint counts as crossed `PASSING_NM` before it: an aircraft on its way
+    down is still to lose what it can in the `miles` left to it, and is not told that it was to be level by then."""
+    top = (constraint.top_ft or constraint.altitude_ft) + LATE_FT
+    return constraint.issued and constraint.upper and feet > top + 300 * miles

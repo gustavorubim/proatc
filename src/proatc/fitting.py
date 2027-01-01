@@ -110,6 +110,12 @@ class Fit:
 
     def occupied(self, raw: SimState, airport: Airport, ident: str, purpose: str, own_nm: float | None = None) -> bool:
         """Whether an aircraft that counts for `purpose` is on this runway."""
+        return self.on_it(raw, airport, ident, purpose, own_nm) is not None
+
+    def on_it(
+        self, raw: SimState, airport: Airport, ident: str, purpose: str, own_nm: float | None = None
+    ) -> traffic.Target | None:
+        """The aircraft on this runway that counts for `purpose`, if any."""
         found = traffic.runway_target(raw, airport, ident, real=False)
         key = self._key(purpose, airport, ident)
         if found is None and self._counts(key, own_nm):
@@ -118,7 +124,7 @@ class Fit:
                 found = real
         if found is not None:
             self._note(found, purpose)
-        return found is not None
+        return found
 
     def advisory(self, raw: SimState, seen: dict[int, float], now: float) -> str | None:
         """A traffic call, if one is due. With real aircraft about, calls are rationed."""

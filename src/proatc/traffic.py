@@ -46,6 +46,7 @@ REAL_INDEX = 1_000_000  # a real aircraft's number among the targets: this plus 
 REAL_ON_RUNWAY_NM = 0.025  # 46 m from the centreline: its own GPS position, so no nearer taxiway is taken for the runway
 REAL_OVER_RUNWAY_FT = 300  # in the air this low over the runway and along it: touching down, or lifting off
 REAL_OVER_RUNWAY_NM = 0.05  # of the centreline, for one in the air
+DEPARTING_WITHIN_NM = 0.35  # lined up no further than this along the runway: it is taking off, not landing
 REAL_ALONG_DEG = 20  # on a runway and pointing within this of its direction: using it, not crossing it (a fast exit leaves at 30)
 PARALLEL_DEG = 12  # runways within this of each other's direction are parallels
 CONVERGING_NM = 2.0  # a real aircraft is called as traffic when it will pass this close
@@ -331,6 +332,17 @@ def runway_target(
         if position.cross_nm < near and target.heading_known and along:
             return target
     return None
+
+
+def departing(target: Target, runway: Runway) -> bool:
+    """Whether an aircraft on this runway is lined up at the start of it, or has begun to roll: it is taking off."""
+    for ident, course in runway.ends():
+        threshold, _ = _threshold_and_course(runway, ident)
+        along = -locate(target.lat, target.lon, threshold, course).along_nm
+        lined_up = target.heading_known and abs((target.heading_true - course + 180) % 360 - 180) < REAL_ALONG_DEG
+        if lined_up and -0.05 < along < DEPARTING_WITHIN_NM:
+            return True
+    return False
 
 
 def on_runway(raw: SimState, airport: Airport, ident: str, real: bool | None = None) -> bool:

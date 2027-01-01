@@ -343,9 +343,11 @@ def test_a_crossing_waits_for_landing_traffic(tmp_path):
     engine.flight.pending = None
     short = taxiing(50.9990)
     landing = (51.0, -0.94, 600.0, 270.0, False)  # a mile and a half out for 27L
+    why = f"{CALLSIGN}, hold short runway zero niner right, landing traffic"
+    assert engine.tick(ground, ISSUE, with_traffic(short, landing)).text == why  # said once, unasked
     assert engine.tick(ground, ISSUE, with_traffic(short, landing)) is None
     held = engine.handle(Intent("request_crossing"), ground, ISSUE, with_traffic(short, landing))
-    assert held.text == f"{CALLSIGN}, hold short runway zero niner right, landing traffic"
+    assert held.text == why
     assert engine.handle(Intent("request_crossing"), ground, ISSUE, with_traffic(short)).text.startswith(
         f"{CALLSIGN}, cross runway zero niner right"
     )

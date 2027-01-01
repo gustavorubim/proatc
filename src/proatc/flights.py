@@ -45,6 +45,7 @@ from .navfix import open_navfix
 from .procedures import NavaidNames, arrival_to_runway, route_fixes
 from .radio import current_station
 from .replychecks import ReplyWatch
+from .taxi import ON_CENTRELINE_M
 from .vectors import locate
 from .verify import BAD_TEXT, Report
 from .vfr import INFORMATION
@@ -1203,11 +1204,13 @@ class GateToGate:
     def _ground_instruction(self, reply: Reply) -> None:
         """What the pilot does on the ground with what was said: push, taxi, cross, line up, vacate."""
         text, airport = reply.text, self._ground_airport()
+        # "Cross runway two seven" is not a clearance to cross runway two.
+        whole = rf"\b(?! (?:left|right|center|{'|'.join(say.DIGITS)})\b)"
         for end in [end for runway in airport.runways for end in (runway.end1, runway.end2)]:
             name = self._runway_name(airport, end)
-            if re.search(rf"\bhold short runway {say.runway(end)}\b(?! (?:left|right|center))", text):
+            if re.search(rf"\bhold short runway {say.runway(end)}{whole}", text):
                 self.hold_short_said.add(name)
-            if re.search(rf"\bcross runway {say.runway(end)}\b(?! (?:left|right|center))", text):
+            if re.search(rf"\bcross runway {say.runway(end)}{whole}", text):
                 self.crossing_cleared.add(name)
         if self.stage == "clearance" and "squawk" in reply.expect:
             self.set_stage("push")
@@ -1399,6 +1402,26 @@ class GateToGate:
                 return name
         return None
 
+    def _across_departure(self, points: list[tuple[float, float]]) -> bool:
+        """Whether the taxi still to come goes across the departure runway: a pilot who reaches it there is not at its
+        holding point, and crosses it only when told to, as any other runway. Worked out here from the two sides of
+        it, not asked of the engine: a crossing the engine does not see is what this pilot is to find."""
+        runway = self._runway_out()
+        threshold, course = self.engine._threshold(self.origin, runway), self._course(self.origin, runway)
+        way = [locate(*point, threshold, course) for point in [(self.plane.lat, self.plane.lon), *points[:-1]]]
+        sides = [(at.side, -at.along_nm) for at in way if at.cross_nm * 1852 > ON_CENTRELINE_M]
+        length = distance_nm(
+            *threshold, *self.engine._threshold(self.origin, self.engine._other_end(self.origin, runway) or runway)
+        )
+        return any(
+            one != other and -0.01 < (here + there) / 2 < length + 0.01
+            for (one, here), (other, there) in zip(sides, sides[1:], strict=False)
+        )
+
+    def _on(self, runway: str) -> bool:
+        offset = self.engine._offset_nm(self.origin, runway, {"lat": self.plane.lat, "lon": self.plane.lon})
+        return offset is not None and offset * 1852 <= ON_CENTRELINE_M
+
     def _taxi(self) -> None:
         plane, points = self.plane, self.lateral[1]
         budget = TAXI_KT * self.step / 3600
@@ -1419,7 +1442,11 @@ class GateToGate:
             budget -= piece
         plane.knots = 0.0 if self.holding_short or not points else TAXI_KT
         departure = self.stage == "taxi out" and self._runway_name(self.origin, self._runway_out())
-        if self.stage == "taxi out" and (not points or self.holding_short == departure):
+        across = departure and self._across_departure(points)
+        if departure and not across and departure in self.crossing_cleared and not self._on(self._runway_out()):
+            # Across it: cleared to cross is not cleared onto it again, at its holding point.
+            self.crossing_cleared.discard(departure)
+        if self.stage == "taxi out" and (not points or self.holding_short == departure and not across):
             self.holding_short = None
             self.set_stage("ready")
         elif self.stage == "lining up" and not points:

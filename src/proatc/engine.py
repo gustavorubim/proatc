@@ -55,6 +55,7 @@ from .procedures import filed_procedure
 from .taxi import (
     FULL_LENGTH_M,
     INTERSECTION_NEEDS_M,
+    ON_CENTRELINE_M,
     TaxiNetwork,
     aircraft_category,
     assign_stand,
@@ -65,7 +66,7 @@ from .taxi import (
     use_airport_runway_names,
 )
 from .unheard import Unheard, decided
-from .vectors import established, locate
+from .vectors import Position, established, locate
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -233,6 +234,7 @@ class Flight:
     requested_runway: tuple[str, str, str] | None = None
     heading_assigned: int | None = None  # the last heading given by any instruction, until it no longer stands
     crossing_given: str | None = None  # the runway of the last crossing clearance, to put back if the pilot cannot cross
+    crossing_held: str | None = None  # a crossing that waits for traffic, and the pilot has been told so
     crossing_refused: str | None = None  # a crossing the pilot said "unable" to: given again only when asked for
     last_instruction: dict[str, tuple[str, dict, int]] = field(default_factory=dict)  # per station: (text, items, call)
     calls: int = 0  # how many calls the pilot has made: puts the instructions of different stations in order
@@ -370,7 +372,7 @@ OF_THE_WAY_THERE = (
     "told_approach", "approach_told_by", "told_sector", "left_sector", "sector_ahead", "next_frequency", "next_contact",
     "handoffs_held_until", "level_held_until", "heading_assigned", "requested_runway", "requested_approach", "requested_variant", "pending",
     "pending_at", "pending_key", "pending_khz", "unsaid", "linked", "reminded", "question", "push_given", "waiting_takeoff", "backtrack",
-    "backtracking", "crossings", "crossing_given", "crossing_refused", "taxi_goal", "taxi_route", "taxi_airport", "stand",
+    "backtracking", "crossings", "crossing_given", "crossing_refused", "crossing_held", "taxi_goal", "taxi_route", "taxi_airport", "stand",
     "stand_asked",
     "circuits", "extended", "transit", "transit_inside", "low_altitude_called", "services_told", "offered", "hold",
     "visual_to",
@@ -1509,6 +1511,7 @@ class Engine:
         if off is not None and off < ON_RUNWAY_NM:
             over = crossings.pop(0)  # on that runway now, sent to another one: there is nothing to hold short of
         flight.taxi_goal, flight.crossings, flight.crossing_given = ("runway", runway), crossings, None
+        flight.crossing_held = None
         flight.taxi_route, flight.taxi_airport = route, airport.ident
         flight.backtrack, flight.backtracking = bool(route and route.backtrack), False
         limit = (f", cross runway {say.runway(over.split('/')[0])}" if over else "") + self._limit()
@@ -1587,6 +1590,7 @@ class Engine:
         destination = stands.spoken(stand.name, faa) if stand else "parking"
         flight.stand = stand
         flight.crossings, flight.crossing_given, flight.push_given = list(route.crossings) if route else [], None, False
+        flight.crossing_held = None
         flight.taxi_goal = ("stand", stand.lat, stand.lon, destination) if stand else None
         limit = self._limit()
         return Reply(
@@ -1617,9 +1621,26 @@ class Engine:
     # ---- runway crossings and progressive taxi ------------------------------
 
     def _limit(self) -> str:
-        """', hold short runway two seven left' while a runway on the route has not been cleared for crossing."""
-        crossings = self.flight.crossings
-        return f", hold short runway {say.runway(crossings[0].split('/')[0])}" if crossings else ""
+        """', hold short runway two seven left' while a runway on the route has not been cleared for crossing. The
+        runway the flight departs from, where the route goes across it first, with the taxiway: "hold short runway zero
+        niner at Bravo one" is not the holding point it taxis to."""
+        crossings, route = self.flight.crossings, self.flight.taxi_route
+        if not crossings:
+            return ""
+        limit = f", hold short runway {say.runway(self._to_cross(crossings[0]))}"
+        index = route.crossing_index.get(crossings[0], 0) if route and self._departs_from(crossings[0]) else 0
+        by = route.along[index - 1] if route and 0 < index <= len(route.along) else ""
+        return f"{limit} at {say.taxiway(by)}" if by else limit
+
+    def _departs_from(self, name: str) -> bool:
+        """Whether the runway called this ("09/27") is the one the flight is taxiing to."""
+        goal = self.flight.taxi_goal
+        return goal is not None and goal[0] == "runway" and end_key(goal[1]) in map(end_key, name.split("/"))
+
+    def _to_cross(self, name: str) -> str:
+        """The end a runway to be crossed ("09/27") is called by: the one in use where the flight departs from it."""
+        goal = self.flight.taxi_goal
+        return goal[1] if goal is not None and self._departs_from(name) else name.split("/")[0]
 
     def _goal_words(self, faa: bool) -> str:
         goal = self.flight.taxi_goal
@@ -1652,6 +1673,9 @@ class Engine:
         runway = self._runway_named(airport, flight.crossing_given) if flight.crossing_given else None
         if runway is None or goal is None or "lat" not in raw:
             return False
+        if self._departs_from(flight.crossing_given or ""):
+            route = self._route_from(airport, raw)  # its threshold is on neither side: the way there says
+            return route is not None and flight.crossing_given in route.crossings
         to = self._threshold(airport, goal[1]) if goal[0] == "runway" else (goal[1], goal[2])
         end, course = (runway.lat2, runway.lon2), runway.ends()[0][1]
         return locate(raw["lat"], raw["lon"], end, course).side != locate(to[0], to[1], end, course).side
@@ -1667,29 +1691,35 @@ class Engine:
             return None
         name = flight.crossings[0]
         runway = self._runway_named(airport, name)
-        spoken = say.runway(name.split("/")[0])
+        spoken = say.runway(self._to_cross(name))
         if self.traffic_enabled and runway:
             landing = any(
                 self.fit.final(raw, airport, end, CROSSING_FINAL_NM, fitting.CROSSING) is not None
                 for end in (runway.end1, runway.end2)
             )
-            if landing or self.fit.occupied(raw, airport, runway.end1, fitting.CROSSING):
-                why = "landing traffic" if landing else "traffic on the runway"
-                return Reply(f"{callsign}, {hello}hold short runway {spoken}, {why}") if asked else None
+            on_it = None if landing else self.fit.on_it(raw, airport, runway.end1, fitting.CROSSING)
+            if landing or on_it is not None:
+                if not asked and flight.crossing_held == name:
+                    return None  # told already: the crossing follows when the runway is clear
+                flight.crossing_held = name
+                leaving = on_it is not None and traffic.departing(on_it, runway)
+                why = "landing traffic" if landing else "departing traffic" if leaving else "traffic on the runway"
+                return Reply(f"{callsign}, {hello}hold short runway {spoken}, {why}")
         flight.crossings.pop(0)
-        flight.crossing_given, flight.crossing_refused = name, None
+        flight.crossing_given, flight.crossing_refused, flight.crossing_held = name, None, None
         goal = self._goal_words(faa)
         tail = self._limit() or (f", continue to {goal}" if goal else "")
         expect = {"hold_short": flight.crossings[0]} if flight.crossings else {"crossing": name}
         return Reply(f"{callsign}, {hello}cross runway {spoken}{tail}", expect)
 
     def _crossing_watch(self, station: AirportStation, raw: SimState, callsign: str, faa: bool) -> Reply | None:
-        """Unprompted: the crossing clearance for an aircraft stopped at the runway, and a word to one that did not stop."""
+        """Unprompted: the crossing clearance for an aircraft stopped at the runway, what it waits for where traffic is
+        using the runway, and a word to one that did not stop."""
         flight = self.flight
         offset = self._offset_nm(station.airport, flight.crossings[0], raw)
         if offset is None:
             return None
-        spoken = say.runway(flight.crossings[0].split("/")[0])
+        spoken = say.runway(self._to_cross(flight.crossings[0]))
         if offset < ON_RUNWAY_NM:
             flight.crossings.pop(0)
             flight.pending = None
@@ -1728,6 +1758,11 @@ class Engine:
                 index = self._passes_over(runway, points)
                 if index is not None:
                     route.crossing_index[name] = max(index - 1, 0) if start else index
+            elif name not in route.crossing_index:
+                # The runway it goes to: crossed where the way to its holding point begins on the other side.
+                index = self._goes_across(runway, [start, *route.points] if start else route.points)
+                if index is not None:
+                    route.crossing_index[name] = max(index - 1, 0) if start else index
         route.crossings = sorted(route.crossing_index, key=route.crossing_index.__getitem__)
         return route
 
@@ -1745,6 +1780,25 @@ class Engine:
             if index > 0 and abeam and (position.cross_nm < ON_RUNWAY_NM or (before and before != position.side)):
                 return index
             before = position.side if abeam else None
+        return None
+
+    @staticmethod
+    def _goes_across(runway: Runway, points: list[tuple[float, float]]) -> int | None:
+        """Where a route that ends on this runway first goes across it, from one side to the other, or None."""
+        heading, length = runway.ends()[0][1], runway.length_m / 1852
+        before: Position | None = None
+        onto: int | None = None
+        for index, (lat, lon) in enumerate(points[:-1]):
+            here = locate(lat, lon, (runway.lat2, runway.lon2), heading)
+            if here.cross_nm * 1852 <= ON_CENTRELINE_M:
+                onto = index if onto is None else onto
+                continue
+            if before and before.side != here.side:
+                share = before.cross_nm / (before.cross_nm + here.cross_nm)
+                at = before.along_nm + share * (here.along_nm - before.along_nm)
+                if -RUNWAY_END_NM < at < length + RUNWAY_END_NM:
+                    return index if onto is None else onto
+            before, onto = here, None
         return None
 
     def _reachable_stand(
@@ -1772,7 +1826,8 @@ class Engine:
         assert goal is not None, "asked for only while taxiing somewhere"
         network = self.network(airport)
         if goal[0] == "runway":
-            route = route_to_runway(network, raw["lat"], raw["lon"], goal[1], self._threshold(airport, goal[1]))
+            category = aircraft_category(raw.get("aircraft_type"), self._airline() is not None)
+            route = route_to_runway(network, raw["lat"], raw["lon"], goal[1], self._threshold(airport, goal[1]), category)
         else:
             route = self._route_to_stand(network, raw, (goal[1], goal[2]))
         return self._airport_names(airport, route, exclude=goal[1] if goal[0] == "runway" else None)
@@ -2003,6 +2058,8 @@ class Engine:
                     return self._taxi_out(station, issue, raw, callsign, hello, faa, pressure_tail)
                 if self._still_to_cross(airport, runway, raw):
                     return self._crossing(station, raw, callsign, hello, faa, asked=True)
+                if self._departs_from(flight.crossing_given or "") and self._given_not_crossed(airport, raw):
+                    return Reply(f"{callsign}, {hello}report ready at the holding point")  # still on the far side of it
                 if flight.backtracking:
                     if not self._lined_up(airport, runway, raw, anywhere=True):
                         return Reply(f"{callsign}, {hello}roger, report lined up")
@@ -2681,7 +2738,7 @@ class Engine:
                         add("Taxi back", "request taxi back for another circuit", "request_taxi_back")
             if on_ground and station.kind in ("tower", "ground"):
                 if flight.crossings:
-                    short = say.runway(flight.crossings[0].split("/")[0])
+                    short = say.runway(self._to_cross(flight.crossings[0]))
                     add("Holding short", f"holding short runway {short}, request crossing", "request_crossing")
                 if flight.taxi_goal and flight.phase in (Phase.TAXI_OUT, Phase.TAXI_IN):
                     add("Progressive taxi", "request progressive taxi", "request_progressive")
@@ -2831,7 +2888,7 @@ class Engine:
                 "goal": {"label": label, "at": list(path[-1])},
             }
             if stop:
-                view["route"]["hold"] = {"runway": flight.crossings[0].split("/")[0], "at": list(stop)}
+                view["route"]["hold"] = {"runway": self._to_cross(flight.crossings[0]), "at": list(stop)}
             return view
 
     def summary(self) -> dict:
@@ -2871,7 +2928,7 @@ class Engine:
             "service": flight.service if flight.following else None,
             "cleared_level": self._level_label(flight),
             "stand": stands.shown(flight.stand.name) if flight.stand and flight.stand.name else None,
-            "hold_short": flight.crossings[0].split("/")[0] if flight.crossings else None,
+            "hold_short": self._to_cross(flight.crossings[0]) if flight.crossings else None,
             "question": flight.question.text if flight.question else None,
         }
         return {key: value for key, value in facts.items() if value}
