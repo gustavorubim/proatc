@@ -196,7 +196,7 @@ function changed(whole: EngineState, path: Path, to: unknown): EngineState {
 /** Other values than the one there, of the kinds the protocol has for it. */
 function others(shape: Shape, now: unknown): unknown[] {
   if (shape === 'string') return ['Otherwise', '']
-  if (shape === 'number') return [3, 0, 77777]
+  if (shape === 'number') return [3, 0, 77777, 1.7e9] // the last as a time: the others are one day, where clocks are at UTC
   if (typeof shape !== 'object' || !('any' in shape)) return []
   const all = shape.any.flatMap((each) => (typeof each === 'object' && 'is' in each ? [each.is] : others(each, now)))
   return all.filter((each) => each !== now)
