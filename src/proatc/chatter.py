@@ -35,6 +35,56 @@ SMALL_FIELD_M = 1900  # longest runway below this: the other traffic is light ai
 EUROPE = "BAW EZY RYR DLH AFR KLM SAS SWR IBE TAP VIR EIN WZZ AUA FIN LOT NAX VLG THY BEL EXS".split()
 AMERICAS = "AAL DAL UAL SWA JBU ASA ACA WJA FDX UPS AMX CMP AVA".split()
 ELSEWHERE = "UAE QTR SIA CPA QFA ANA JAL ETD THY BAW DLH AFR KLM".split()
+# Airlines from abroad, by the first letter of the airport's identifier.
+VISITORS = {
+    letter: airlines.split()
+    for letters, airlines in {
+        "ELB": " ".join(EUROPE),
+        "KCP": " ".join(AMERICAS),
+        "MT": "AAL UAL DAL JBU CMP AVA AMX ACA IBE",  # Mexico, Central America, the Caribbean
+        "S": "AVA CMP TAM LAN ARG GLO AAL IBE AFR",
+        "O": "UAE QTR ETD THY SVA FDB GFA KAC OMA AIC DLH BAW",
+        "U": "THY UAE FDB CCA CSN KZR UZB AHY",
+        "V": "UAE QTR SIA CPA THA MAS ETD AIC HVN",
+        "W": "SIA MAS THA CPA QFA UAE QTR GIA",
+        "RZ": "KAL JAL ANA CCA CES CPA EVA CAL SIA UAL",
+        "YNA": "QFA ANZ SIA UAE CPA FJI JST",
+        "DFGH": "ETH KQA RAM MSR THY AFR UAE QTR BAW",
+    }.items()
+    for letter in letters
+}
+# The airlines at home where the identifier begins so, heard at most of the time there.
+AT_HOME = {
+    prefix: airlines.split()
+    for prefixes, airlines in {
+        # Europe and its edges
+        "EG": "BAW EZY EXS TOM VIR LOG CFE SHT", "EI": "EIN RYR", "EH": "KLM TRA", "EB": "BEL", "EL": "LGL CLX",
+        "ED": "DLH EWG CFG", "LF": "AFR TVF EJU", "LE": "IBE VLG VOE", "LP": "TAP", "LI": "ITY", "LS": "SWR EZS", "LO": "AUA",
+        "EK ES": "SAS", "EN": "NAX NOZ WIF SAS", "EF": "FIN", "EV": "BTI", "EP": "LOT", "BI": "ICE", "LK": "CSA",
+        "LH": "WZZ", "LR": "ROT", "LD": "CTN", "LG": "AEE", "LC": "CYP", "LL": "ELY", "LT": "THY PGT TKJ FHY CAI SXS",
+        # Russia and central Asia
+        "UE UH UI UL UN UO UR US UU UW": "AFL SDM SBI PBD UTA SVR", "UA": "KZR VSV", "UT": "UZB", "UB": "AHY", "UK": "AUI",
+        # The Middle East and south Asia
+        "OI": "IRA IRM IRC IRB TBM QSM CPN IZG", "OR": "IAW", "OK": "KAC JZR", "OL": "MEA", "OS": "SYR SAW", "OJ": "RJA",
+        "OM": "UAE ETD FDB ABY", "OT": "QTR", "OB": "GFA", "OO": "OMA OMS", "OE": "SVA KNE", "OP": "PIA ABQ",
+        "VA VE VI VO": "AIC IGO AXB SEJ AKJ", "VC": "ALK", "VG": "BBC UBG", "VN": "RNA BHA",
+        # East and south-east Asia
+        "VT": "THA AIQ NOK TLM", "VV": "HVN VJC BAV", "VD": "KHV", "VL": "LAO", "VY": "MMA", "VH": "CPA",
+        "WA WI WR": "GIA LNI AWQ BTK CTV", "WM": "MAS AXM XAX MXD", "WB": "MAS AXM RBA", "WS": "SIA TGW",
+        "RP": "PAL CEB APG", "RK": "KAL AAR ABL JNA JJA ESR", "RJ RO": "JAL ANA JJP SKY ADO SFJ APJ SNJ", "RC": "CAL EVA",
+        "ZB ZG ZH ZJ ZL ZP ZS ZU ZW ZY": "CCA CES CSN CHH CQH CSZ CXA CSC DKH CDG",
+        # Australia and the Pacific
+        "Y": "QFA JST VOZ QLK RXA", "NZ": "ANZ", "AY": "ANG", "NF": "FJI",
+        # Africa
+        "GM": "RAM MAC", "DA": "DAH", "DT": "TAR LBT", "HE": "MSR MSC NIA", "HS": "SUD", "HK": "KQA", "HA": "ETH",
+        "HR": "RWD", "HU": "UGD", "HT": "PRF", "FQ": "LAM", "FA": "SAA LNK",
+        # The Americas outside the United States
+        "C": "ACA WJA JZA POE TSC ROU", "MM": "AMX VOI VIV SLI", "MP": "CMP", "MU": "CUB", "TT": "BWA",
+        "SB": "GLO AZU TAM", "SC": "LAN SKU JAT", "SA": "ARG JES FBZ", "SP": "LPE", "SE": "LNE", "SK": "AVA", "SL": "BOV",
+    }.items()
+    for prefix in prefixes.split()
+}  # fmt: skip
+HOME_SHARE = 0.7  # how many of the flights heard are of an airline at home there
 CITIES_EUROPE = ["Amsterdam", "Frankfurt", "Madrid", "Dublin", "Geneva", "Rome", "Copenhagen", "Lisbon", "Vienna", "Munich"]
 CITIES_AMERICAS = ["Chicago", "Atlanta", "Denver", "Boston", "Dallas", "Seattle", "Toronto", "Miami", "Phoenix"]
 
@@ -44,21 +94,22 @@ def gap_seconds(kind: str, mode: str, rng: random.Random) -> float:
     return mean * rng.uniform(0.6, 1.6)
 
 
-def _airlines(ident: str | None) -> list[str]:
+def _airlines(ident: str | None) -> tuple[list[str], list[str]]:
+    """The airlines heard at an airport: those at home in the country, and those from abroad. In the United States they
+    are one list; where the country's own are not known the first is empty."""
     ident = (ident or "").upper()
     if in_us(ident):
-        return AMERICAS
-    if ident[:1] in ("E", "L", "B"):
-        return EUROPE
-    if ident[:1] in ("K", "C", "P", "M", "S", "T"):
-        return AMERICAS
-    return ELSEWHERE
+        return [], AMERICAS
+    if len(ident) != 4:  # a local code ("3W8") begins with no country's letters
+        return [], ELSEWHERE
+    return AT_HOME.get(ident[:2]) or AT_HOME.get(ident[:1]) or [], VISITORS.get(ident[:1], ELSEWHERE)
 
 
 def flight_callsign(ident: str | None, rng: random.Random, avoid: str = "") -> str:
     """An airline flight that is not the user's own."""
+    at_home, visitors = _airlines(ident)
     for _ in range(10):
-        code = rng.choice(_airlines(ident))
+        code = rng.choice(at_home if at_home and rng.random() < HOME_SHARE else visitors)
         number = str(rng.randint(1, 9)) + "".join(str(rng.randint(0, 9)) for _ in range(rng.choice((1, 2, 2, 3))))
         spoken = say.airline_callsign(f"{code}{number}")
         if spoken and spoken != avoid:
