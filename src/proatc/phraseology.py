@@ -137,6 +137,26 @@ TELEPHONY = {
     "RPA": "Brickyard", "SAA": "Springbok", "SCX": "Sun Country", "SHT": "Shuttle", "SKW": "SkyWest", "SVA": "Saudia",
     "SWG": "Sunwing", "SXS": "Sunexpress", "THA": "Thai", "TOM": "Tomjet", "TRA": "Transavia", "TSC": "Air Transat",
     "UCA": "Commutair", "VOI": "Volaris", "VOZ": "Velocity", "WIF": "Wideroe",
+    # Airlines heard at home (chatter.AT_HOME).
+    "ABL": "Air Busan", "ABQ": "Airblue", "ABY": "Arabia", "ADO": "Air Do", "AFL": "Aeroflot", "AHY": "Azal",
+    "AIQ": "Thai Asia", "AKJ": "Akasa Air", "ALK": "Srilankan", "ANG": "Niugini", "APG": "Cool Red", "APJ": "Air Peach",
+    "AUI": "Ukraine International", "AWQ": "Wagon Air", "AXB": "Express India", "AXM": "Red Cap", "BAV": "Bamboo",
+    "BBC": "Bangladesh", "BHA": "Buddha Air", "BOV": "Boliviana", "BTK": "Batik", "BWA": "Caribbean Airlines",
+    "CAI": "Corendon", "CDG": "Shandong", "CEB": "Cebu", "CPN": "Caspian", "CQH": "Air Spring", "CSC": "Si Chuan",
+    "CSZ": "Shenzhen Air", "CTV": "Supergreen", "CUB": "Cubana", "CXA": "Xiamen Air", "CYP": "Cyprus", "DAH": "Air Algerie",
+    "DKH": "Air Juneyao", "ESR": "Eastar", "FBZ": "Bondi", "FHY": "Freebird Air", "HVN": "Viet Nam", "IAW": "Iraqi",
+    "IGO": "Ifly", "IRA": "Iranair", "IRB": "Airtour", "IRC": "Aseman", "IRM": "Mahan Air", "IZG": "Zagros",
+    "JAT": "Rocksmart", "JES": "Smartbird", "JJA": "Jeju Air", "JJP": "Orange Liner", "JNA": "Jin Air", "JZR": "Jazeera",
+    "KAC": "Kuwaiti", "KHV": "Angkor Air", "KNE": "Nas Express", "KZR": "Astanaline", "LAM": "Mozambique",
+    "LAN": "Lan Chile", "LAO": "Lao", "LBT": "Nouvelair", "LNE": "Aerolane", "LNI": "Lion Inter", "LNK": "Link",
+    "LPE": "Lanperu", "MAC": "Arabia Maroc", "MEA": "Cedar Jet", "MMA": "Myanmar", "MSC": "Air Cairo",
+    "MXD": "Malindo Express", "NIA": "Nile Bird", "NOK": "Nok Air", "OMS": "Mazoon", "PBD": "Pobeda", "PIA": "Pakistan",
+    "PRF": "Precision Air", "QLK": "Qlink", "QSM": "Qeshm Air", "RAM": "Royalair Maroc", "RBA": "Brunei",
+    "RNA": "Royal Nepal", "RWD": "Rwandair", "RXA": "Rex", "SAW": "Shamwing", "SBI": "Siberian Airlines", "SDM": "Russia",
+    "SEJ": "Spicejet", "SFJ": "Starflyer", "SKU": "Aerosky", "SKY": "Skymark", "SLI": "Costera", "SNJ": "Newsky",
+    "SUD": "Sudanair", "SVR": "Sverdlovsk Air", "SYR": "Syrianair", "TAR": "Tunair", "TBM": "Taban Air", "TGW": "Scooter",
+    "TKJ": "Anatolian", "TLM": "Mentari", "TVF": "France Soleil", "UBG": "Bangla Star", "UGD": "Crested", "UTA": "Utair",
+    "UZB": "Uzbek", "VIV": "Viva", "VJC": "Vietjet", "VOE": "Volotea", "VSV": "Vlasta", "XAX": "Xanadu",
 }  # fmt: skip
 
 
