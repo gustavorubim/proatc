@@ -15,6 +15,7 @@ dist/
 vendor/
 docs/branding/
 docs/plan*.md
+docs/reviews/
 *.bundle
 .coverage
 requirements-audit.txt

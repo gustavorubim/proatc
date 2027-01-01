@@ -153,6 +153,9 @@ def stand_in(folder: Path, monkeypatch=None) -> None:
     if monkeypatch:
         monkeypatch.setattr(builtin, "command", run)
         monkeypatch.setattr(Builtin, "_server", found)
+        # The app gives way to the sim; the stand-in must not give way to the other tests: on a computer with every core
+        # busy with them it got no turn within a minute.
+        monkeypatch.setattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0, raising=False)
     else:
         builtin.command, Builtin._server = run, found
 

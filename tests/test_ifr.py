@@ -101,10 +101,15 @@ CALLSIGN = "Golf Alfa Bravo Charlie Delta"
 
 @pytest.fixture
 def world(tmp_path):
-    apt = tmp_path / "apt.dat"
+    return a_world(tmp_path)
+
+
+def a_world(folder):
+    """Two made-up airports, the centres between them, and an engine with the plan loaded. Also for tests/try_app.py."""
+    apt = folder / "apt.dat"
     apt.write_text("\n".join(APT), encoding="utf-8")
-    build_index(apt, tmp_path / "a.sqlite")
-    db = AirportDB(tmp_path / "a.sqlite")
+    build_index(apt, folder / "a.sqlite")
+    db = AirportDB(folder / "a.sqlite")
     procedures = {"EGXX": parse_cifp(CIFP_WEST), "LFXX": parse_cifp(CIFP_EAST)}
     centers = CenterIndex(parse_atc(ATC))
     engine = Engine(db, seed=1, procedures=lambda ident: procedures.get(ident, parse_cifp([])), centers=centers)
@@ -695,7 +700,7 @@ def test_airline_callsign_from_the_filed_plan(world):
     db, engine, _ = world
     assert say.airline_callsign("BAW123") == "Speedbird one two three"
     assert say.airline_callsign("ezy45ab") == "Easy four five Alfa Bravo"
-    assert say.airline_callsign("CGTLT") is None and say.airline_callsign("BAW") is None and say.airline_callsign("XXX12") is None
+    assert say.airline_callsign("CGABC") is None and say.airline_callsign("BAW") is None and say.airline_callsign("XXX12") is None
     plan = from_simbrief(
         {"general": {}, "origin": {"icao_code": "EGXX"}, "destination": {"icao_code": "LFXX"}, "atc": {"callsign": "BAW123"}}
     )

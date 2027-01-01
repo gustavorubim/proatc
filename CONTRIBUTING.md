@@ -4,7 +4,7 @@ Thanks for helping improve this project. Keep changes reviewable: open a focused
 
 ## Development
 
-Use [the development guide](docs/development.md) for the Electron/TypeScript frontend and Python engine. Install the documented dependencies and run from a fresh branch.
+Start with [AGENTS.md](AGENTS.md), which is for people too: the first steps, the rules and what is settled. Use [the development guide](docs/development.md) for the Electron/TypeScript frontend and Python engine. Install the documented dependencies and run from a fresh branch.
 
 ## Before submitting a pull request
 

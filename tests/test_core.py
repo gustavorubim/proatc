@@ -9,8 +9,8 @@ from proatc.xpbridge import XPBridge, _Ref, decode_value, describe
 
 
 def test_decode_data_dataref_strips_null_padding():
-    raw = base64.b64encode(b"C-GTLT" + b"\x00" * 34).decode()
-    assert decode_value("data", raw) == "C-GTLT"
+    raw = base64.b64encode(b"C-GABC" + b"\x00" * 34).decode()
+    assert decode_value("data", raw) == "C-GABC"
 
 
 def test_decode_scalar_and_single_item_array():

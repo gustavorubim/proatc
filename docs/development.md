@@ -2,16 +2,32 @@
 
 The engine is Python (`src/proatc`, managed with [uv](https://docs.astral.sh/uv/)); the window is Electron, React and TypeScript (`src/main`, `src/renderer`). They talk over a local WebSocket protected by a per-launch token.
 
+You need Git, uv and Node 22 or newer; on Linux also `libportaudio2`. Python 3.12 comes with uv.
+
 ## Desktop app
 
 An Electron window on top of the engine. It starts the engine itself and shows the tuned station, your flight, the airport's ATIS summary and frequencies, the conversation, and the calls you can make right now as buttons. You can speak (hold the push-to-talk key or the on-screen button), click a suggested call, or type one.
 
 ```bash
-npm install
+npm ci
+```
+
+```bash
+uv sync
 ```
 
 ```bash
 npm run dev
+```
+
+That needs the speech models (see "Setup") and a sound card. To see the page with a flight on it without them, and without X-Plane or a key:
+
+```bash
+npm run build
+```
+
+```bash
+uv run python -m tests.try_app --plan
 ```
 
 `npm run check` runs format, lint, type-check and tests for the app; `npm run build` builds it. The app talks to the engine over a local WebSocket protected by a per-launch token (`src/proatc/server.py`, `src/shared/protocol.ts`).
@@ -26,7 +42,7 @@ builds `dist/ProATC-<version>-windows-x64-setup.exe`. The installer is small bec
 
 `npm run dist` and `npm run pack:dir` build for the system they run on (Windows, macOS on Apple Silicon, Linux x64); CI and the release workflow run them on all three. `npm run pack:dir` builds the unpacked app and `npm run smoke` runs its self-test: environment built from the lock file, engine started, every dependency loaded, window connected. CI runs both on all three systems for every change.
 
-To release: `npm run version:set -- 0.6.0`, `uv lock`, commit, then push a tag `v0.6.0`. The release workflow runs the checks, builds the installer, self-tests the packaged app and attaches the installer to a draft GitHub release for you to review and publish. Running the workflow by hand from the Actions tab is a rehearsal: nothing is published and the installer is kept as an artifact for three days.
+To release: `npm run version:set -- 0.6.0`, `uv lock`, commit, then push a tag `v0.6.0`. The release workflow runs the checks, builds the installer, self-tests the packaged app and attaches the installers to a draft GitHub release to review and publish ([testing.md](testing.md#releasing) has every step). Running the workflow by hand from the Actions tab is a rehearsal: nothing is published and the installer is kept as an artifact for three days.
 
 The installer is not code-signed, so Windows SmartScreen warns the first time it runs.
 
@@ -66,9 +82,37 @@ Then copy `.env.example` to `.env` and paste your OpenRouter key. Without a key 
 | `uv run proatc atis EGGW --say` | Prints and speaks the ATIS (live sim weather, or sample weather if the sim is off) |
 | `uv run proatc keytest` | Shows key names, to choose a push-to-talk key |
 | `uv run proatc run` | Starts the push-to-talk loop (default key: right Ctrl) |
-| `uv run pytest` | Unit tests |
+| `uv run proatc health` | What went wrong on the radio in a flight's journal (default: the newest); `review` tells it as a person would |
+| `uv run proatc replay <file>` | Runs a saved flight through the engine again and shows what differs |
+| `uv run proatc journals check` | Replays the flights kept as regression tests |
+| `uv run proatc report` | Writes the problem report a tester attaches to an issue |
+| `uv run proatc sound-check` | Plays each sound in turn and asks whether it was heard |
+| `uv run proatc traffic` | Saves a few minutes of real-world traffic, or shows a saved feed |
+| `uv run proatc serve` | The engine for the desktop app, which starts it itself |
+| `uv run proatc verify-data`, `verify-flights`, `verify-battery` | The sweeps over X-Plane's data ([testing.md](testing.md)) |
+| `uv run proatc bench-speech`, `bench-intents`, `bench-off-script`, `bench-real` | The benchmarks ([testing.md](testing.md#benchmarks)) |
+| `uv run pytest -q -n auto` | The engine's tests, one worker for each core |
 
 Most settings are changed in the app's settings screen and remembered in `settings.json` (written whole or not at all, with a copy beside it, `settings.copy.json`, for a file that is damaged). `config.toml` (copy `config.example.toml`) sets defaults and the few things the app does not offer, such as the speech-to-text model.
+
+## Switches for development
+
+Set in the environment, for one run.
+
+| Variable | What it does |
+|---|---|
+| `PROATC_HOME` | The engine's data folder: settings, models, journals. To run the source on an installed app's data, or a test on a folder of its own |
+| `PROATC_USER_DATA` | The same for the window |
+| `PROATC_WEB_DIR` | The folder of the built page, which the engine gives to paired devices |
+| `PROATC_REAL_TRAFFIC`, `PROATC_REAL_TRAFFIC_FILE` | Real-world traffic on, and a saved feed in place of the live one |
+| `PROATC_UPDATE_GOLDEN` | Writes the golden flights again |
+| `PROATC_STRESS` | More flights in the stress tests |
+| `PROATC_TEST_HOURS_ON` | The tests at another time of day, in hours from now |
+| `PROATC_SHOT`, `PROATC_SHOT_DELAY_MS`, `PROATC_SHOT_CLICK` | Saves a picture of the window to a file after a delay, with a button pressed first, and quits |
+| `PROATC_SELFTEST`, `PROATC_SELFTEST_TIMEOUT_MS` | The packaged app checks itself and quits (`npm run smoke`) |
+| `PROATC_NO_GPU_LIBS` | Leaves the NVIDIA libraries out of the first-time setup |
+
+`PROATC_TOKEN` and `PROATC_PARENT` are how the window starts the engine, not for use by hand.
 
 ## Layout
 
@@ -100,8 +144,35 @@ Most settings are changed in the app's settings screen and remembered in `settin
 - `src/proatc/health.py`, `flightreview.py`: what went wrong in a flight, found in its journal; and the anonymous copy of a flight to share
 - `src/main/updates.ts`, `whatsNew.ts`: new versions, and the release notes shown once after an upgrade, read from GitHub (`WhatsNewDialog.tsx`, `ReleaseText.tsx`). The version whose notes were last closed is kept in `version.json`
 - `src/proatc/server.py`: the app's WebSocket, and the page and pairing for a phone or tablet
+- `src/shared/protocol.ts`: every message between the window and the engine. The engine's tests hold both sides to `tests/protocol.json`, made from it by `node scripts/protocol-schema.mjs`
 
-The app reads from the sim and changes two things only. One is the switch of X-Plane's own ATIS (below). The other is a radio, when you ask it to: clicking a frequency in the app, or the "Tune" button that appears after a hand-off, sets that frequency on the COM radio you transmit on. Set `allow_tuning = false` under `[sim]` in `config.toml` to switch that off. Some add-on aircraft manage their own radios; if the aircraft does not take the frequency the app says so.
+More of what the controllers do:
+
+- `src/proatc/answers.py`, `questions.py`: what every controller answers, and what a controller asked and how the pilot can answer
+- `src/proatc/replychecks.py`, `unheard.py`: what must hold for everything a controller says; an instruction decided that nobody has heard yet
+- `src/proatc/restrictions.py`, `speeds.py`, `holding.py`, `reroute.py`: levels along the STAR, speeds on the way in, holds, changes of route
+- `src/proatc/emergency.py`, `circuits.py`, `notower.py`: emergencies, circuits with a tower, instrument flying where nobody controls the airport
+- `src/proatc/airways.py`, `navfix.py`, `countries.py`, `centresites.py`: airways waypoint by waypoint, waypoints and minimum safe altitudes, which airports are in the United States, where its centres' radios are
+- `src/proatc/metar.py`, `datis.py`, `atistext.py`: real weather, the runways in the real digital ATIS, and that ATIS written out to read
+- `src/proatc/stands.py`, `chart.py`: where an aircraft parks, and the airport map
+- `src/proatc/callsigns.py`, `airframes.py`: a callsign as it is typed, and the one kept for each aircraft
+- `src/proatc/datalink.py`, `aircraftlink.py`, `certificate.py`: controllers by text, and how an aircraft is led to them
+- `src/proatc/simatis.py`, `simstate.py`: X-Plane's own ATIS kept silent; the names and kinds of the values read from the sim
+
+How a call is understood: `src/proatc/intents.py` (the language model), `resolver.py` (a second reading), `phrasing.py` (the pilot's own words made into the call).
+
+How the engine runs: `src/proatc/cli.py`, `config.py`, `events.py`, `startup.py`, `leaving.py`, `clock.py` (time as the radio's threads see it), `cache.py` (X-Plane's large files read once), `outside.py` (whatever comes from outside the app), `soundcheck.py`, `system_check.py`.
+
+Flights, recorded and simulated: `src/proatc/flightlog.py`, `journals.py`, `replay.py`, `report.py`; and for the sweeps `verify.py`, `flights.py`, `alone.py`, `mistakes.py`, `unusual.py`, `battery.py`, `flown.py` (what a flight looked like on its way down), `realcheck.py` and `bench.py`.
+
+The window, in `src/renderer/src`: `App.tsx` lays it out, `BarWindow.tsx` the radio bar; `useEngine.ts` is the connection and `store.ts` what is shown, a pure function of the messages received. What a component says is worked out beside it, in a file of its own that can be tested (`status.ts`, `bar.ts`, `planFiles.ts`). In `src/main`: `index.ts` starts everything, `engine.ts` the Python engine, `views.ts` and `placement.ts` the two windows; `links.ts` and `reveal.ts` say what the page may open.
+
+The tests' stand-ins, in `tests/`: `try_app.py` (the app in a browser), `whole_app.py` (the server and session), `xplane.py` (X-Plane's Web API), `sim.py` (the radio's threads, with time that is made), `anyworld.py` and `anypilot.py` (a made-up world, and a pilot who asks anything), `charted.py` and `charted_pilot.py` (arrivals), `deadends.py` (every call in every state), `invariants.py` (what every reply must keep), `hostile.py` and `storm.py` (bad input, and a great deal of it).
+
+
+In flight the app reads from the sim and changes two things only. One is the switch of X-Plane's own ATIS (below). The other is a radio, when you ask it to: clicking a frequency in the app, or the "Tune" button that appears after a hand-off, sets that frequency on the COM radio you transmit on. Set `allow_tuning = false` under `[sim]` in `config.toml` to switch that off. Some add-on aircraft manage their own radios; if the aircraft does not take the frequency the app says so.
+
+Outside the sim's state, "Controllers by text" changes files when it is asked to, and puts them back: a script in X-Plane's `PythonPlugins` folder for the Zibo 737, and on Windows a line in the hosts file and a certificate for the ToLiss (`aircraftlink.py`, [cpdlc.md](cpdlc.md)).
 
 X-Plane's own ATIS is off while the app runs (`src/proatc/simatis.py`, `sim/atc/atis_enabled`), so that it is not heard over Pro ATC's on the same frequency. It is switched back on when the app closes. If the app crashed, it is switched back on the next time Pro ATC closes, or when X-Plane is restarted. An ATIS that was off already is left off. "Silence X-Plane's own ATIS" in Settings, or `quiet_atis = false` under `[sim]`, leaves it alone.
 

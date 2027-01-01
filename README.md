@@ -28,7 +28,6 @@ The tutorial goes from installing the app through a complete flight to every fea
 
 - **Two layouts.** "Panels", above, or "Flight strip": your flight as a controller's strip across the top and your controllers down the side. Choose in Settings. [See it](#two-layouts).
 - **A radio bar.** A small window above the sim with only the radio and a button for each call. Ctrl+Shift+B changes between it and the full window. [See it](#the-radio-bar).
-
 - **Hotkeys you record.** Put any radio call on a key, a key combination or a joystick button by pressing it. They work while you fly, and each button shows its key.
 - **Real ATC, not a script.** Controllers use the sim's real frequencies, taxiways, SIDs, STARs, approaches and airspace. Nothing is made up.
 - **Arrivals paced like real ones.** Approach slows you down where real airliners slow down, measured on 48,400 real arrivals: nothing below 250 knots while you are still high, 220 or 210 on the way round, 180 near final. No two arrivals are slowed at exactly the same mile. Your final is as long as the traffic makes it: about 9 miles when nobody else is landing, 12 behind three others, measured on 20,370 real arrivals. Approach leaves you on the arrival you filed for as long as it takes you where it would. You can ask for normal speed or for a short approach, and a centre may give you a shortcut. [How it works](docs/how-it-works.md).
@@ -56,7 +55,7 @@ The tutorial goes from installing the app through a complete flight to every fea
 
 Needs X-Plane 12.4 or newer. Works with SimBrief and Navigraph. No plugin to install.
 
-Windows is the system Pro ATC is developed and flown on. The Mac and Linux versions are new: they are built and started by automated tests, and not yet flown. If you try one, [tell us how it went](https://github.com/gustavorubim/proatc/issues/new/choose). Intel Macs are not supported yet.
+Windows is the system Pro ATC is developed and flown on. The Mac and Linux versions are built and started by automated tests, and few people have flown them so far. If you try one, [tell us how it went](https://github.com/gustavorubim/proatc/issues/new/choose). Intel Macs are not supported yet.
 
 ## Two layouts
 
@@ -128,5 +127,6 @@ It has been flown gate to gate on flights in Florida, and at few other airports 
 - [How it works](docs/how-it-works.md): everything the controllers do.
 - [Development](docs/development.md): build from source, releases.
 - [Verifying a change](docs/testing.md): tests, golden flights, log replay, benchmarks.
+- [Working on it](AGENTS.md): where to start, for people and for coding agents.
 
 Licence: [MIT](LICENSE). City names on the traffic map: [Natural Earth](https://www.naturalearthdata.com/) (public domain). Charts and the radio sites of the United States' centres: the FAA (public domain); charts drawn with [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0). Not affiliated with Laminar Research, Navigraph, SimBrief or OpenRouter. For flight simulation only.

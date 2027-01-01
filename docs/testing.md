@@ -4,19 +4,21 @@ How to know a change is right. Written for whoever works on this next, person or
 
 ## The short version
 
-Before opening a pull request, run all of this. It takes about two minutes.
+Before opening a pull request, run all of this. It takes about five minutes on a fast computer, most of it the engine's tests (some 3,600), which use every core.
 
 ```bash
 uvx ruff@0.17.5 format --check . && uvx ruff@0.17.5 check . && uvx mypy@1.18.2
 ```
 
 ```bash
-uv run pytest -q
+uv run pytest -q -n auto
 ```
 
 ```bash
 npm run check
 ```
+
+On Windows, pytest that stops at once with "Access is denied: …pytest-of-<name>" cannot read its shared temporary folder: give it one of its own (`--basetemp <an empty folder>`). So do two runs at the same time.
 
 If you changed how the app is packaged, started or updated, also:
 
@@ -224,6 +226,26 @@ The outcome goes into the journal as one `sound_check` note (the prompts are not
 **This computer** in the settings lists what can be checked without the person: whether PortAudio loaded, whether there are speakers and a microphone, and whether the push-to-talk key can be heard (on macOS, the Input Monitoring permission, asked with `IOHIDCheckAccess`; on Linux, whether the session is Wayland, where it cannot). On macOS and Linux a failed item is also told at start-up. The macOS and Linux branches are tested with stand-ins for those systems on every runner (`tests/test_report.py`, `tests/test_macos.py`); on the macOS runner, `tests/test_macos.py` also checks the real thing: IOKit answers, PortAudio loads, the key listener can be made and private files are kept to the user.
 
 To get a tester's results, ask for a **problem report** (the header's "Report a problem", or `proatc report`): one zip in `logs/reports/` with the newest journal (and the last flight before it when the newest is under a minute old or has no flight in it), the versions, the settings without secrets, the last sound check and the checks of this computer. It never holds the OpenRouter key, the SimBrief ID or the pairing code: the settings come from the list the settings window shows, and every file is scrubbed of those values on its way in. "Hide my callsign and positions" masks the callsign and rounds coordinates to one decimal in the copy; the journal on disk is untouched.
+
+### Not tried in a real flight yet
+
+What the tests cover with stand-ins only, as of 0.68.0. Take a line out when somebody has flown it; a fault reported in one of these is to be expected.
+
+| What | Since | What is not known |
+|---|---|---|
+| Plan files | 0.68.0 | No file exported by Navigraph Charts itself has been read |
+| Arrivals flown to their end | 0.67.1 | Flown in simulated flights only |
+| The callsign kept for each livery | 0.65.1 | The livery's path (`acf_livery_path`) was never read from the real sim |
+| X-Plane's own ATIS kept silent | 0.65.0 | The switch was tried against a stand-in for the sim |
+| Hotkeys on a joystick's buttons | 0.59.0 | Not tried on a real one. On macOS joysticks were reported not to be found (Logitech Extreme 3D, Honeycomb Foxtrot); the cause is not known, and since 0.59.0 the settings show why none can be read |
+| Radios that need power | 0.57.0 | What each add-on aircraft says about its electrics |
+| Local accents | 0.55.0 | Measured for being understood; nobody has said how they sound |
+| The radio bar over a full-screen sim | 0.49.0 | Reported to take the sim back to a window; not seen here |
+| Datalink | 0.35.0 | The Zibo 737; with the ToLiss, anything after the departure clearance ([cpdlc.md](cpdlc.md)) |
+
+### Known and left
+
+Some arrivals stay too high, or are given the altitudes of an arrival late: about 4 in 100 of the simulated flights gate to gate end with a problem, most of them so. The kinds are listed with their reasons in `KNOWN` (`tests/test_charted_flights.py`). Mending them is on hold by the owner's decision; no change may add to them.
 
 ## Golden flights
 
@@ -906,10 +928,13 @@ Run it before and after a change to the descent, the hand-off to approach, the v
 ## Releasing
 
 1. `uv run proatc journals check`: no kept flight changes, or every change has been read and accepted (see "Kept flights").
-2. `npm run version:set -- X.Y.Z`, `uv lock`, commit, push a tag `vX.Y.Z`.
+2. On a branch from `origin/main`: `npm run version:set -- X.Y.Z`, `uv lock`, and a commit `chore: release X.Y.Z` with the four files that changed (`package.json`, `package-lock.json`, `pyproject.toml`, `uv.lock`). `uv.lock` should differ in Pro ATC's own version only: an older uv also lowers `revision` at its top, which is put back by hand. Push to `main`, then push a tag `vX.Y.Z`.
 3. The release workflow builds and self-tests the installers for Windows, macOS and Linux into a **draft** release.
 4. **Wait until every build job has finished** and all files are attached (three installers, their permanent-name copies, three `.yml` files, the `.zip` and the `.blockmap`). Publishing earlier releases a version with no installer: this has happened once.
-5. Publish, then check the three download links in the README.
+5. Write the notes. The app shows them to everybody who updates (`whatsNew.ts`), so they are short and plain: what changed, what was tested, what was not. They describe the product: no "you", and no story of anybody's flight. A change that can be seen comes with a picture from `docs/`, linked at the tag (`https://raw.githubusercontent.com/gustavorubim/proatc/vX.Y.Z/docs/….png`), with the callsign N123AB and no SimBrief ID in it.
+6. Publish, then check the three download links in the README.
+
+A build cancelled because GitHub had no macOS runner only needs "Re-run failed jobs" (`gh run rerun <run> --failed`), also after the release is published: its files are added to it.
 
 With `SKIP_MACOS_CHECKS` set, the macOS installer is still attempted. If it gets no runner, the release has seven files and no macOS ones: say so in its notes, and when the runners are back use "Re-run failed jobs" on the release run, which builds the macOS installer and attaches it to the same release. Until then the macOS link in the README does not work and a Mac does not see the update.
 
