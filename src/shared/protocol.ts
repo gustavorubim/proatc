@@ -490,7 +490,9 @@ export interface EngineState {
     /** An airport of it is in the United States: the FAA's charts can be asked for with `charts`. Another one when the
      * charts the flight needs change. */
     charts?: string
-    /** Words of a route typed in that are in none of the sim's data: left out of the route. */
+    /** The file it was loaded from was saved again since: it can be loaded again, with `plan_file`. */
+    saved_again?: { file: string; name: string; saved: number }
+    /** Words of a route typed in or read from a file that are in none of the sim's data: left out of the route. */
     not_found?: string[]
   } | null
   /** null: no navigation data was found in the X-Plane folder. */
@@ -711,6 +713,43 @@ export interface ChartAirport {
   needed: { chart?: number; note?: string }[]
 }
 
+/** One plan file (planfile.py), with the plan in it or why it cannot be used. */
+export interface PlanFile {
+  /** Its name in the list, to load it by. */
+  file: string
+  /** What the file is called. Not where it is. */
+  name: string
+  /** When it was saved, as a Unix time. */
+  saved: number
+  error?: string
+  origin?: string
+  destination?: string
+  route?: string
+  /** Where the file has it, or the pilot gave it for this file before. */
+  cruise_ft?: number
+  sid?: string
+  star?: string
+  departure_runway?: string
+  arrival_runway?: string
+  airac?: string
+  /** It leaves from where the aircraft is. */
+  here?: boolean
+}
+
+/** The plans in the sim's `Output/FMS plans`, the newest first. */
+export interface PlanFiles {
+  type: 'plan_files'
+  /** False: the sim has no such folder yet. */
+  folder: boolean
+  files: PlanFile[]
+  /** How many older ones are not listed. */
+  more: number
+  /** The airport the aircraft is at, when it is at one. */
+  at?: string
+  /** The file just added from another folder. */
+  chosen?: string
+}
+
 /** The FAA's charts of the flight's airports (faacharts.py), or why they cannot be shown. */
 export interface Charts {
   type: 'charts'
@@ -810,6 +849,7 @@ export type EngineEvent =
   | Briefing
   | Charts
   | ChartPage
+  | PlanFiles
   | SoundCheckEvent
   | { type: 'report_saved'; path: string; issue: string }
 
@@ -834,6 +874,11 @@ export type Command =
   | { cmd: 'simbrief'; user: string }
   /** `callsign`: what the controllers call the flight; empty for the aircraft's registration. */
   | { cmd: 'plan'; destination: string; cruise: string; route: string; callsign?: string }
+  /** The plans in the sim's folder, and one of them loaded. `cruise`: empty for the file's own. */
+  | { cmd: 'plan_files' }
+  | { cmd: 'plan_file'; file: string; cruise: string }
+  /** Add a file from elsewhere on the computer to the list. */
+  | { cmd: 'choose_plan_file'; path: string }
   /** What the controllers call the flight from now on, with a plan or without; empty for the plan's or the aircraft's. */
   | { cmd: 'callsign'; callsign: string }
   /** What the flight is flown as, chosen before any controller has cleared it. */

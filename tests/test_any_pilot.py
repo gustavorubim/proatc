@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from proatc import atis, centers, faacharts, navdata, routemap
+from proatc import atis, centers, faacharts, navdata, planfile, routemap
 from proatc.atis import AtisBook
 from proatc.datis import RealRunways
 from proatc.engine import Reply
@@ -28,6 +28,7 @@ from proatc.weather import Cloud, Weather
 
 from .anypilot import LEFT_OVER, AnyPilot, told, wind_from, with_traffic
 from .anyworld import BY_IDENT, CROSSFIELD, EASTBROOK, FIELDS, WESTMOOR, Field, World, aside, heard_on, made
+from .test_plan_files import written
 
 
 @pytest.fixture(scope="module")
@@ -48,6 +49,15 @@ PAIRS = (
 )
 
 
+def through_a_file(engine):
+    """The flight's plan written as an X-Plane plan file and read again, with the cruise level the pilot gives for it."""
+    plan = engine.flight.plan
+    points = [(name, "DRCT", 0, 11, engine.navfix.fixes[name][0]) for name in plan.route if name in engine.navfix.fixes]
+    said = {"SID": plan.sid, "STAR": plan.star, "DEPRWY": plan.departure_runway, "DESRWY": plan.arrival_runway}
+    text = written(points, plan.origin, plan.destination, **{name: value for name, value in said.items() if value})
+    return replace(planfile.read(text, engine.airways, engine.navfix), cruise_ft=plan.cruise_ft)
+
+
 @pytest.mark.parametrize("origin, destination", PAIRS)
 def test_at_any_moment(worlds, origin, destination):
     """One flight, with every question asked at every new moment of it."""
@@ -57,14 +67,17 @@ def test_at_any_moment(worlds, origin, destination):
 
 
 @pytest.mark.parametrize("origin, destination", PAIRS)
-def test_a_plan_typed_in_is_flown_like_one_that_names_its_departure_airport(worlds, origin, destination):
-    """The app is given a plan in two ways, and only a loaded one says where the flight leaves from. The controllers say
-    the same words to both, and all the way the window and the words listened for have the same departure airport."""
+def test_a_plan_is_flown_the_same_however_it_was_given(worlds, origin, destination):
+    """The app is given a plan in three ways: loaded from SimBrief, read from a file, or typed in, which does not say where
+    the flight leaves from. The controllers say the same words to all, and all the way the window and the words listened for
+    have the same departure airport."""
     heard, shown = {}, {}
-    for how in ("loaded", "typed"):
+    for how in ("loaded", "file", "typed"):
         pilot = AnyPilot(worlds["messy"], origin, destination, seed=5, questions=())
         if how == "typed":
             pilot.engine.set_plan(replace(pilot.engine.flight.plan, origin=None))
+        if how == "file":
+            pilot.engine.set_plan(through_a_file(pilot.engine))
         step, seen = pilot._radio, []
 
         def radio(raw: dict, pilot=pilot, step=step, seen=seen) -> None:
@@ -77,9 +90,10 @@ def test_a_plan_typed_in_is_flown_like_one_that_names_its_departure_airport(worl
         problems, heard[how] = pilot.run()
         shown[how] = dict.fromkeys(seen)
         assert not told(problems), f"{how}: {told(problems)}"
-    differ = next(((a, b) for a, b in zip(heard["loaded"], heard["typed"], strict=False) if a != b), None)
-    assert differ is None and len(heard["loaded"]) == len(heard["typed"]), f"{differ}"
-    assert list(shown["loaded"]) == list(shown["typed"]) == [(origin, "Departure", origin, True)]
+    for how in ("file", "typed"):
+        differ = next(((a, b) for a, b in zip(heard["loaded"], heard[how], strict=False) if a != b), None)
+        assert differ is None and len(heard["loaded"]) == len(heard[how]), f"{how}: {differ}"
+        assert list(shown["loaded"]) == list(shown[how]) == [(origin, "Departure", origin, True)]
 
 
 @pytest.mark.parametrize("origin, destination", PAIRS)

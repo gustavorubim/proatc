@@ -6,6 +6,7 @@ import type {
   Charts,
   Chart,
   Debrief,
+  PlanFiles,
   EngineMessage,
   EngineState,
   FlightReview,
@@ -68,6 +69,8 @@ export interface Store {
   /** What a hotkey can be mapped to: asked for when the settings are opened. */
   hotkeyActions: HotkeyAction[]
   chartPage: ChartPage | null
+  /** The plan files there are to choose from, as the engine sent them last. */
+  planFiles: PlanFiles | null
   /** A browser on another device: 'ask' for the pairing code, 'wrong' when the engine refused it. */
   pairing: 'no' | 'ask' | 'wrong'
   /** The sound check while it runs, and its outcome until it is closed. */
@@ -140,6 +143,7 @@ export const initialStore: Store = {
   mapRoute: null,
   briefing: null,
   charts: null,
+  planFiles: null,
   hotkeyActions: [],
   chartPage: null,
   phrase: null,
@@ -373,6 +377,8 @@ function reduceMessage(store: Store, message: EngineMessage): Store {
       return { ...store, briefing: message }
     case 'charts':
       return { ...store, charts: message }
+    case 'plan_files':
+      return { ...store, planFiles: message }
     case 'chart_page':
       return { ...store, chartPage: message }
     case 'capture':

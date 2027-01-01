@@ -8,6 +8,7 @@ describe('what ships in the app', () => {
     expect(packageOf('@fontsource-variable/nunito')).toBe('@fontsource-variable/nunito')
     const code = `import a from './a'\nimport { join } from 'node:path'\nimport x from 'made-up/deep'\nimport 'styles-only'\nawait import('late')`
     expect(importsOf(code)).toEqual(['made-up', 'styles-only', 'late'])
+    expect(importsOf(`const label = "Flight plan from", key = 'plan-from', other = 'x'`)).toEqual([]) // words, not imports
   })
 
   it('includes what the packages bring, at the version they bring, and nothing that only builds the app', () => {

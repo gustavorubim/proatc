@@ -199,6 +199,18 @@ if (!app.requestSingleInstanceLock()) {
     const chosen = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
     return chosen.canceled ? null : (chosen.filePaths[0] ?? null)
   })
+  ipcMain.handle('choose-plan', async () => {
+    const options: Electron.OpenDialogOptions = {
+      title: 'A flight plan for X-Plane',
+      properties: ['openFile'],
+      filters: [
+        { name: 'X-Plane flight plans', extensions: ['fms'] },
+        { name: 'All files', extensions: ['*'] }
+      ]
+    }
+    const chosen = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
+    return chosen.canceled ? null : (chosen.filePaths[0] ?? null)
+  })
   ipcMain.handle('update-state', () => getUpdateState())
   ipcMain.handle('update-check', () => checkForUpdates(true))
   ipcMain.handle('update-install', () => installUpdate(async () => engine?.stop()))

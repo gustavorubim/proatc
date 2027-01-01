@@ -24,7 +24,7 @@ export function packageOf(specifier) {
 }
 
 export function importsOf(source) {
-  const said = source.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)
+  const said = source.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]([@\w./:-]+)['"]/g)
   return [...said].map((found) => packageOf(found[1])).filter(Boolean)
 }
 

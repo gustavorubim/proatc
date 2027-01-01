@@ -5,7 +5,16 @@ import { readFileSync } from 'node:fs'
 import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AppState, ChartAirport, EngineMessage, EngineState, RealAtis, Suggestion } from '../../shared/protocol'
+import type {
+  AppState,
+  ChartAirport,
+  EngineMessage,
+  EngineState,
+  PlanFile,
+  PlanFiles,
+  RealAtis,
+  Suggestion
+} from '../../shared/protocol'
 import { FakeSocket, MESSAGES, message, pick, seeded, type Shape, state } from '../../testing/engine'
 
 const scrolled = vi.fn()
@@ -140,7 +149,8 @@ const NOT_SHOWN: [path: RegExp, why: string][] = [
   [/^radio\.off$|^radio\.second\.kind$|^airport\.frequencies\.0\.kind$/, 'shown when the station has no name'],
   [/^airport\.atis\.0\.value$/, 'its first row is the letter, said by atis_name'],
   [/^flight\.rules_(taken|said)$/, 'before a clearance only: RulesChoice.test.tsx'],
-  [/^plan\.source$/, 'of three words, each with its own: PLAN_SOURCE in App.tsx'],
+  [/^plan\.source$/, 'of four words, each with its own: PLAN_SOURCE in PlanCard.tsx'],
+  [/^plan\.saved_again\.file$/, 'tells things apart: not to be read'],
   [/^plan\.(sid|star)$/, 'the flight’s own are shown instead'],
   [
     /^navdata\.|^simbrief_user$|^callsign_set$|^plan\.callsign$/,
@@ -186,7 +196,7 @@ function changed(whole: EngineState, path: Path, to: unknown): EngineState {
 /** Other values than the one there, of the kinds the protocol has for it. */
 function others(shape: Shape, now: unknown): unknown[] {
   if (shape === 'string') return ['Otherwise', '']
-  if (shape === 'number') return [3, 0, 77777]
+  if (shape === 'number') return [3, 0, 77777, 1.7e9] // the last as a time: the others are one day, where clocks are at UTC
   if (typeof shape !== 'object' || !('any' in shape)) return []
   const all = shape.any.flatMap((each) => (typeof each === 'object' && 'is' in each ? [each.is] : others(each, now)))
   return all.filter((each) => each !== now)
@@ -508,15 +518,10 @@ describe('a flight plan typed in', () => {
     const socket = await openApp()
     const flight = { rules_taken: 'VFR' as const }
     say(socket, state(seeded(5), false, { ready: true, plan: null, flight }))
-    press(button('enter by hand'))
+    press(button('By hand'))
     const form = page.querySelector<HTMLFormElement>('.plan-form')
     const chosen = (): string | undefined => form?.querySelector('[aria-checked="true"]')?.textContent
-    expect([...(form?.querySelectorAll('button') ?? [])].map((each) => each.textContent)).toEqual([
-      'IFR',
-      'VFR',
-      'use SimBrief',
-      'Set'
-    ])
+    expect([...(form?.querySelectorAll('button') ?? [])].map((each) => each.textContent)).toEqual(['IFR', 'VFR', 'Set'])
     expect(page.querySelectorAll('.rules')).toHaveLength(1)
     write(page.querySelector('input[placeholder^="Destination"]'), 'KDAB')
     expect(chosen(), 'what the plan will make of it').toBe('IFR')
@@ -527,6 +532,216 @@ describe('a flight plan typed in', () => {
     expect(chosen()).toBe('VFR')
     press(form?.querySelector<HTMLButtonElement>('button[type="submit"]') ?? undefined)
     expect(socket.sent.at(-1)).toEqual({ cmd: 'plan', destination: 'KDAB', cruise: '', route: '' })
+  })
+})
+
+describe('a flight plan from a file', () => {
+  const file = (name: string, more: Partial<PlanFile> = {}): PlanFile => ({
+    file: `id of ${name}`,
+    name,
+    saved: Date.now() / 1000,
+    origin: 'KJAX',
+    destination: 'KMIA',
+    route: 'SID1 FIXAA J1 FIXBB STAR2',
+    sid: 'SID1',
+    star: 'STAR2',
+    departure_runway: '08',
+    arrival_runway: '09',
+    airac: '2612',
+    here: true,
+    ...more
+  })
+  const list = (files: PlanFile[], more: Partial<PlanFiles> = {}): PlanFiles => ({
+    type: 'plan_files',
+    folder: true,
+    more: 0,
+    at: 'KJAX',
+    files,
+    ...more
+  })
+  const several = [
+    file('elsewhere.fms', { origin: 'EGLL', destination: 'EHAM', here: undefined }),
+    file('first.fms'),
+    file('broken.fms', {
+      origin: undefined,
+      destination: undefined,
+      here: undefined,
+      error: 'it names no destination airport.'
+    }),
+    file('with a level.fms', { destination: 'KATL', cruise_ft: 37000 })
+  ]
+  const none = (more: Partial<EngineState> = {}): EngineState =>
+    state(seeded(5), false, { ready: true, plan: null, flight: { rules_taken: 'VFR' }, ...more })
+  const field = (label: string): HTMLInputElement | null => page.querySelector(`input[aria-label="${label}"]`)
+  const rows = (): string[] =>
+    [...page.querySelectorAll('[role="option"]')].map((row) => row.querySelector('small')?.textContent ?? '')
+  const drop = (): HTMLButtonElement | undefined => page.querySelector<HTMLButtonElement>('.plan-chosen') ?? undefined
+  const load = (): HTMLButtonElement => {
+    const found = page.querySelector<HTMLButtonElement>('.plan-form button[type="submit"]')
+    if (!found) throw new Error('no form')
+    return found
+  }
+  const key = (name: string): void => {
+    act(() => {
+      field('Find a plan')?.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }))
+    })
+  }
+
+  async function opened(files: PlanFiles = list(several)): Promise<FakeSocket> {
+    const socket = await openApp()
+    say(socket, none())
+    press(button('Plan file'))
+    expect(socket.sent).toContainEqual({ cmd: 'plan_files' })
+    say(socket, files)
+    socket.sent.length = 0
+    return socket
+  }
+
+  it('has SimBrief first, and keeps to the way that was used last', async () => {
+    const socket = await openApp()
+    say(socket, none())
+    const ways = [...page.querySelectorAll('.plan-from button')]
+    expect(ways.map((way) => way.textContent)).toEqual(['SimBrief', 'Plan file', 'By hand'])
+    expect(ways.map((way) => way.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false'])
+    expect(button('Load from SimBrief')).toBeTruthy()
+    press(button('Plan file'))
+    expect(localStorage.getItem('proatc-plan-from'), 'only looked at').toBeNull()
+    say(socket, list(several))
+    press(drop())
+    press(page.querySelector<HTMLButtonElement>('[id$="-1"][role="option"]') ?? undefined)
+    press(load())
+    expect(localStorage.getItem('proatc-plan-from')).toBe('file')
+  })
+
+  it('is chosen from several, looked at, and loaded with the cruise level it lacks', async () => {
+    const socket = await opened()
+    expect(load().disabled).toBe(true)
+    press(drop())
+    expect(rows().map((row) => row.split(' · ')[0])).toEqual([
+      'first.fms', // from where the aircraft is
+      'with a level.fms',
+      'elsewhere.fms',
+      'Cannot be used: it names no destination airport.'
+    ])
+    const broken = page.querySelector<HTMLButtonElement>('[role="option"]:disabled')
+    expect(broken?.textContent).toContain('broken.fms')
+    press(page.querySelector<HTMLButtonElement>('[role="option"]') ?? undefined)
+    expect(page.querySelector('[role="listbox"]'), 'closed').toBeNull()
+    const read = page.querySelector('.plan-read')?.textContent ?? ''
+    for (const said of ['runway 08 · SID1', 'FIXAA J1 FIXBB', 'STAR2 · runway 09']) expect(read).toContain(said)
+    expect(page.textContent).toContain('does not say how high')
+    expect(load().disabled, 'without a cruise level').toBe(true)
+    expect(socket.sent, 'nothing is changed by looking').toEqual([])
+    write(field('Cruise level'), 'FL350')
+    press(load())
+    expect(socket.sent).toEqual([{ cmd: 'plan_file', file: 'id of first.fms', cruise: 'FL350' }])
+  })
+
+  it('has its own cruise level filled in, which can be changed', async () => {
+    const socket = await opened(list([several[3] as PlanFile]))
+    press(drop())
+    press(page.querySelector<HTMLButtonElement>('[role="option"]') ?? undefined)
+    expect(field('Cruise level')?.value).toBe('FL370')
+    expect(page.textContent).not.toContain('does not say how high')
+    press(load())
+    expect(socket.sent.at(-1)).toEqual({ cmd: 'plan_file', file: 'id of with a level.fms', cruise: '' })
+    write(field('Cruise level'), '')
+    expect(load().disabled).toBe(true)
+  })
+
+  it('needs no cruise level to be flown by visual rules', async () => {
+    const socket = await opened(list([file('first.fms')]))
+    press(drop())
+    press(page.querySelector<HTMLButtonElement>('[role="option"]') ?? undefined)
+    press(button('VFR'))
+    expect(socket.sent).toEqual([{ cmd: 'rules', rules: 'VFR' }])
+    say(socket, none({ flight: { rules_taken: 'VFR', rules_said: 'VFR' } }))
+    expect(load().disabled).toBe(false)
+  })
+
+  it('is found and chosen with the keyboard alone', async () => {
+    const socket = await opened()
+    press(drop())
+    expect(document.activeElement).toBe(field('Find a plan'))
+    const marked = (): string => page.querySelector('[aria-selected="true"] small')?.textContent ?? ''
+    key('ArrowDown')
+    expect(marked()).toContain('with a level.fms')
+    key('ArrowUp')
+    key('ArrowUp')
+    expect(marked()).toContain('first.fms')
+    for (let n = 0; n < 9; n += 1) key('ArrowDown')
+    key('Enter')
+    expect(page.querySelector('[role="listbox"]'), 'a file that cannot be used is not taken').toBeTruthy()
+    write(field('Find a plan'), 'eham')
+    expect(rows()).toHaveLength(1)
+    key('Enter')
+    expect(drop()?.textContent).toContain('EGLL')
+    expect(document.activeElement).toBe(drop())
+    expect(page.textContent).toContain('This plan leaves from EGLL. The aircraft is at KJAX.')
+    press(drop())
+    write(field('Find a plan'), 'nowhere')
+    expect(page.textContent).toContain('No plan matches “nowhere”')
+    key('Enter')
+    key('Escape')
+    expect(page.querySelector('[role="listbox"]')).toBeNull()
+    expect(drop()?.textContent).toContain('EGLL')
+    expect(socket.sent).toEqual([])
+  })
+
+  it('appears in the list by itself once it is saved, and goes when it is deleted', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const socket = await opened(list([]))
+      expect(page.textContent).toContain('No plans yet')
+      expect(page.textContent).toContain('Output/FMS plans')
+      expect(drop()?.disabled).toBe(true)
+      act(() => void vi.advanceTimersByTime(5000))
+      expect(socket.sent).toEqual([{ cmd: 'plan_files' }])
+      say(socket, list([file('first.fms')]))
+      press(drop())
+      press(page.querySelector<HTMLButtonElement>('[role="option"]') ?? undefined)
+      write(field('Cruise level'), '350')
+      say(socket, list([file('second.fms'), file('first.fms')]))
+      expect(field('Cruise level')?.value, 'what was typed stays').toBe('350')
+      say(socket, list([file('second.fms')]))
+      expect(page.textContent).toContain('Choose a plan…')
+      expect(load().disabled).toBe(true)
+      press(button('SimBrief'))
+      socket.sent.length = 0
+      act(() => void vi.advanceTimersByTime(20_000))
+      expect(socket.sent, 'asked for only while it is on the screen').toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('can come from another folder, in the window of the computer', async () => {
+    bridge.choosePlan = () => Promise.resolve('C:/Private/other.fms')
+    try {
+      const socket = await opened()
+      await act(async () => {
+        button('choose another file')?.click()
+        await Promise.resolve()
+      })
+      expect(socket.sent).toEqual([{ cmd: 'choose_plan_file', path: 'C:/Private/other.fms' }])
+      say(socket, list([...several, file('other.fms', { destination: 'KTPA' })], { chosen: 'id of other.fms' }))
+      expect(drop()?.textContent).toContain('KTPA')
+      say(socket, list(several)) // the list as it is asked for again
+      expect(drop()?.textContent).toContain('Choose a plan')
+    } finally {
+      delete bridge.choosePlan
+    }
+  })
+
+  it('says when the file was saved again, and loads it on a press only', async () => {
+    const socket = await openApp()
+    const saved_again = { file: 'id', name: 'first.fms', saved: Date.now() / 1000 }
+    say(socket, none({ plan: { origin: 'KJAX', destination: 'KMIA', source: 'file', saved_again } }))
+    expect(page.textContent).toContain('from a file')
+    expect(page.textContent).toContain('first.fms was saved again (today')
+    socket.sent.length = 0
+    press(button('load it again'))
+    expect(socket.sent).toEqual([{ cmd: 'plan_file', file: 'id', cruise: '' }])
   })
 })
 
@@ -591,5 +806,22 @@ describe('the page of a paired phone or tablet', () => {
       const found = buttons().filter((each) => !each.disabled)
       if (found.length && random() < 0.3) press(pick(random, found))
     }
+  })
+
+  it('has the plan files of the sim, and no way to another folder', async () => {
+    vi.resetModules()
+    delete (window as { proatc?: unknown }).proatc
+    localStorage.setItem('proatc-pairing-code', 'a paired one')
+    const socket = await openApp()
+    const sent = Object.entries(state(seeded(5), false, { ready: true, plan: null }))
+    say(socket, Object.fromEntries(sent.filter(([name]) => !withheld.includes(name))) as unknown as EngineState)
+    press(button('Plan file'))
+    const plan = { file: 'id', name: 'a.fms', saved: 0, origin: 'KJAX', destination: 'KMIA', cruise_ft: 35000 }
+    say(socket, { type: 'plan_files', folder: true, more: 0, files: [plan] })
+    expect(button('choose another file')).toBeUndefined()
+    press(page.querySelector<HTMLButtonElement>('.plan-chosen') ?? undefined)
+    press(page.querySelector<HTMLButtonElement>('[role="option"]') ?? undefined)
+    press(button('Load plan'))
+    expect(socket.sent.at(-1)).toEqual({ cmd: 'plan_file', file: 'id', cruise: '' })
   })
 })
