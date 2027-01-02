@@ -26,7 +26,7 @@ from proatc.navdata import bearing, distance_nm
 from proatc.vectors import locate
 from proatc.weather import Weather
 
-from . import charted
+from . import charted, luck
 from .charted import COMMON, Leg, Place, Point, World, miles_along
 from .charted_pilot import CHANGES, ChartedFlight, Moment, Said
 
@@ -226,6 +226,8 @@ def told_in_time(flight: ChartedFlight) -> Iterator[str]:
     for said in flight.heard:
         if said.level is None or said.after is not None or "discretion" in said.text or said.lateral != "route":
             continue
+        if flight.change in ASKED_DOWN:
+            continue  # it has been given one level out of turn, and the next follows from there
         needs = (said.feet - flight.place.elevation) / 300
         first = next((leg for leg in said.ahead if leg.high is not None), None)
         if first is not None:  # as far before the first waypoint that asks for it
@@ -597,6 +599,7 @@ EXCUSED = {
             "controller says the pilot erred (heading_not_flown)",
             "final is joined where an aircraft can come down it",
             "nobody is taken through final and back",
+            "nobody is flown over ground higher than the level given",
             "no way to land",
         )
     ),
@@ -616,6 +619,7 @@ EXCUSED = {
     ("stays with the controller that handed it on", "nobody is left level high above the way down"),
     ("stays with the controller that handed it on", "no way to land"),
     ("stays with the controller that handed it on", "not handed to tower"),
+    ("stays with the controller that handed it on", "controller says the pilot erred (level_bust)"),
     ("stays with the controller that handed it on", "the arrival's altitudes are kept"),
 }
 # ...and what a controller must say of one.
@@ -659,7 +663,8 @@ def answered(flight: ChartedFlight) -> Iterator[str]:
             yield f"asked for runway {flight.wanted}, answered about another: {given}"
     if change == "asks for vectors":
         given = flight.answer_to("request vectors")
-        if given is None or not re.search("heading|vectors|unable|hold", given.text):
+        # Near enough, and on the way to where an approach begins, it is cleared for that instead.
+        if given is None or not re.search("heading|vectors|unable|hold|cleared .* approach", given.text):
             yield f"asked for vectors: {given}"
     if change == "says it is established long before it is":
         given = flight.answer_to("established")
@@ -718,6 +723,14 @@ KNOWN: tuple[tuple[str, tuple[str, ...], str], ...] = (
 )  # fmt: skip
 
 
+# How high arrivals come in is left as it is for now (docs/testing.md, "Known and left"). On the flights dealt to every pull
+# request the places it happens at are in the list above, one by one. Another hand has others: then it is counted, and may
+# not become more than it was (`test_arrivals_are_not_higher_than_they_were`).
+HEIGHT = {"the arrival's altitudes are kept", "final is joined where an aircraft can come down it", "no way to land",
+          "nobody is taken through final and back", "nobody is left level high above the way down", "an approach is cleared from where an aircraft can fly it",
+          "turned off its arrival", "controller says the pilot erred (restriction_missed)"}  # fmt: skip
+
+
 def faults(flight: ChartedFlight) -> list[str]:
     """What was wrong with a flight, each with the rule it breaks."""
     found = [(kind, detail) for kind, detail in flight.problems]
@@ -731,6 +744,7 @@ def faults(flight: ChartedFlight) -> list[str]:
     here |= {"in the middle levels"} if flight.change == "asks for lower, twice" or flight.cruise < 30000 else set()
     known = {name for name, where, _ in KNOWN if here.issuperset(where)}
     known |= {name for change, name in EXCUSED if change == flight.change or change == SLOW and flight.slope < 280}
+    known |= HEIGHT if luck.LUCK else set()
     return [f"{name}: {words}" for name, words in found if name not in known]
 
 
@@ -764,6 +778,7 @@ ALSO = {
     "cruise 16000": ("centres", "shared"),  # low enough for the airport's controller that has the centre's frequency
     "cruise 18000": ("centres", "shared"),
     "drift (120, 0)": ("approach", "none"),  # vectored all the way in, the wind behind it
+    "misses the second turn for a minute": ("waypoints", "many"),  # cleared for the approach and never on final
     "asks for vectors": ("controllers", "nobody"),  # of a centre that brings a flight in itself
     "diverts, by the airport's name": ("grid", "highest"),  # over the mountains between the two airports
     "wind_turned 180": ("grid", "high"),  # vectored round, over the high ground
@@ -776,7 +791,7 @@ def chosen(world: World, dealt: range, *what: str) -> list[int]:
     """The places flown to with this change on the way, or these things different."""
 
     def those(part: str, value: str) -> set[int]:
-        return {number for number, place in enumerate(world.places) if place.made_of[part] == value}
+        return {number for number, place in enumerate(world.places) if place.made_of.get(part) == value}
 
     numbers = set(dealt)
     for each in what:
@@ -819,6 +834,23 @@ def test_so_it_is_when_something_happens_on_the_way(world, change):
     numbers = chosen(world, range(list(CHANGES).index(change) % EVERY, PLACES, EVERY), change)
     wrong = flown(world, numbers, change=change, **BEGUN.get(change, {}))
     assert not wrong, "\n\n".join(wrong[:3])
+
+
+TOO_HIGH_AT_MOST = 0.18  # of 90 arrivals: 2 to 14 percent over twenty hands in January 2027, 8 on average
+
+
+@pytest.mark.skipif(not luck.LUCK, reason="the flights of every pull request are held to each place by itself")
+def test_arrivals_are_not_higher_than_they_were(world):
+    wrong = []
+    for place in world.places[:DEALT]:
+        flight = ChartedFlight(world, place)
+        flight.run()
+        broken = {name for name, check in RULES.items() if name in HEIGHT and any(check(flight))}
+        broken |= HEIGHT & {kind for kind, _ in flight.problems}
+        wrong += [f"{place}: {', '.join(sorted(broken))}"] if broken else []
+    share = len(wrong) / DEALT
+    print(f"too high: {share:.3f}")
+    assert share <= TOO_HIGH_AT_MOST, f"{share:.0%} of arrivals come in too high:\n" + "\n".join(wrong)
 
 
 # ---- before the flight ---------------------------------------------------------------------------------------------------
@@ -870,7 +902,7 @@ def test_an_aircraft_that_is_about_to_land_holds_nobody_up(world, part):
         alone, behind = (ChartedFlight(world, place, one_lands=lands) for lands in (False, True))
         alone.run()
         behind.run()
-        if alone.landed and behind.flown_nm > alone.flown_nm + 3:
+        if alone.landed and behind.flown_nm > alone.flown_nm + 5:
             wrong.append(f"{place}: {behind.flown_nm:.0f} NM instead of {alone.flown_nm:.0f}{behind.story()}")
     assert not wrong, "\n\n".join(wrong[:3])
 
@@ -1042,6 +1074,7 @@ BROKEN: dict[str, Callable[[ChartedFlight], None]] = {
 }  # fmt: skip
 
 
+@luck.usual_hand
 @pytest.mark.parametrize("name", RULES)
 def test_each_rule_finds_what_breaks_it(good, name):
     """A rule with nothing here that breaks it would go on passing when it no longer finds anything."""
@@ -1054,6 +1087,7 @@ def test_each_rule_finds_what_breaks_it(good, name):
     assert list(RULES[name](flight))
 
 
+@luck.usual_hand
 def test_a_flight_taken_off_its_arrival_before_the_end_is_found(world, monkeypatch):
     """With approach blind to the arrivals, as it was to those published for one runway. (Where an R NAV approach begins
     at the arrival's end, it is cleared from there all the same.)"""

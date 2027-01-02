@@ -287,6 +287,7 @@ def test_whatever_the_language_model_returns_becomes_a_valid_intent():
 
 
 @pytest.mark.breaks(*OF_A_FLIGHT)  # and in several places at once
+@pytest.mark.breaks("a runway named is one there is")  # six aircraft at six airports, told to one flight
 def test_several_threads_use_the_engine_at_once_without_error_or_deadlock(world):
     _, stations, make = world
     engine = make(1)

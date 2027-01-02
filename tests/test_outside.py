@@ -1261,7 +1261,9 @@ def test_the_window_lists_frequencies_to_tune_wherever_the_aircraft_is(tmp_path,
             assert shown is None or shown["frequencies"], (
                 f"{shown['ident']} is shown, which has no frequency, and {near and near[0][0]} is close"
             )
-            here = [each[0] for each in tunable if distance_nm(lat, lon, each[1], each[2]) < 0.1]
+            # Of two fields side by side it is the one whose frequency is tuned.
+            beside = [each[0] for each in tunable if distance_nm(lat, lon, each[1], each[2]) < 3]
+            here = [each for each in beside if each == ident or khz == db.airport(each).freqs[0].khz]
             assert not standing or shown["ident"] in here, (
                 f"standing at {ident}, the window lists the frequencies of {shown['ident']}"
             )
@@ -1368,7 +1370,8 @@ def test_a_real_arrival_is_sent_to_the_tower_once_and_cleared_to_land_once(tmp_p
     for station, words in ((approach, "contact Eastfield Tower"), (tower, "cleared to land")):
         radio, said, gone = Frequency(engine, station), [], 0
         for lat, lon, feet, track in path:
-            gone = gone - 1 if gone else rng.choice((0, 0, 0, 0, 0, 1, 2))
+            # Low over the airport it is seen: what is not seen on its last miles nobody can clear to land.
+            gone = gone - 1 if gone else rng.choice((0, 0, 0, 0, 0, 1, 2)) if feet > 2500 else 0
             there = [] if gone else [real("a1", lat, lon, feet, heading_true=track % 360, speed_kt=150, vertical_fpm=-800)]
             said += radio.hear(*there, after=15.0)[::2]
         made = sum(words in line for line in said)

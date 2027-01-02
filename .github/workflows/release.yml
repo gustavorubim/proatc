@@ -41,10 +41,47 @@ jobs:
     with:
       skip-packaged-app: true
 
+  # Real airports are not on GitHub: they come with X-Plane. `scripts/verify_release.py` flies them on a computer that has
+  # it and marks the commit; here that mark is asked for, on a commit with the same engine as this one. Without it there
+  # is no release. In an emergency the repository variable SKIP_REAL_FLIGHTS set to "true" lets one through.
+  verified:
+    name: Flown over real airports
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 50
+      - name: The mark of scripts/verify_release.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SKIP: ${{ vars.SKIP_REAL_FLIGHTS }}
+        run: |
+          if [ "$SKIP" = "true" ]; then
+            echo "::warning::SKIP_REAL_FLIGHTS is set: this release was not flown over real airports."
+            exit 0
+          fi
+          for commit in $(git rev-list HEAD); do
+            # Only while the engine is the one of this tag, but for its version.
+            git diff --quiet "$commit" HEAD -- src/proatc || break
+            told=$(gh api "repos/$GH_REPO/commits/$commit/status" --jq '.statuses[] | select(.context == "Flown over real airports" and .state == "success") | .description')
+            if [ -n "$told" ]; then
+              echo "$commit: $told"
+              exit 0
+            fi
+          done
+          echo "::error::This engine was not flown over real airports. On a computer with X-Plane: uv run python scripts/verify_release.py, then re-run this job."
+          exit 1
+
   draft:
     name: Create draft release
     if: github.event_name == 'push'
-    needs: checks
+    needs: [checks, verified]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -85,9 +122,9 @@ jobs:
 
   build:
     name: Build and test (${{ matrix.name }})
-    needs: [checks, draft]
+    needs: [checks, verified, draft]
     # The draft job is skipped in a rehearsal; that must not skip the build.
-    if: ${{ !cancelled() && needs.checks.result == 'success' && (needs.draft.result == 'success' || needs.draft.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.checks.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.verified.result) && (needs.draft.result == 'success' || needs.draft.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

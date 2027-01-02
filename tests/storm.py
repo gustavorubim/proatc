@@ -657,6 +657,8 @@ def decided(storm: Storm) -> list[str]:
     said = storm.rig.said("atc")
     changes = [*storm.instructed, *storm.settled, *(when for when, _ in storm.decided)]
     for t, reply in storm.decided:
+        if len({look.khz for look in storm.looks if abs(look.t - t) <= 2 * LOOK_S}) > 1:
+            continue  # decided as the knob was turned: which frequency it was for is not to be seen from here
         before = next((look for look in reversed(storm.looks) if look.t <= t), storm.looks[0])
         later = min((when for when in changes if when > t), default=float("inf"))
         free = free_from(storm, t, before.khz, enough)

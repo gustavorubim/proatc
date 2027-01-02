@@ -10,6 +10,7 @@ import json
 
 from proatc import flights, flown, realcheck
 from proatc.flights import DESCENT_FPM, JET_LOW_FPM, MIXED_AIRCRAFT, GateToGate, fly_recorded
+from tests import luck
 from tests.test_world_full import WITH_PROCEDURES, full_world  # noqa: F401  (a fixture)
 
 
@@ -89,6 +90,7 @@ def test_a_flight_says_which_aircraft_it_is(full_world):  # noqa: F811
     assert again == GateToGate(db, shared, origin, destination, aircraft="mixed").aircraft  # and the same each time
 
 
+@luck.usual_hand
 def test_beside_real_flights_the_pilot_comes_down_as_a_jet_does(full_world):  # noqa: F811
     db, shared, pairs, taxied = full_world
     origin = next(a for a, b in pairs if b == WITH_PROCEDURES)

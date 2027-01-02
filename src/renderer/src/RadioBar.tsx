@@ -85,7 +85,11 @@ export function RadioBar({ store, send, viewKey, numbers, onFull, onExit, onKeyb
           <div className="bar-text" title={said.tone === 'atis' ? said.text : undefined}>
             {said.text}
           </div>
-          {(activity || said.note) && <div className="bar-note">{activity || said.note}</div>}
+          {(activity || said.note) && (
+            <div className="bar-note" title={activity || said.note}>
+              {activity || said.note}
+            </div>
+          )}
         </div>
         <button className="bar-full" title={back} aria-label={back} onClick={onFull}>
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">

@@ -268,7 +268,7 @@ function TunedCard({ engine, send }: CardProps) {
         >
           <span className="tag">COM{radio.second.radio}</span>
           <span className="mono">{radio.second.mhz}</span>
-          <span className="name">
+          <span className="name" title={radio.second.station ?? undefined}>
             {radio.second.station ?? 'no station'}
             {radio.second.listening ? '' : ' · off'}
           </span>
@@ -445,7 +445,9 @@ function CentreCard({ engine, send }: CardProps) {
           }
         >
           <span className="mono">{centre.mhz}</span>
-          <span className="name">{centre.callsign}</span>
+          <span className="name" title={centre.callsign}>
+            {centre.callsign}
+          </span>
         </li>
       </ul>
     </section>
@@ -503,7 +505,9 @@ function AirportCard({ engine, send, onAtis }: CardProps & { onAtis: (airport: s
             }
           >
             <span className="mono">{frequency.mhz}</span>
-            <span className="name">{frequency.label || KIND_LABEL[frequency.kind] || frequency.kind}</span>
+            <span className="name" title={frequency.label || KIND_LABEL[frequency.kind] || frequency.kind}>
+              {frequency.label || KIND_LABEL[frequency.kind] || frequency.kind}
+            </span>
             {canTune && radio?.second && (
               <button
                 className="other"
@@ -1017,7 +1021,7 @@ export function App() {
               {/* The computer's microphone is keyed from the computer only, not from a phone or tablet. */}
               {inApp && <Talk live={store.transmitting} ready={ready} hint={talkHint(engine)} send={send} />}
               <input
-                placeholder="Type a call, or what you want in your own words"
+                placeholder="Type a call, in your own words"
                 value={draft}
                 disabled={!ready}
                 onChange={(event) => setDraft(event.target.value)}

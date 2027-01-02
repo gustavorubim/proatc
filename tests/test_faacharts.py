@@ -257,6 +257,11 @@ def test_a_small_field_is_found_by_either_of_its_codes(tmp_path):
     assert library.airport("26N")["charts"] and library.airport("K26N")["charts"] and not library.airport("KZZZ")["charts"]
 
 
+def test_an_index_in_an_encoding_nobody_knows_is_refused():
+    with pytest.raises(faacharts.ElementTree.ParseError):
+        parse([index({"KXAA": KXAA}).replace(b"utf-8", b"utf-q")])
+
+
 def test_whatever_the_index_holds_it_is_read_or_refused():
     rng = random.Random(58)
     body = index({"KXAA": KXAA})

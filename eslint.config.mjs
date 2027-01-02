@@ -71,5 +71,10 @@ export default tseslint.config(
       ]
     }
   },
+  {
+    // Run inside the page.
+    files: ['scripts/look-page.mjs'],
+    languageOptions: { globals: { document: 'readonly', window: 'readonly', getComputedStyle: 'readonly' } }
+  },
   { files: ['scripts/download.mjs'], rules: { 'no-restricted-globals': 'off' } }
 )

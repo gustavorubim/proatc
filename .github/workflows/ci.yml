@@ -157,6 +157,39 @@ jobs:
             uv run --no-sync pytest -q -n auto --cov=proatc --cov-report=term --cov-fail-under=76
           fi
 
+  # The real page, on the real engine, in a real browser: the app's window, the radio bar, a phone and a tablet, in each
+  # way the app is used. Is every button reachable, is any text cut off, does what opens come in front. The tests of the
+  # window have no layout, and a page that was blank on every phone passed them for three releases.
+  look:
+    name: Every window, looked at
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libportaudio2 xvfb
+      - name: Install
+        run: npm ci && uv sync --frozen --no-install-package nvidia-cublas-cu12 --no-install-package nvidia-cudnn-cu12
+      - name: Build
+        run: npm run build
+      - name: Look at every window
+        run: xvfb-run -a npm run look -- --no-sandbox --shots shots
+      - name: Keep the pictures of what was seen
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: shots/
+          retention-days: 7
+
   # Builds the app the way a release does, starts it, and has it check itself: the uv it
   # carries builds the engine's Python environment from the lock file, the engine starts and
   # loads every dependency, and the window connects to it. This catches packaging mistakes
@@ -198,14 +231,14 @@ jobs:
   ci-ok:
     name: CI passed
     if: always()
-    needs: [interface, engine-lint, workflows, dependencies, engine-tests, smoke]
+    needs: [interface, engine-lint, workflows, dependencies, engine-tests, look, smoke]
     runs-on: ubuntu-24.04
     steps:
       - name: Check results
         env:
           RESULTS: >-
             ${{ needs.interface.result }} ${{ needs.engine-lint.result }} ${{ needs.workflows.result }}
-            ${{ needs.dependencies.result }} ${{ needs.engine-tests.result }}
+            ${{ needs.dependencies.result }} ${{ needs.engine-tests.result }} ${{ needs.look.result }}
           PACKAGED: ${{ needs.smoke.result }}
           SKIP_PACKAGED: ${{ inputs.skip-packaged-app && 'yes' || 'no' }}
           MACOS: ${{ vars.SKIP_MACOS_CHECKS == 'true' && 'left out (SKIP_MACOS_CHECKS is set)' || 'checked' }}

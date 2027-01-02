@@ -13,6 +13,7 @@ from proatc import phraseology as say
 from proatc.intents import Intent
 from proatc.speeds import Pace
 from proatc.vectors import locate, miles_to_run
+from tests import luck
 from tests.test_arrival_profile import arrive, out
 from tests.test_ifr import CALLSIGN, ISSUE, at, world  # noqa: F401 (world is a fixture)
 
@@ -376,7 +377,6 @@ def test_its_own_speed_lapses_for_an_aircraft_that_becomes_high_for_the_miles_it
 
 def cruising(tmp_path, given: bool):
     """Level in the cruise on a route with a bend in it, with a centre that has the flight."""
-    import random
 
     from proatc.navfix import NavFix
     from tests import test_airways
@@ -387,7 +387,7 @@ def cruising(tmp_path, given: bool):
         engine, clock = test_airways.make(tmp_path, route=["ONEAA", "TWOBB", "THREE", "FOURR"])
     finally:
         test_airways.FIXES = original
-    lucky = [random.Random(f"{seed}/shortcut/EGXX/LFXX").random() < ifr.SHORTCUT_CHANCE for seed in range(40)]
+    lucky = [luck.fixed(f"{seed}/shortcut/EGXX/LFXX").random() < ifr.SHORTCUT_CHANCE for seed in range(40)]
     engine.seed = lucky.index(given)
     centre = engine.centers.on_frequency(127500, 51.0, 0.0)
     engine.flight.contacted.add(centre.key)

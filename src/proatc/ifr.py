@@ -151,6 +151,9 @@ APPROACH_SOON_NM = 25  # this close to the hand-off to approach, a centre does n
 NEXT_STEP_WITHIN_FT = 2000  # the next step is given this close to the cleared level
 PROFILE_CROSS_NM = 1.5  # this near the centreline, inside the joining point, is on the final approach
 LONG_FINAL_NM = 25  # on the centreline and on the glide path this far out, the aircraft is on its final approach
+THROUGH_FINAL_NM = 3.0  # beside final by more than this and going away from it: it has been flown through
+PAST_RUNWAY_NM = 1.0
+NOT_ON_IT_FT = 6000  # this far above the glide path nobody is established, wherever it is on the map
 REPORTED_CROSS_NM = 2.0  # a pilot who reports established this near the centreline, flying in along it, is believed
 PROFILE_MARGIN_FT = 300  # below a three degree path by more than this is low, cleared for the approach or not
 # Down the arrival to the approach's first fix at most this much further than straight there. The arrivals that lead on
@@ -2532,14 +2535,19 @@ def _on_final(arrival: Arrival, raw: SimState) -> Position | None:
 
 def on_the_approach(engine: Engine, arrival: Arrival | None, raw: SimState) -> bool:
     """Whether a pilot who reports established is believed: cleared for the approach and, on the radar, flying in
-    near the final approach course, or, on an approach flown from its own initial fix, past that fix. The report is
+    near the final approach course, or, on an approach flown from its own initial fix, past that fix, and not a mile or
+    more above either (one at 26,000 ft was sent to the tower from sixteen miles out). The report is
     taken wider than the hand-off the controller makes unasked (`_on_final`): a localiser coming in counts. Thirty
     miles to the side of final, on the way to the initial fix, does not."""
     if arrival is None or arrival.stage not in ON_APPROACH or "lat" not in raw:
         return False
+    position = locate(raw["lat"], raw["lon"], arrival.threshold, arrival.course_true)
+    airport = engine.db.airport(arrival.airport)
+    to_run = max(position.distance_nm, _published_to_run_nm(engine, arrival, airport, raw) if airport else 0.0)
+    if airport and _feet(raw) - (airport.elev_ft + to_run * GLIDE_FT_PER_NM) > NOT_ON_IT_FT:
+        return False
     if _flying_procedure(engine, arrival, raw):
         return True
-    position = locate(raw["lat"], raw["lon"], arrival.threshold, arrival.course_true)
     inbound = abs((_heading_true(raw, arrival.course_true) - arrival.course_true + 180) % 360 - 180) < 90
     limit = max(arrival.final_nm + 3, LONG_FINAL_NM, arrival.cleared_nm + 1)
     return inbound and position.cross_nm < REPORTED_CROSS_NM and 0 < position.along_nm <= limit
@@ -3797,6 +3805,8 @@ def tick(
                     engine, f"{callsign}, you appear well above the glide path, say intentions", event="high_on_approach"
                 )
             return _to_tower(engine, station, callsign)
+        if _through_final(engine, arrival, raw):
+            return _vector_again(engine, station, issue, raw, variation, callsign)
         return None
     asked = engine.requested_runway(station.airport, issue)  # checked against the wind again: dropped if it fails
     if issue is not None and arrival.runway not in engine.active_runways(station.airport, issue) and arrival.runway != asked:
@@ -3804,6 +3814,32 @@ def tick(
         if changed:
             return changed
     return _vector(engine, station, issue, raw, variation, callsign, "", first=False)
+
+
+def _through_final(engine: Engine, arrival: Arrival, raw: SimState) -> bool:
+    """Turned onto final by radar, and never turned: past the runway, or through final and going farther from it. Nobody
+    said a word to one that missed its last turn, and it flew on for three hundred miles, cleared for the approach."""
+    if arrival.stage != "intercept" or arrival.approach == "visual" or "lat" not in raw or raw.get("on_ground"):
+        return False
+    if engine.now() - arrival.heading_at < HEADING_GRACE_S + arrival.heading_turn / TURN_DEG_PER_S:
+        return False  # still turning
+    position = locate(raw["lat"], raw["lon"], arrival.threshold, arrival.course_true)
+    if position.along_nm < -PAST_RUNWAY_NM:
+        return True
+    off = math.radians(_heading_true(raw, arrival.course_true) - arrival.course_true)
+    closing = math.sin(off) * (1 if position.side == "left" else -1)
+    return position.cross_nm > THROUGH_FINAL_NM and closing < -0.1
+
+
+def _vector_again(
+    engine: Engine, station: AirportStation, issue: Issue | None, raw: SimState, variation: float, callsign: str
+) -> Reply | None:
+    """The approach is taken back, and the aircraft vectored round to it once more."""
+    arrival = engine.flight.arrival
+    assert arrival is not None, "cleared for an approach"
+    arrival.stage, arrival.heading, arrival.speed_kt, arrival.extended, arrival.high_told = None, None, None, False, False
+    lead = "you are through final, approach clearance cancelled, "
+    return _vector(engine, station, issue, raw, variation, callsign, lead, first=False)
 
 
 def _approach_choices(procedures: Procedures, arrival: Arrival, family: str | None) -> list[tuple[str, str, str | None]]:

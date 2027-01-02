@@ -4,7 +4,7 @@ How to know a change is right. Written for whoever works on this next, person or
 
 ## The short version
 
-Before opening a pull request, run all of this. It takes about five minutes on a fast computer, most of it the engine's tests (some 3,600), which use every core.
+Before opening a pull request, run all of this. It takes about five minutes on a fast computer, most of it the engine's tests (some 3,800), which use every core.
 
 ```bash
 uvx ruff@0.17.5 format --check . && uvx ruff@0.17.5 check . && uvx mypy@1.18.2
@@ -19,6 +19,12 @@ npm run check
 ```
 
 On Windows, pytest that stops at once with "Access is denied: …pytest-of-<name>" cannot read its shared temporary folder: give it one of its own (`--basetemp <an empty folder>`). So do two runs at the same time.
+
+If you changed anything in the window, look at it, in every window there is and every way the app is used (half a minute):
+
+```bash
+npm run build && npm run look
+```
 
 If you changed how the app is packaged, started or updated, also:
 
@@ -106,9 +112,15 @@ A regression test finds one fault again. A guardrail finds the next one of its k
 | What must stay on the computer | `tests/whole_app.py`; `tests/test_private.py` | Secrets put everywhere and looked for everywhere, a list of what a phone may ask and be sent, and a limit on everything the network can do. A new command or value fails until it is decided |
 | Said, shown, kept and counted | `tests/said.py`; `tests/test_what_was_said.py`, `test_what_is_shown.py`, `test_kept_and_counted.py`, `test_reviews_of_a_flight.py` | A number is read whole or not at all; the window agrees with the sim; what is kept comes back as it was; a flight on which nothing went wrong is given back without a word |
 | The window, with anything the engine may send | `src/renderer/src/App.test.tsx`, `src/testing/engine.ts` | Whatever the types allow is shown without failing, each call on offer can be reached, and each thing the engine tells is on a screen or in a list that says why not; the real ATIS opens over the page, not inside a card where the map covers it (`styles.test.ts` keeps every window in front of the rest) |
+| The real page, looked at | `npm run look` (`scripts/look.mjs`, `tests/scenes.py`) | The built page in a real browser, on the real engine: eleven ways the app is used (each kind of plan, none, the copilot on and off, no sim, the cruise, the way down), each in seven windows, the radio bar and a phone among them. Every control can be reached, no text is cut off, every button is pressed and what opens is in front and can be closed. Each time it first looks at five pages spoiled on purpose, and fails if it does not see what is wrong with them |
+| Nothing said is passed over | `tests/test_nothing_passed_over.py` | Every detail a call can come with is asked with two values at every moment of a flight, and has to make a difference somewhere, or be in a list that says why not |
 | The app around the window | `src/main/index.test.ts` | Permissions, links, messages from the page, and the end of the program |
 | Workflows and packages | `tests/test_build.py`, zizmor, actionlint, `scripts/audit.mjs` | What may change a release runs nobody's packages; a check that nothing waits for; a version with a known hole; the page's policy |
-| How the tests are run | `tests/conftest.py`, `ci.yml` | Nothing is written among the program's own files; each system runs the tests at another time of day |
+| How the tests are run | `tests/conftest.py`, `ci.yml` | Nothing is written among the program's own files; each system runs the tests at another time of day; on GitHub a test that is skipped has to be one that may be, and fewer tests than there were is a failure |
+| The judges themselves | `LOOKS_AWAY` in `tests/test_code_rules.py` | How often the judges of the made-up flights look away ("on the ground: return") with no word of why. It may only become less |
+| Another hand every night | `hunt.yml`, `tests/luck.py` | See [The nightly hunt](#the-nightly-hunt) |
+| Real airports before a release | `scripts/verify_release.py`, `release.yml` | See [Releasing](#releasing) |
+| What people download | `published.yml`, `scripts/check-release.mjs` | See [Releasing](#releasing) |
 
 To run the ones that are not in `pytest` and `npm run check`:
 
@@ -127,6 +139,16 @@ To cover something new, add a line to the lists these are made of (an airport, a
 What they are worth was measured by putting past faults back, one at a time, with their own tests left out: see [the result](#what-the-guardrails-find).
 
 A new rule is shown at work: a wrong example it finds and a right one it does not (`test_code_rules.py`, `test_invariants.py`). A check that finds nothing any more goes on passing, and nobody notices.
+
+### The nightly hunt
+
+A pull request is tried with the same made-up flights every time: one that fails does so for what it changed, and not for its luck. What those flights do not meet, nothing meets. So every night `hunt.yml` runs all the tests with three other hands (`PROATC_TEST_LUCK`): other airports, charts, weather, calls and moments. It also looks whether the last checks of `main` passed. What it finds is written into one open issue with the label `hunt`, with the number that finds it again:
+
+```bash
+PROATC_TEST_LUCK=1234 uv run pytest tests/test_charted_flights.py -q -n auto
+```
+
+To read it: the same test passes without the number, so either the engine is wrong in a place nobody had been (mend it, and add what was met to the lists the guardrails are made of), or the test asks for more than is true (say so in the test, with the reason). A test about one flight of the usual hand carries `@luck.usual_hand`. When the first hands were tried, on 0.69.0, both kinds turned up: an aircraft that missed its turn onto final was told nothing and flew on for three hundred miles.
 
 ### What the guardrails find
 
@@ -929,12 +951,12 @@ Run it before and after a change to the descent, the hand-off to approach, the v
 
 ## Releasing
 
-1. `uv run proatc journals check`: no kept flight changes, or every change has been read and accepted (see "Kept flights").
+1. On the commit to release, with X-Plane installed and not running: `uv run python scripts/verify_release.py`. It checks the kept flights (`journals check`), the engine at real airports (`verify-data`), and six sweeps of the battery, some 20,000 flights, against those of the last release, which it flies first if they are not there. It takes about half an hour on a fast computer, and twice that the first time. When nothing is worse it marks the commit on GitHub, and the release workflow asks for that mark: **without it nothing is built**. The release commit itself changes only the version, so the mark of the commit before it counts. A flight that is worse and right: `--accept "the reason"`. In an emergency: `gh variable set SKIP_REAL_FLIGHTS --body true`, and delete it afterwards.
 2. On a branch from `origin/main`: `npm run version:set -- X.Y.Z`, `uv lock`, and a commit `chore: release X.Y.Z` with the four files that changed (`package.json`, `package-lock.json`, `pyproject.toml`, `uv.lock`). `uv.lock` should differ in Pro ATC's own version only: an older uv also lowers `revision` at its top, which is put back by hand. Push to `main`, then push a tag `vX.Y.Z`.
 3. The release workflow builds and self-tests the installers for Windows, macOS and Linux into a **draft** release.
 4. **Wait until every build job has finished** and all files are attached (three installers, their permanent-name copies, three `.yml` files, the `.zip` and the `.blockmap`). Publishing earlier releases a version with no installer: this has happened once.
 5. Write the notes. The app shows them to everybody who updates (`whatsNew.ts`), so they are short and plain: what changed, what was tested, what was not. They describe the product: no "you", and no story of anybody's flight. A change that can be seen comes with a picture from `docs/`, linked at the tag (`https://raw.githubusercontent.com/gustavorubim/proatc/vX.Y.Z/docs/….png`), with the callsign N123AB and no SimBrief ID in it.
-6. Publish, then check the three download links in the README.
+6. Publish. `published.yml` then does what a person would: it checks that all eleven files are there and are the ones the update lists name, downloads the installer for each system by the link in the README, installs it on a clean computer and starts it. If one fails it opens an issue with the label `release`.
 
 A build cancelled because GitHub had no macOS runner only needs "Re-run failed jobs" (`gh run rerun <run> --failed`), also after the release is published: its files are added to it.
 

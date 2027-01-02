@@ -246,6 +246,7 @@ def test_a_flight_on_which_nothing_went_wrong_is_given_back_without_a_word():
 GOES_WITH_IT = {
     "handoffs_close": {"handoff_missed"},  # one of the two is not followed
     "no_arrival_contact": set(),
+    "far_tower": {"handoffs_close"},  # the centre had only just sent it to approach
 }
 
 
@@ -255,7 +256,8 @@ def test_each_fault_is_found_and_no_other(fault):
         found = found_in(Flight(seed, fault).fly())
         assert fault in found, f"flight {seed}: {TITLES[fault]!r} went unnoticed; found {found}"
         assert set(found) <= {fault} | GOES_WITH_IT.get(fault, set()), f"flight {seed}: {found} for {TITLES[fault]!r} alone"
-        assert found.count(fault) == 1, f"flight {seed}: it is told {found.count(fault)} times"
+        most = 2 if fault == "handoffs_close" else 1  # both hand-offs beside the one that came too soon may be too close
+        assert found.count(fault) <= most, f"flight {seed}: it is told {found.count(fault)} times"
 
 
 def test_every_fault_the_reports_know_has_a_title():

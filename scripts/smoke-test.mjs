@@ -30,9 +30,18 @@ const result = join(work, 'result.txt')
 console.log(`Self-testing ${exe}\nData folder: ${work}`)
 // A Linux test machine has no user namespaces for Chromium's sandbox, and no display unless one is provided.
 const args = process.platform === 'linux' ? ['--no-sandbox'] : []
+// PROATC_SMOKE_BARE: as on a computer where nobody writes programs. A version once built a part of itself with what was
+// on the developer's computer, and failed on everybody else's.
+const bare =
+  process.env.PROATC_SMOKE_BARE && process.platform === 'win32'
+    ? { PATH: `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`, Path: undefined }
+    : process.env.PROATC_SMOKE_BARE
+      ? { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }
+      : {}
 const app = spawn(exe, args, {
   env: {
     ...process.env,
+    ...bare,
     PROATC_SELFTEST: result,
     PROATC_USER_DATA: join(work, 'user-data'),
     // The GPU libraries are about a gigabyte and a test machine has no GPU to use them.

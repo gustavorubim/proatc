@@ -76,7 +76,10 @@ def parse(chunks: Iterable[bytes]) -> dict[str, dict]:
     parser = ElementTree.XMLPullParser(["end"])
     airports: dict[str, dict] = {}
     for chunk in chunks:
-        parser.feed(chunk)
+        try:
+            parser.feed(chunk)
+        except (LookupError, ValueError) as error:  # damaged, it says it is written in an encoding there is not
+            raise ElementTree.ParseError(str(error)) from error
         for event in parser.read_events():
             element = event[-1]
             if not isinstance(element, ElementTree.Element):
