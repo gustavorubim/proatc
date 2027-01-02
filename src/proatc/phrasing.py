@@ -134,7 +134,8 @@ def phrase(
         call = calls[choice - 1]
         text, intent = call["text"], dict(call["intent"])
         if call.get("needs") == "destination":
-            place = str(answer.get("destination") or "").strip()[:60]
+            # The place alone, should the model have answered with a whole call.
+            place = _without_opening(str(answer.get("destination") or ""), opening).split(",")[0].strip()[:60]
             if not place:
                 return {"note": "Say where to: for example “flight following to Manchester”."}
             text, intent["destination"] = text.replace("{destination}", place), place

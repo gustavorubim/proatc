@@ -62,6 +62,7 @@ def test_findings_name_the_flights_worth_reading():
     assert "levelled off 3 times or more on the way down" in flown.findings({"level_offs": 3})
 
 
+@luck.usual_hand  # the made-up world has a hole in its coverage, and this flight does not cross it
 def test_a_flight_gate_to_gate_leaves_a_record(full_world):  # noqa: F811
     db, shared, pairs, taxied = full_world
     origin = next(a for a, b in pairs if b == WITH_PROCEDURES)

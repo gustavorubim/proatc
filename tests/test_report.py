@@ -6,6 +6,8 @@ import re
 import zipfile
 from datetime import datetime
 
+import pytest
+
 from proatc import config as config_module
 from proatc import report, soundcheck, system_check
 from proatc.callsigns import Partial
@@ -310,6 +312,12 @@ def test_a_report_hides_the_callsign_where_the_pilot_said_only_part_of_it(tmp_pa
     """Before: 'Charlie Delta, ready' stayed in a report meant to hide who was flying."""
     copy = hidden_copy(tmp_path, OWN, {"t": 2.0, "type": "pilot", "text": "Charlie Delta, ready"})
     assert copy[1]["text"] == "[callsign], ready"
+
+
+@pytest.mark.parametrize("words", ["at 51.2, -1.97117", "51.23174 -2.0", "51.0/-1.97117"])
+def test_a_position_in_words_is_rounded_when_one_of_its_numbers_is_round_already(tmp_path, words):
+    copy = hidden_copy(tmp_path, OWN, {"t": 2.0, "type": "info", "text": words})
+    assert not re.search(r"\.\d\d", copy[1]["text"]), copy[1]["text"]
 
 
 def test_a_report_keeps_the_callsigns_of_the_aircraft_around(tmp_path):

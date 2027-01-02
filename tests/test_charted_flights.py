@@ -277,7 +277,9 @@ def not_too_long(flight: ChartedFlight) -> Iterator[str]:
     chart = miles_along([start, *legs, gate]) + 10
     round_ = distance_nm(*start, *gate) + 10
     extra = flight.flown_nm - max(chart, round_)
-    if extra > 75 + flight.extra_miles and flight.astray is None and flight.change != "leaves its track":
+    # Over high ground it is kept above it until near the airport, and loses the rest there.
+    allowed = 75 + flight.extra_miles + (15 if place.made_of.get("grid") == "high" else 0)
+    if extra > allowed and flight.astray is None and flight.change != "leaves its track":
         yield f"{flight.flown_nm:.0f} NM flown for a way in of {max(chart, round_):.0f}"
 
 

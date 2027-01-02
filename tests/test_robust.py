@@ -181,7 +181,8 @@ def one_flight(make, stations, seed: int, steps: int = 40) -> int:
     return spoken
 
 
-@pytest.mark.breaks(*OF_A_FLIGHT)  # the aircraft is moved at random between calls
+# The aircraft is moved at random between calls: to another airport too, with the runway of the one it was at.
+@pytest.mark.breaks(*OF_A_FLIGHT, "a runway named is one there is")
 @pytest.mark.parametrize("block", range(8))
 def test_random_calls_in_random_states_never_break_the_engine(world, block):
     _, stations, make = world
