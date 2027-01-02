@@ -152,6 +152,7 @@ NEXT_STEP_WITHIN_FT = 2000  # the next step is given this close to the cleared l
 PROFILE_CROSS_NM = 1.5  # this near the centreline, inside the joining point, is on the final approach
 LONG_FINAL_NM = 25  # on the centreline and on the glide path this far out, the aircraft is on its final approach
 THROUGH_FINAL_NM = 3.0  # beside final by more than this and going away from it: it has been flown through
+THROUGH_FINAL_VISUAL_NM = 8.0  # the same for a visual approach, which is flown by eye: no circuit is this wide
 PAST_RUNWAY_NM = 1.0
 NOT_ON_IT_FT = 6000  # this far above the glide path nobody is established, wherever it is on the map
 REPORTED_CROSS_NM = 2.0  # a pilot who reports established this near the centreline, flying in along it, is believed
@@ -3818,12 +3819,18 @@ def tick(
 
 def _through_final(engine: Engine, arrival: Arrival, raw: SimState) -> bool:
     """Turned onto final by radar, and never turned: past the runway, or through final and going farther from it. Nobody
-    said a word to one that missed its last turn, and it flew on for three hundred miles, cleared for the approach."""
-    if arrival.stage != "intercept" or arrival.approach == "visual" or "lat" not in raw or raw.get("on_ground"):
+    said a word to one that missed its last turn, and it flew on for three hundred miles, cleared for the approach.
+
+    Cleared for a visual approach, a pilot finds the way to the runway alone, and passes beside it or wide of final as
+    seems best: only one that is going away from it, wider than any circuit, has missed it."""
+    if arrival.stage != "intercept" or "lat" not in raw or raw.get("on_ground"):
         return False
     if engine.now() - arrival.heading_at < HEADING_GRACE_S + arrival.heading_turn / TURN_DEG_PER_S:
         return False  # still turning
     position = locate(raw["lat"], raw["lon"], arrival.threshold, arrival.course_true)
+    if arrival.approach == "visual":
+        wide = max(position.cross_nm, -position.along_nm) > THROUGH_FINAL_VISUAL_NM
+        return wide and not _ahead_of(raw, arrival.threshold, 100)
     if position.along_nm < -PAST_RUNWAY_NM:
         return True
     off = math.radians(_heading_true(raw, arrival.course_true) - arrival.course_true)
