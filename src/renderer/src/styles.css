@@ -2181,14 +2181,7 @@ a.button {
 
 .rail-name span:first-child,
 .timeline-name span:first-child {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.timeline-name span:first-child {
-  white-space: normal; /* on a phone there is no pointing at it to read the rest */
+  min-width: 0; /* a long name goes on below: on a phone there is no pointing at it to read the rest */
 }
 
 .rail-name .mono,

@@ -138,6 +138,28 @@ def test_the_real_flights_are_compared_with_their_own(tmp_path):
             module.worse(tmp_path)
 
 
+def test_a_release_without_kept_flights_says_so(tmp_path, monkeypatch, capsys):
+    """`journals check` with nothing to check is content: here that is not enough, and everything else being right."""
+    module, marked = script(), []
+    monkeypatch.setenv("PROATC_HOME", str(tmp_path))
+    monkeypatch.setattr(module, "git", lambda *args, **_: "" if args[0] == "status" else "abc")
+    for name, answer in (
+        ("sim_runs", False), ("last_release", "v1.0.0"), ("data_mark", "a"), ("proatc", 0), ("complete", True), ("fly", 0), ("worse", 0)
+    ):  # fmt: skip
+        monkeypatch.setattr(module, name, lambda *_, answer=answer, **__: answer)
+    monkeypatch.setattr(module, "mark_commit", marked.append)
+    monkeypatch.setattr("sys.argv", ["verify_release.py"])
+    assert module.main() == 1 and not marked and "no kept flights" in capsys.readouterr().out
+    monkeypatch.setattr("sys.argv", ["verify_release.py", "--without-kept"])
+    assert module.main() == 0 and marked == ["No flight is worse than in v1.0.0; no kept flights there"]
+    (tmp_path / "logs" / "regression").mkdir(parents=True)
+    (tmp_path / "logs" / "regression" / "one.accepted.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["verify_release.py"])
+    assert module.main() == 0 and marked[-1] == "No flight is worse than in v1.0.0"
+    monkeypatch.setattr(module, "worse", lambda *_: 3)
+    assert module.main() == 1 and len(marked) == 2
+
+
 def test_every_sweep_a_release_flies_is_one_there_is():
     for name in script().SWEEPS.split(","):
         assert [sweep.name for sweep in chosen(name)] == [name]

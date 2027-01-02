@@ -40,6 +40,12 @@ def git(*args: str, check: bool = True) -> str:
     return done.stdout.strip()
 
 
+def home() -> Path:
+    """Where the kept flights, the settings and the sweeps are: the repository's own folder, also from a worktree of it."""
+    given = os.environ.get("PROATC_HOME")
+    return Path(given) if given else Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).parent
+
+
 def last_release() -> str:
     """The newest version tag that is not the commit itself."""
     here = set(git("tag", "--points-at", "HEAD").split())
@@ -60,7 +66,7 @@ def data_mark() -> str:
     from proatc.config import load_config
     from proatc.navdata import AirportDB
 
-    root = Path(AirportDB(load_config().xplane_path).xplane_root)
+    root = AirportDB.open(load_config().sim.xplane_path).xplane_root
     places = [*root.glob("Custom Data/*.dat"), *root.glob("Resources/default data/*.dat")]
     places += root.glob("Global Scenery/Global Airports/Earth nav data/apt.dat")
     marks = sorted(f"{path.name} {path.stat().st_size} {int(path.stat().st_mtime)}" for path in places)
@@ -127,6 +133,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Check this commit's engine over real airports, and mark it on GitHub.")
     parser.add_argument("--all", action="store_true", help="every sweep of the battery")
     parser.add_argument("--accept", metavar="REASON", default="", help="why flights that are worse are right")
+    parser.add_argument("--without-kept", action="store_true", help="on a computer with no kept flights")
     parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) * 3 // 4))
     parser.add_argument("--no-mark", action="store_true", help="only check: nothing is sent to GitHub")
     args = parser.parse_args()
@@ -135,12 +142,15 @@ def main() -> int:
         raise SystemExit("The engine has changes that are not committed: what is checked would not be what is released.")
     if sim_runs():
         raise SystemExit("X-Plane is running. Its pilot comes first: try again when it is closed.")
+    os.environ["PROATC_HOME"] = str(home())
     tag, only, mark = last_release(), None if args.all else SWEEPS, data_mark()
-    flown = ROOT / "logs" / "sweeps"
+    flown, kept = home() / "logs" / "sweeps", list((home() / "logs" / "regression").glob("*.accepted.json"))
     before, now = flown / tag, flown / git("rev-parse", "--short=12", "HEAD")
 
     print("1 of 3: the kept flights", flush=True)
     wrong = [] if proatc("journals", "check", source=ROOT / "src") == 0 else ["a kept flight answers otherwise"]
+    if not kept and not args.without_kept:
+        wrong.append(f"there are no kept flights in {home()} to check (--without-kept)")
     print("2 of 3: real airports", flush=True)
     wrong += [] if proatc("verify-data", source=ROOT / "src") == 0 else ["something is wrong at a real airport"]
     print(f"3 of 3: real flights, beside those of {tag}", flush=True)
@@ -155,6 +165,7 @@ def main() -> int:
         print("NOT verified: " + "; ".join(wrong))
         return 1
     words = f"No flight is worse than in {tag}" if not count else f"{count} flights differ from {tag}, accepted: {args.accept}"
+    words += "" if kept else "; no kept flights there"
     print(f"Verified. {words}.")
     if not args.no_mark:
         mark_commit(words)
