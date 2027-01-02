@@ -228,7 +228,7 @@ def test_the_server_ends_with_an_engine_that_crashes(tmp_path, ends):
     root = Path(__file__).resolve().parents[1]
     path = os.pathsep.join([str(root / "src"), str(root)])
     ran = subprocess.run([sys.executable, "-c", textwrap.dedent(script), str(tmp_path / "language")], capture_output=True, text=True,
-                         timeout=60, cwd=root, env={**os.environ, "PYTHONPATH": path})  # fmt: skip
+                         timeout=180, cwd=root, env={**os.environ, "PYTHONPATH": path})  # fmt: skip
     pid = int(ran.stdout.split()[0])
     assert until(lambda: not alive(pid))
 

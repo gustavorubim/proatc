@@ -564,6 +564,60 @@ def test_established_is_not_believed_far_from_final(world):
     assert "not yet on final" in engine.handle(Intent("established"), approach, ISSUE, outbound).text
 
 
+def test_established_is_not_believed_from_far_above(world):
+    """On the centreline and pointing at the runway, at 26,000 ft: it was sent to the tower from there."""
+    db, engine, _ = world
+    engine.flight.has_been_airborne, engine.flight.origin_ident = True, "EGXX"
+    approach = db.station(124300, 51.0, 5.0)
+    engine.handle(Intent("check_in"), approach, ISSUE, at(51.03, 5.75, feet=3000, heading=270))
+    engine.flight.pending = None
+    told = engine.handle(Intent("established"), approach, ISSUE, at(51.0, 5.75, feet=26000, heading=270))
+    assert "not yet on final" in told.text
+    assert (
+        "contact Eastfield Tower"
+        in engine.handle(Intent("established"), approach, ISSUE, at(51.0, 5.75, feet=3000, heading=270)).text
+    )
+
+
+@pytest.mark.parametrize(
+    "where",
+    [at(50.9, 5.72, feet=3000, heading=230), at(50.99, 5.2, feet=3000, heading=240)],
+    ids=["through final and going away from it", "past the runway"],
+)
+def test_an_aircraft_that_misses_its_turn_onto_final_is_brought_round_again(world, where):
+    """Cleared for the approach on a heading, and it never turned: nobody said a word to it, for three hundred miles."""
+    db, engine, _ = world
+    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.rules = True, "EGXX", "IFR"
+    approach = db.station(124300, 51.0, 5.0)
+    engine.handle(Intent("check_in"), approach, ISSUE, at(51.03, 5.75, feet=3000, heading=270))
+    assert engine.flight.arrival.stage == "intercept"
+    engine.flight.pending = None
+    later = engine.now() + 200
+    engine.now = lambda: later
+    # Still north of final and flying towards it: nothing is wrong yet.
+    assert engine.tick(approach, ISSUE, at(51.02, 5.7, feet=3000, heading=240)) is None
+    told = engine.tick(approach, ISSUE, where)
+    assert "you are through final, approach clearance cancelled, " in told.text and "heading" in told.text, told.text
+    assert engine.flight.arrival.stage != "intercept"
+
+
+def test_a_visual_approach_is_left_to_the_pilot_until_it_is_lost(world):
+    """Wide of final, over it, or abeam the runway, a pilot may be finding the way by eye. Going away ten miles wide of it
+    is another matter: nobody said a word there either."""
+    db, engine, _ = world
+    engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.rules = True, "EGXX", "IFR"
+    approach = db.station(124300, 51.0, 5.0)
+    engine.handle(Intent("check_in"), approach, ISSUE, at(51.03, 5.75, feet=3000, heading=270))
+    arrival = engine.flight.arrival
+    engine.flight.pending, arrival.approach = None, "visual"
+    later = engine.now() + 200
+    engine.now = lambda: later
+    for lat, lon, heading in ((50.92, 5.72, 230), (50.99, 5.25, 240), (51.06, 5.3, 90), (50.84, 5.6, 330)):
+        assert engine.tick(approach, ISSUE, at(lat, lon, feet=3000, heading=heading)) is None
+    told = engine.tick(approach, ISSUE, at(50.83, 5.6, feet=3000, heading=200))
+    assert "you are through final, approach clearance cancelled, " in told.text and "heading" in told.text, told.text
+
+
 def test_going_around_returns_to_approach_for_new_vectors(world):
     db, engine, _ = world
     engine.flight.has_been_airborne, engine.flight.origin_ident, engine.flight.rules = True, "EGXX", "IFR"

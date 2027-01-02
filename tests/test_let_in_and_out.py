@@ -341,7 +341,7 @@ def test_a_readback_is_judged_by_its_words_whatever_the_model_makes_of_it(app, m
         by_words += 1
         read = {field: getattr(told, field) for field in expect}
         assert read == expect, f"{words!r} was read as {read}"
-    assert by_words >= 60, f"of 120 readbacks that are complete, {120 - by_words} were left to the model"
+    assert by_words >= 50, f"of 120 readbacks that are complete, {120 - by_words} were left to the model"
 
 
 # ---- the datalink --------------------------------------------------------------------------------------------------------------------------

@@ -444,3 +444,43 @@ def test_no_pattern_freezes_on_a_text_made_for_it():
 def test_a_pattern_that_freezes_is_found():
     assert slow(re.compile(r"(?:\d+\s*)+X")) > PATTERN_LIMIT_S
     assert slow(re.compile(r"PAGE (?:[A-F]{1,2}(?:, )?)*X")) > PATTERN_LIMIT_S  # only after a word of its own
+
+
+# ---- the judges -----------------------------------------------------------------------------------------------------
+
+# A judge that turns away ("if it is on the ground: return") judges nothing, and passes. A fault that reached a pilot, a
+# runway never cleared for crossing, was under one of these: "not the runway it leaves from". How many there are in each
+# with no word of why (a comment on the line, or above it). It may only become less: a new one says why.
+LOOKS_AWAY = {
+    "anypilot.py": 33,
+    "charted_pilot.py": 5,
+    "invariants.py": 6,
+    "test_charted_flights.py": 23,
+}
+
+
+def looks_away(source: str) -> list[int]:
+    """The lines where a judge ends, or goes on to the next, on a condition and without a reason."""
+    lines, found = source.split("\n"), []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.If) or len(node.body) != 1:
+            continue
+        last = node.body[0]
+        if isinstance(last, ast.Continue) or (isinstance(last, ast.Return) and last.value is None):
+            near = lines[max(0, node.lineno - 2) : last.lineno]
+            if not any("#" in line for line in near):
+                found.append(last.lineno)
+    return sorted(found)
+
+
+@pytest.mark.parametrize("name", LOOKS_AWAY)
+def test_a_judge_that_looks_away_says_why(name):
+    found = looks_away((Path(__file__).parent / name).read_text(encoding="utf-8"))
+    assert len(found) <= LOOKS_AWAY[name], f"one of these is new and does not say why: {name}, lines {found}"
+    assert len(found) == LOOKS_AWAY[name], f"fewer than before: write {len(found)} in LOOKS_AWAY"
+
+
+def test_a_judge_that_looks_away_is_found():
+    assert looks_away("def f(x):\n    if x:\n        return\n    g()") == [3]
+    assert looks_away("for x in y:\n    if x:\n        continue  # it is on the ground\n") == []
+    assert looks_away("def f(x):\n    if x:\n        return 3\n") == []

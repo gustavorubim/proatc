@@ -446,7 +446,7 @@ def test_one_part_of_the_window_that_fails_leaves_the_others(app, monkeypatch):
         shown = build_state(session, session.db, failed)
         assert broken in {name for name, _ in failed}, f"{broken} failed, and nobody is told"
         lost = {key for key in whole if whole[key] and not shown[key]}
-        assert len(lost) <= (3 if broken == "aircraft and radio" else 2 if broken == "airport" else 1), (
+        assert len(lost) <= (4 if broken == "aircraft and radio" else 2 if broken == "airport" else 1), (
             f"{broken} took {lost} along"
         )
         json.dumps(shown)

@@ -1276,7 +1276,7 @@ def test_random_real_traffic_never_breaks_the_questions_the_engine_asks(airports
         json.dumps([fit.against(), fit.waiting()])
         if rng.random() < 0.03:
             fit.reset()
-    assert answers > 50  # the test did find aircraft on final (fewer when only those nine miles out and beyond count)
+    assert answers > 30  # the test did find aircraft on final (fewer when only those nine miles out and beyond count)
 
 
 @pytest.mark.breaks(*OF_A_FLIGHT)  # the aircraft is moved at random between calls

@@ -95,7 +95,7 @@ def tuned_away_in_the_middle(flight: Storm) -> None:
 
 def checked_in_too_soon(flight: Storm) -> None:
     heard(flight, 20.0, "atc", "descend")
-    flight.checked_in.append((25.0, "x", "descend"))
+    flight.checked_in.append((25.0, "Westland Control", "descend"))
 
 
 def paused_and_flown_on(flight: Storm) -> None:

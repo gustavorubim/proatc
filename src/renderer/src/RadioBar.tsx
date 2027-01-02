@@ -65,6 +65,13 @@ export function RadioBar({ store, send, viewKey, numbers, onFull, onExit, onKeyb
   const needsKey = ready && (engine?.status.provider ?? 'openrouter') === 'openrouter' && !engine?.status.has_key
   const back = `Back to the full window${viewKey ? ` (${viewKey})` : ''}`
   const activity = ACTIVITY_LABEL[store.activity]
+  const station =
+    engine?.radio?.station?.callsign ??
+    (ready && engine?.radio?.off
+      ? `COM${engine.radio.off} is off`
+      : ready && engine?.status.sim
+        ? 'No controller here'
+        : light.label)
 
   return (
     <div className="bar">
@@ -73,19 +80,20 @@ export function RadioBar({ store, send, viewKey, numbers, onFull, onExit, onKeyb
           <div className="bar-mhz">{engine?.radio?.mhz ?? '---.---'}</div>
           <div className="bar-station">
             <span className={`bar-dot bar-dot-${tone}`} title={light.detail ?? light.label} />
-            {engine?.radio?.station?.callsign ??
-              (ready && engine?.radio?.off
-                ? `COM${engine.radio.off} is off`
-                : ready && engine?.status.sim
-                  ? 'No controller here'
-                  : light.label)}
+            <span className="bar-name" title={station}>
+              {station}
+            </span>
           </div>
         </div>
         <div className={`bar-said bar-said-${said.tone}`} aria-live="polite">
           <div className="bar-text" title={said.tone === 'atis' ? said.text : undefined}>
             {said.text}
           </div>
-          {(activity || said.note) && <div className="bar-note">{activity || said.note}</div>}
+          {(activity || said.note) && (
+            <div className="bar-note" title={activity || said.note}>
+              {activity || said.note}
+            </div>
+          )}
         </div>
         <button className="bar-full" title={back} aria-label={back} onClick={onFull}>
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">

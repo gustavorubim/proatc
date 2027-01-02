@@ -10,7 +10,7 @@ import pytest
 from proatc import atis, config, faacharts, flightlog, navfix, replay, server
 from proatc.engine import Engine
 
-from . import contract, invariants
+from . import contract, invariants, luck
 from .hostile import SECRET
 
 
@@ -88,6 +88,37 @@ def nobody_on_the_internet_is_asked():
     assert not gone_out, f"asked on the network: {gone_out}"
 
 
+class NobodyAtTheKeyboard:
+    """A listener that hears nothing. The real one hears whoever works at this computer: a test that had asked for "the
+    next key pressed" saved the Windows key as their push-to-talk key, minutes later and in another test."""
+
+    def __init__(self, on_press=None, on_release=None, **_) -> None:
+        self.on_press, self.on_release, self.running = on_press, on_release, False
+
+    def start(self) -> None:
+        self.running = True
+
+    def stop(self) -> None:
+        self.running = False
+
+    def is_alive(self) -> bool:
+        return self.running
+
+    def join(self, timeout=None) -> None:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def nobody_is_at_the_real_keyboard(request, monkeypatch):
+    if request.node.get_closest_marker("real_keyboard"):
+        return
+    try:
+        from pynput import keyboard
+    except ImportError:  # no screen here, and so no keyboard to listen to
+        return
+    monkeypatch.setattr(keyboard, "Listener", NobodyAtTheKeyboard)
+
+
 @pytest.fixture(autouse=True)
 def the_navigation_data_read_is_kept_elsewhere(monkeypatch, tmp_path_factory):
     """Not in the program's data folder: a fresh checkout has no such file yet, and a test would be the one to make it."""
@@ -112,6 +143,8 @@ def hours_on(hours: float) -> None:
 
 def pytest_configure(config):
     hours_on(float(os.environ.get("PROATC_TEST_HOURS_ON") or 0))
+    luck.deal()
+    config.addinivalue_line("markers", "real_keyboard: makes the system's own keyboard listener, and does not start it")
     config.addinivalue_line("markers", "breaks(*rules): rules of invariants.py this test breaks on purpose")
 
 
@@ -157,3 +190,50 @@ def every_message_is_one_the_window_knows(monkeypatch):
     monkeypatch.setattr(server, "build_state", lambda *args, **more: seen(build_state(*args, **more)))
     yield
     assert not faults, "the window would not understand:\n" + "\n".join(dict.fromkeys(faults))
+
+
+# ---- that the tests were run at all ------------------------------------------------------------------------------------------
+
+# A test that is skipped, or not found any more, passes: on GitHub, where nobody reads the list, it has to be one of these.
+ABSENT_ON_GITHUB = {
+    "X-Plane is not installed here",
+    "about a flight of the usual hand",
+    "the flights of every pull request are held to each place by itself",
+    "this Python cannot even offer TLS 1.1",
+    "no joysticks can be read on this computer",
+    *(() if sys.platform == "darwin" else ("needs macOS itself",)),
+    *(() if sys.platform == "win32" else ("Windows' certificate stores",)),
+    *(
+        ()
+        if os.name != "nt"
+        else (
+            "Windows keeps a user's AppData to that user already",
+            "Windows ends a program without asking it",
+            "on Windows the app ends the whole process tree",
+        )
+    ),
+}
+FEWEST = 3700  # tests in the whole suite; raised now and then. Fewer: a file is not collected, or a list of cases is empty
+
+
+def not_run(passed: int, skipped: list[str], everything: bool) -> list[str]:
+    """What is wrong with a run on GitHub, whatever its tests say."""
+    found = [f"skipped, and nobody said it may be here: {why}" for why in sorted(set(skipped) - ABSENT_ON_GITHUB)]
+    if everything and passed < FEWEST:
+        found.append(f"only {passed} tests were run, of {FEWEST} at least")
+    return found
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    """On GitHub only, and once: by the process that hears of every test."""
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if not os.environ.get("GITHUB_ACTIONS") or hasattr(session.config, "workerinput") or reporter is None or exitstatus:
+        return
+    skipped = [str(report.longrepr[-1]).removeprefix("Skipped: ") for report in reporter.stats.get("skipped", [])]
+    everything = not session.config.option.keyword and session.config.args in (["tests"], session.config.getini("testpaths"))
+    wrong = not_run(len(reporter.stats.get("passed", [])), skipped, everything)
+    for each in wrong:
+        reporter.write_line(each, red=True)
+    if wrong:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED

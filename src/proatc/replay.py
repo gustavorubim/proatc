@@ -126,7 +126,7 @@ def load(path: Path | str) -> dict:
     """A log from disk: "Save log"'s .json file, or a journal (.jsonl), in the shape `replay` takes."""
     from pathlib import Path
 
-    text = Path(path).read_text(encoding="utf-8")
+    text = Path(path).read_text(encoding="utf-8", errors="replace")  # cut short, it may end in the middle of a letter
     if Path(path).suffix != ".jsonl":
         return read_json(text)
     events = []

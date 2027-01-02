@@ -4,6 +4,7 @@ __pycache__/
 .env
 config.toml
 settings.json
+settings.copy.json
 logs/
 models/
 data/

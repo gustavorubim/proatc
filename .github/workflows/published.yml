@@ -1,0 +1,108 @@
+name: Published
+
+# What people get, tried the way they get it, as soon as a release is published: every file is there, each is the one its
+# update list names, the links in the README give it, and the app installed from it starts on a clean computer. The release
+# workflow tests the app before it is packed into the installer; nothing looked at the installer itself, and a version was
+# once published with no installer at all.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to try, like v0.69.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.event.release.tag_name }}
+
+jobs:
+  files:
+    name: Every file is there
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The files, their checksums and the README's links
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir files
+          gh release download "$TAG" --dir files
+          node scripts/check-release.mjs files "$TAG"
+
+  installed:
+    name: Installed from the release (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, file: ProATC-windows-x64-setup.exe }
+          - { name: macOS, os: macos-latest, file: ProATC-mac-arm64.dmg }
+          - { name: Linux, os: ubuntu-24.04, file: ProATC-linux-x86_64.AppImage }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libportaudio2 xvfb
+      - name: Download it
+        shell: bash
+        env:
+          FILE: ${{ matrix.file }}
+          FROM: ${{ github.server_url }}/${{ github.repository }}/releases/download
+        run: curl --fail --location --retry 5 --output "$FILE" "$FROM/$TAG/$FILE"
+      - name: Install it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process -FilePath .\ProATC-windows-x64-setup.exe -ArgumentList '/S', "/D=$env:RUNNER_TEMP\ProATC" -Wait
+          "APP=$env:RUNNER_TEMP\ProATC\Pro ATC.exe" >> $env:GITHUB_ENV
+      - name: Install it (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach ProATC-mac-arm64.dmg -mountpoint /tmp/proatc -nobrowse
+          cp -R "/tmp/proatc/Pro ATC.app" "$RUNNER_TEMP/"
+          echo "APP=$RUNNER_TEMP/Pro ATC.app/Contents/MacOS/Pro ATC" >> "$GITHUB_ENV"
+      - name: Unpack it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x ProATC-linux-x86_64.AppImage
+          ./ProATC-linux-x86_64.AppImage --appimage-extract > /dev/null
+          echo "APP=$PWD/squashfs-root/proatc" >> "$GITHUB_ENV"
+      # As on a computer where nobody writes programs: no Python, compiler or Git to be found.
+      - name: Start it
+        shell: bash
+        env:
+          PROATC_SMOKE_BARE: '1'
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a node scripts/smoke-test.mjs "$APP"
+          else
+            node scripts/smoke-test.mjs "$APP"
+          fi
+
+  tell:
+    name: Tell what is wrong
+    needs: [files, installed]
+    if: failure()
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create release --color B60205 --description "Something is wrong with a published release" 2>/dev/null || true
+          gh issue create --title "$TAG does not install as published" --label release --body "What was published did not pass its checks: $RUN_URL"

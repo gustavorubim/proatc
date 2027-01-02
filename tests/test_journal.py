@@ -313,3 +313,12 @@ def test_the_trace_has_the_way_in_as_approach_last_worked_it_out(tmp_path, monke
     assert [(kind, round(miles)) for kind, miles, _, _ in note["legs"]] == [("downwind", 28), ("base", 6), ("final", 14)]
     assert note["legs"][-1][2:] == [51.0, 5.37]  # the last leg ends at the runway
     json.dumps(note)  # plain data: it is written as it is
+
+
+def test_a_journal_cut_short_in_the_middle_of_a_letter_is_still_read(tmp_path):
+    from proatc import replay
+
+    path = tmp_path / "flight.jsonl"
+    line = json.dumps({"type": "atc", "text": "contact Zürich"}, ensure_ascii=False).encode()
+    path.write_bytes(line + b"\n" + line[: line.index("ü".encode()) + 1])
+    assert [event["text"] for event in replay.load(path)["events"]] == ["contact Zürich"]

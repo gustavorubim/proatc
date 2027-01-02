@@ -153,6 +153,7 @@ def readback_was_said(said: Said) -> Iterator[str]:
         value = said.expect.get(item)
         if (
             value is not None
+            and "read back your" not in said.text  # asked for what was said before, by now put aside for something else
             and said.before.owed.get(item) != value
             and not any(way.lower() in said.text.lower() for way in spoken(value))
         ):

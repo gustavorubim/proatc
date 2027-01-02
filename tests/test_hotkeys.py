@@ -413,6 +413,16 @@ def test_any_presses_in_any_order_leave_it_working():
 # ---- the keyboard listener, the joystick and the session ------------------------------------------------
 
 
+def test_no_test_hears_the_keyboard_of_this_computer(session):
+    """Asked for the next key pressed and then left, a session waits fifteen seconds for it, in the tests after this one."""
+    from pynput import keyboard
+
+    assert not issubclass(keyboard.Listener, threading.Thread), "a listener of the system's own: see conftest.py"
+    session.capture_ptt()
+    assert session.capturing
+    session.capture_ptt()  # asked for again while it waits: nothing more happens
+
+
 def test_push_to_talk_and_hotkeys_share_one_listener(monkeypatch):
     from proatc import ptt as module
 

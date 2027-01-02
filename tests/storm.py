@@ -242,7 +242,7 @@ class Storm:
             flight = engine.flight
             if intent.intent == "check_in":  # only the copilot makes these here
                 owed = flight.pending.text if flight.pending is not None and flight.pending_key == station.key else ""
-                self.checked_in.append((self.now, station.key, owed))
+                self.checked_in.append((self.now, station.callsign, owed))
             waiting, reply = flight.pending, handle(intent, station, *args)
             if waiting is not None and flight.pending is not waiting:
                 self.settled.append(self.now)
@@ -493,8 +493,9 @@ def talked_over(storm: Storm) -> list[str]:
 @radio_rule("the copilot waits for whoever is speaking, and answers this controller before it calls the next")
 def copilot_waits(storm: Storm) -> list[str]:
     said = storm.rig.said("atc")
-    wrong = [f"at {t:.1f} it checked in with {key}, who was waiting for a readback of: {owed}" for t, key, owed in storm.checked_in
-             if owed and any(heard.text == owed and heard.t < t for heard in said)]  # fmt: skip
+    # Heard of this controller: another may have said the same words before, and have had them read back.
+    wrong = [f"at {t:.1f} it checked in with {whom}, who was waiting for a readback of: {owed}" for t, whom, owed in storm.checked_in
+             if owed and any(heard.text == owed and heard.station == whom and heard.t < t for heard in said)]  # fmt: skip
     calls = [heard for heard in storm.rig.heard if heard.type in ("pilot", "error")]  # one whose voice failed is a call too
     for t, saying in storm.stopped:
         pilot = any(start - 0.1 <= t <= end + 0.1 for start, end in storm.rig.session.ptt.held)
@@ -657,6 +658,8 @@ def decided(storm: Storm) -> list[str]:
     said = storm.rig.said("atc")
     changes = [*storm.instructed, *storm.settled, *(when for when, _ in storm.decided)]
     for t, reply in storm.decided:
+        if len({look.khz for look in storm.looks if abs(look.t - t) <= 2 * LOOK_S}) > 1:
+            continue  # decided as the knob was turned: which frequency it was for is not to be seen from here
         before = next((look for look in reversed(storm.looks) if look.t <= t), storm.looks[0])
         later = min((when for when in changes if when > t), default=float("inf"))
         free = free_from(storm, t, before.khz, enough)

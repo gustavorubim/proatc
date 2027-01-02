@@ -21,6 +21,7 @@
     "engine:build": "node scripts/build-engine.mjs",
     "dist": "npm run uv:fetch && npm run engine:build && npm run build && electron-builder --publish never",
     "pack:dir": "npm run uv:fetch && npm run engine:build && npm run build && electron-builder --dir --publish never",
+    "look": "electron scripts/look.mjs",
     "smoke": "node scripts/smoke-test.mjs",
     "version:set": "node scripts/set-version.mjs"
   },

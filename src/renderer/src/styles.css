@@ -1212,13 +1212,31 @@ input[type='range'] {
     overflow-y: auto;
   }
 
+  /* As tall as what is in them: a part that shrinks here leaves its buttons under the next one. */
   .main {
     order: 1;
+    flex: none;
     min-height: 72vh;
+  }
+
+  .log {
+    flex: 1 0 auto;
+    min-height: 30vh;
+    max-height: 60vh;
+  }
+
+  /* A line of its own: beside two buttons the field had room for half of its own hint. */
+  .entry {
+    flex-wrap: wrap;
+  }
+
+  .entry input {
+    flex: 1 1 100%;
   }
 
   .side {
     order: 2;
+    flex: none;
     border-right: none;
     border-top: 1px solid var(--line);
     overflow-y: visible;
@@ -2163,10 +2181,7 @@ a.button {
 
 .rail-name span:first-child,
 .timeline-name span:first-child {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0; /* a long name goes on below: on a phone there is no pointing at it to read the rest */
 }
 
 .rail-name .mono,
@@ -2701,11 +2716,15 @@ a.button {
   display: flex;
   align-items: center;
   gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bar-name {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12px;
-  color: var(--muted);
 }
 
 .bar-dot {

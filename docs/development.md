@@ -108,6 +108,9 @@ Set in the environment, for one run.
 | `PROATC_UPDATE_GOLDEN` | Writes the golden flights again |
 | `PROATC_STRESS` | More flights in the stress tests |
 | `PROATC_TEST_HOURS_ON` | The tests at another time of day, in hours from now |
+| `PROATC_TEST_LUCK` | Another hand of everything the tests draw at random: any number from 1. What the nightly hunt found is found again with the number it gives |
+| `PROATC_PYTHON` | The Python that `npm run look` plays its scenes with, in place of `uv run python` |
+| `PROATC_SMOKE_BARE` | `npm run smoke` as on a computer with no developer's tools on its path |
 | `PROATC_SHOT`, `PROATC_SHOT_DELAY_MS`, `PROATC_SHOT_CLICK` | Saves a picture of the window to a file after a delay, with a button pressed first, and quits |
 | `PROATC_SELFTEST`, `PROATC_SELFTEST_TIMEOUT_MS` | The packaged app checks itself and quits (`npm run smoke`) |
 | `PROATC_NO_GPU_LIBS` | Leaves the NVIDIA libraries out of the first-time setup |
@@ -167,7 +170,7 @@ Flights, recorded and simulated: `src/proatc/flightlog.py`, `journals.py`, `repl
 
 The window, in `src/renderer/src`: `App.tsx` lays it out, `BarWindow.tsx` the radio bar; `useEngine.ts` is the connection and `store.ts` what is shown, a pure function of the messages received. What a component says is worked out beside it, in a file of its own that can be tested (`status.ts`, `bar.ts`, `planFiles.ts`). In `src/main`: `index.ts` starts everything, `engine.ts` the Python engine, `views.ts` and `placement.ts` the two windows; `links.ts` and `reveal.ts` say what the page may open.
 
-The tests' stand-ins, in `tests/`: `try_app.py` (the app in a browser), `whole_app.py` (the server and session), `xplane.py` (X-Plane's Web API), `sim.py` (the radio's threads, with time that is made), `anyworld.py` and `anypilot.py` (a made-up world, and a pilot who asks anything), `charted.py` and `charted_pilot.py` (arrivals), `deadends.py` (every call in every state), `invariants.py` (what every reply must keep), `hostile.py` and `storm.py` (bad input, and a great deal of it).
+The tests' stand-ins, in `tests/`: `try_app.py` (the app in a browser), `whole_app.py` (the server and session), `xplane.py` (X-Plane's Web API), `sim.py` (the radio's threads, with time that is made), `scenes.py` (each way the app is used, for `npm run look`), `luck.py` (what is drawn at random), `anyworld.py` and `anypilot.py` (a made-up world, and a pilot who asks anything), `charted.py` and `charted_pilot.py` (arrivals), `deadends.py` (every call in every state), `invariants.py` (what every reply must keep), `hostile.py` and `storm.py` (bad input, and a great deal of it).
 
 
 In flight the app reads from the sim and changes two things only. One is the switch of X-Plane's own ATIS (below). The other is a radio, when you ask it to: clicking a frequency in the app, or the "Tune" button that appears after a hand-off, sets that frequency on the COM radio you transmit on. Set `allow_tuning = false` under `[sim]` in `config.toml` to switch that off. Some add-on aircraft manage their own radios; if the aircraft does not take the frequency the app says so.

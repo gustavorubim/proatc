@@ -120,6 +120,7 @@ def test_the_checks_of_this_mac_run_and_say_something_for_each_item():
 
 
 @on_mac
+@pytest.mark.real_keyboard
 def test_the_push_to_talk_listener_can_be_made_on_a_mac():
     from proatc.ptt import PushToTalk
 

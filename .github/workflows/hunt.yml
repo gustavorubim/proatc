@@ -1,0 +1,109 @@
+name: Hunt
+
+# Every night, the engine's tests with another hand of everything they draw at random: other airports, charts, weather,
+# calls and moments (tests/luck.py). A pull request is tried with the same flights each time, so that it fails for what it
+# changed and not for its luck; what those flights do not meet is met here. It also looks whether the last checks of main
+# passed. What it finds goes into one issue, with the number that finds it again:
+#
+#     PROATC_TEST_LUCK=<number> uv run pytest <the test> -n auto
+
+on:
+  schedule:
+    - cron: '20 3 * * *' # 03:20 UTC
+  workflow_dispatch:
+    inputs:
+      luck:
+        description: The number of the hand (default, one that has not been before)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  flights:
+    name: Another hand (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04, add: 1, hours: '5' }
+          - { name: Linux again, os: ubuntu-24.04, add: 2, hours: '13' }
+          - { name: Windows, os: windows-latest, add: 3, hours: '20' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: System libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libportaudio2 xvfb
+      - name: Install
+        run: uv sync --frozen --no-install-package nvidia-cublas-cu12 --no-install-package nvidia-cudnn-cu12
+      - name: Tests
+        shell: bash
+        env:
+          GIVEN: ${{ inputs.luck }}
+          RUN: ${{ github.run_number }}
+          ADD: ${{ matrix.add }}
+          PROATC_TEST_HOURS_ON: ${{ matrix.hours }}
+        run: |
+          export PROATC_TEST_LUCK="${GIVEN:-$((1000 + RUN * 3 + ADD))}"
+          echo "The hand: PROATC_TEST_LUCK=$PROATC_TEST_LUCK PROATC_TEST_HOURS_ON=$PROATC_TEST_HOURS_ON" | tee found.txt
+          screen=""
+          if [ "$RUNNER_OS" = "Linux" ]; then screen="xvfb-run -a"; fi
+          set -o pipefail
+          $screen uv run --no-sync pytest -q -n auto 2>&1 | tee all.txt && exit 0
+          { grep -E "^(FAILED|ERROR) |passed|failed" all.txt || tail -n 20 all.txt; } | cut -c1-200 | head -n 40 >> found.txt
+          exit 1
+      - name: Keep what was found
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: found-${{ matrix.add }}
+          path: |
+            found.txt
+            all.txt
+          retention-days: 30
+
+  # Runs no packages: it only reads the lists above and may write an issue.
+  tell:
+    name: Tell what was found
+    needs: flights
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: found-*
+          path: found
+      - name: Open the issue, or add to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.flights.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          last=$(gh run list --workflow ci.yml --branch main --status completed --limit 1 --json conclusion,url --jq '.[0] | "\(.conclusion) \(.url)"')
+          echo "Tonight: $RESULT. The last checks of main: $last"
+          if [ "$RESULT" = "success" ] && [ "${last%% *}" = "success" ]; then exit 0; fi
+          {
+            echo "Run: $RUN_URL"
+            if [ "${last%% *}" != "success" ]; then echo; echo "**The checks of main do not pass:** $last"; fi
+            for list in found/*/found.txt; do
+              if [ -f "$list" ]; then echo; echo '```'; cat "$list"; echo '```'; fi
+            done
+            echo
+            echo "How to read it: docs/testing.md, \"The nightly hunt\"."
+          } > body.md
+          gh label create hunt --color D93F0B --description "Found by the nightly hunt" 2>/dev/null || true
+          existing=$(gh issue list --label hunt --state open --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file body.md
+          else
+            gh issue create --title "The nightly hunt found something" --label hunt --body-file body.md
+          fi

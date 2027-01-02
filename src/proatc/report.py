@@ -44,7 +44,8 @@ POSITION_KEYS = ("lat", "lon", "tcas_lat", "tcas_lon")
 # A number this fine may be a position whatever it is called: a path written down as plain lists of numbers kept
 # its exact ones. Everything else in a journal is as good with one decimal.
 FINE = 2
-PLACE = re.compile(r"-?\d{1,3}\.\d{2,}(\s*[,/ ]\s*)-?\d{1,3}\.\d{2,}")  # two such numbers in a text
+# Two numbers in a text. One of them may be round by chance: "51.2 -1.97117" was sent as it was.
+PLACE = re.compile(r"-?\d{1,3}\.\d+(\s*[,/ ]\s*)-?\d{1,3}\.\d+")
 OWN_WORDS = ("pilot", "understood", "heard", "coach", "info")  # events that may quote what the pilot said
 
 README = """Pro ATC problem report
