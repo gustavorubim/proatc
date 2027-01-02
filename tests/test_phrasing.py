@@ -56,6 +56,13 @@ def test_a_call_that_needs_a_place_gets_it_or_asks_for_it():
     assert "text" not in nowhere and "where to" in nowhere["note"]
 
 
+def test_a_whole_call_is_not_taken_for_the_name_of_a_place():
+    number = next(number for number, call in enumerate(CALLS, start=1) if call.get("needs"))
+    answer = {"choice": number, "destination": OPENING + "Manchester, request taxi"}
+    said = phrasing.phrase("flight following", "Testfield Ground", OPENING, CALLS, model(answer))
+    assert said["text"].count("Testfield Ground") == 1 and said["intent"]["destination"] == "Manchester"
+
+
 def test_a_request_not_on_the_list_is_worded_and_sent_as_typed():
     result = phrasing.phrase(
         "can I climb, it is bumpy",

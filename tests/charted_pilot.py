@@ -405,6 +405,8 @@ class ChartedFlight(GateToGate):
         if self.by_sight:
             return
         super()._follow(station, reply)
+        if "altitude" in reply.expect and "expect vectors" in reply.text:
+            self.windows = []  # no longer down the arrival's own altitudes: the level said with the vectors holds
         if "heading" in reply.expect:
             self.headings += station.kind == "approach"
             if self.late_turn in (None, self.headings):
