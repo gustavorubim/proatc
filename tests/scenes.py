@@ -89,7 +89,9 @@ class Stage:
         self.clear()
         scene = SCENES[name]
         self.folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        folder = Path(self.folder.name)
+        # As deep as X-Plane's own files lie: its folder is found from theirs (`AirportDB.xplane_root`).
+        folder = Path(self.folder.name) / "X-Plane 12" / "Global Scenery" / "Global Airports" / "Earth nav data"
+        folder.mkdir(parents=True)
         for secret in ("OPENROUTER_API_KEY", "SIMBRIEF_USER", "ADSBLOL_KEY"):
             self.patch.delenv(secret, raising=False)
         self.patch.setattr(flightlog, "known_secrets", lambda: [])

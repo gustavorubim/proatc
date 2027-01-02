@@ -50,7 +50,7 @@ export async function lookAt(press) {
         !['auto', 'scroll'].includes(style.overflowX) &&
         !(style.textOverflow === 'ellipsis' && element.closest('[title]'))
       )
-        wrong.push(`${where}"${words(element)}" is cut off`)
+        wrong.push(`${where}"${words(element)}" is cut off (${element.parentElement.className} ${element.className})`)
     }
     for (const field of part.querySelectorAll('input[placeholder]')) {
       if (!shown(field) || field.value) continue

@@ -164,7 +164,7 @@ export function PlanCard({ engine, files, send, onOpen }: Props) {
           }}
         >
           <input
-            placeholder={saved ? `SimBrief user (${saved})` : 'SimBrief username or pilot ID'}
+            placeholder={saved ? `SimBrief user (${saved})` : 'SimBrief name or pilot ID'}
             value={user}
             onChange={(e) => setUser(e.target.value)}
           />

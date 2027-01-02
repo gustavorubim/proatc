@@ -2187,6 +2187,10 @@ a.button {
   text-overflow: ellipsis;
 }
 
+.timeline-name span:first-child {
+  white-space: normal; /* on a phone there is no pointing at it to read the rest */
+}
+
 .rail-name .mono,
 .timeline-name .mono {
   font-size: 12px;
@@ -2719,11 +2723,15 @@ a.button {
   display: flex;
   align-items: center;
   gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bar-name {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12px;
-  color: var(--muted);
 }
 
 .bar-dot {
