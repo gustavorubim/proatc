@@ -3,6 +3,7 @@ the general rules of workflows; these are this project's."""
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import re
@@ -144,7 +145,8 @@ def test_a_release_without_kept_flights_says_so(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PROATC_HOME", str(tmp_path))
     monkeypatch.setattr(module, "git", lambda *args, **_: "" if args[0] == "status" else "abc")
     for name, answer in (
-        ("sim_runs", False), ("last_release", "v1.0.0"), ("data_mark", "a"), ("proatc", 0), ("complete", True), ("fly", 0), ("worse", 0)
+        ("sim_runs", False), ("last_release", "v1.0.0"), ("data_mark", "a"), ("proatc", 0), ("complete", True), ("fly", 0), ("worse", 0),
+        ("replayed", ["roger"]), ("release", contextlib.nullcontext(tmp_path)),
     ):  # fmt: skip
         monkeypatch.setattr(module, name, lambda *_, answer=answer, **__: answer)
     monkeypatch.setattr(module, "mark_commit", marked.append)
@@ -156,6 +158,14 @@ def test_a_release_without_kept_flights_says_so(tmp_path, monkeypatch, capsys):
     (tmp_path / "logs" / "regression" / "one.accepted.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr("sys.argv", ["verify_release.py"])
     assert module.main() == 0 and marked[-1] == "No flight is worse than in v1.0.0"
+    # Another answer than the last release's is shown and stops it, until somebody says why it is right.
+    monkeypatch.setattr(module, "replayed", lambda source: ["roger" if source == tmp_path else "stand by"])
+    assert module.main() == 1 and len(marked) == 2 and "+stand by" in capsys.readouterr().out
+    monkeypatch.setattr("sys.argv", ["verify_release.py", "--accept", "asked for"])
+    assert module.main() == 0 and marked.pop() == (
+        "No flight is worse than in v1.0.0; kept flights are answered otherwise, accepted: asked for"
+    )
+    monkeypatch.setattr("sys.argv", ["verify_release.py"])
     monkeypatch.setattr(module, "worse", lambda *_: 3)
     assert module.main() == 1 and len(marked) == 2
 

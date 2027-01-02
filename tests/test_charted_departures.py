@@ -53,7 +53,8 @@ def not_left_low(flight: ChartedDeparture) -> Iterator[str]:
             level_from = None
             continue
         level_from = moment.flown if level_from is None else level_from
-        if moment.flown - level_from > HELD_NM:
+        # Where no centre's airspace lies over the airport, the next climb comes at the edge of the nearest one's.
+        if moment.flown - level_from > HELD_NM + (10 if flight.place.made_of["centres"] == "none over it" else 0):
             yield f"level at {moment.feet:,.0f} ft for {moment.flown - level_from:.0f} miles, still below its cruise"
             return
 
@@ -92,7 +93,8 @@ def test_a_departure_is_brought_up_to_its_cruise(world, part):
 @pytest.fixture(scope="module")
 def good(world) -> ChartedDeparture:
     flight = ChartedDeparture(
-        world, next(place for place in world.places if place.sid and place.made_of["controllers"] == "full")
+        world,
+        next(p for p in world.places if p.sid and p.made_of["controllers"] == "full" and p.made_of["centres"] != "ocean"),
     )
     flight.run()
     assert not faults(flight)

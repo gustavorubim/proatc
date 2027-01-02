@@ -4,20 +4,24 @@ The checks on GitHub have no X-Plane, and so no real airport. The faults that mo
 chart leads around, an approach that begins behind a hill) were found by flying hundreds of real airports, when somebody
 remembered to. Here it is one command, and the release workflow asks for its result (`verified` in release.yml):
 
-1. the kept flights answer as a person accepted them (`proatc journals check`);
+1. the kept flights are answered as by the last release (`proatc journals check`, with the one engine and with the other:
+   what a person accepted may be many releases old, and then says what was changed since, not what this release changes);
 2. the engine runs over real airports with nothing wrong (`proatc verify-data`);
 3. no flight of the battery has a problem that it did not have in the last release (`proatc verify-battery --against`).
    The last release's own flights are flown first, from a worktree of its tag, if they are not there or X-Plane's data
    has changed since.
 
 When all three hold, the commit is marked on GitHub: a commit status, with no word of what was flown. A flight that is
-worse for a good reason is accepted with `--accept "the reason"`, which goes into the status. About an hour on a computer
+worse, or a kept one that is answered otherwise, for a good reason is accepted with `--accept "the reason"`, which goes
+into the status. About an hour on a computer
 with 24 threads; `--all` flies every sweep and takes three times as long.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import difflib
 import hashlib
 import json
 import os
@@ -25,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -55,10 +60,43 @@ def last_release() -> str:
     raise SystemExit("There is no earlier release to compare with.")
 
 
+def with_engine(source: Path) -> dict[str, str]:
+    return {**os.environ, "PYTHONPATH": str(source), "PYTHONUTF8": "1", "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
+
+
 def proatc(*args: str, source: Path) -> int:
     """One of the engine's commands, run with the engine in `source`, its output shown as it comes."""
-    found = {**os.environ, "PYTHONPATH": str(source), "PYTHONUTF8": "1", "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
-    return subprocess.run([sys.executable, "-m", "proatc.cli", *args], cwd=ROOT, env=found, check=False).returncode
+    return subprocess.run([sys.executable, "-m", "proatc.cli", *args], cwd=ROOT, env=with_engine(source), check=False).returncode
+
+
+def replayed(source: Path) -> list[str]:
+    """The kept flights as this engine answers them, beside what a person accepted."""
+    done = subprocess.run(
+        [sys.executable, "-m", "proatc.cli", "journals", "check"],
+        cwd=ROOT, env=with_engine(source), capture_output=True, text=True, encoding="utf-8", check=False,
+    )  # fmt: skip
+    if done.returncode not in (0, 1) or "Traceback" in done.stderr or not done.stdout.strip():
+        raise SystemExit(f"The kept flights could not be replayed: {done.stderr.strip()[-500:]}")
+    return done.stdout.splitlines()
+
+
+@contextlib.contextmanager
+def release(tag: str) -> Iterator[Path]:
+    """The source of a release, in a worktree of its own for as long as it is needed."""
+    place = Path(tempfile.mkdtemp(prefix="proatc-release-")) / tag
+    git("worktree", "add", "--detach", str(place), tag)
+    try:
+        yield place / "src"
+    finally:
+        git("worktree", "remove", "--force", str(place), check=False)
+        shutil.rmtree(place.parent, ignore_errors=True)
+
+
+def answered_otherwise(tag: str) -> list[str]:
+    """What differs between the last release's answers to the kept flights and this engine's."""
+    with release(tag) as source:
+        before = replayed(source)
+    return list(difflib.unified_diff(before, replayed(ROOT / "src"), tag, "now", lineterm="", n=3))
 
 
 def data_mark() -> str:
@@ -94,14 +132,9 @@ def fly(source: Path, out: Path, only: str | None, workers: int, mark: str, agai
 
 def fly_release(tag: str, out: Path, only: str | None, workers: int, mark: str) -> None:
     """The last release's own flights, flown by the engine of its tag."""
-    place = Path(tempfile.mkdtemp(prefix="proatc-release-")) / tag
-    git("worktree", "add", "--detach", str(place), tag)
-    try:
+    with release(tag) as source:
         out.mkdir(parents=True, exist_ok=True)
-        fly(place / "src", out, only, workers, mark)
-    finally:
-        git("worktree", "remove", "--force", str(place), check=False)
-        shutil.rmtree(place.parent, ignore_errors=True)
+        fly(source, out, only, workers, mark)
     if not complete(out, only, mark):
         raise SystemExit(f"The flights of {tag} were not all flown.")
 
@@ -132,7 +165,9 @@ def mark_commit(words: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check this commit's engine over real airports, and mark it on GitHub.")
     parser.add_argument("--all", action="store_true", help="every sweep of the battery")
-    parser.add_argument("--accept", metavar="REASON", default="", help="why flights that are worse are right")
+    parser.add_argument(
+        "--accept", metavar="REASON", default="", help="why flights that are worse, or answered otherwise, are right"
+    )
     parser.add_argument("--without-kept", action="store_true", help="on a computer with no kept flights")
     parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) * 3 // 4))
     parser.add_argument("--no-mark", action="store_true", help="only check: nothing is sent to GitHub")
@@ -147,8 +182,11 @@ def main() -> int:
     flown, kept = home() / "logs" / "sweeps", list((home() / "logs" / "regression").glob("*.accepted.json"))
     before, now = flown / tag, flown / git("rev-parse", "--short=12", "HEAD")
 
-    print("1 of 3: the kept flights", flush=True)
-    wrong = [] if proatc("journals", "check", source=ROOT / "src") == 0 else ["a kept flight answers otherwise"]
+    print(f"1 of 3: the kept flights, beside the answers of {tag}", flush=True)
+    wrong, differs = [], answered_otherwise(tag) if kept else []
+    print("\n".join(differs) if differs else "no answer is another", flush=True)
+    if differs and not args.accept:
+        wrong.append(f"a kept flight is answered otherwise than by {tag}: read the lines above")
     if not kept and not args.without_kept:
         wrong.append(f"there are no kept flights in {home()} to check (--without-kept)")
     print("2 of 3: real airports", flush=True)
@@ -164,7 +202,9 @@ def main() -> int:
     if wrong:
         print("NOT verified: " + "; ".join(wrong))
         return 1
-    words = f"No flight is worse than in {tag}" if not count else f"{count} flights differ from {tag}, accepted: {args.accept}"
+    words = f"No flight is worse than in {tag}" if not count else f"{count} flights differ from {tag}"
+    words += "; kept flights are answered otherwise" if differs else ""
+    words += f", accepted: {args.accept}" if count or differs else ""
     words += "" if kept else "; no kept flights there"
     print(f"Verified. {words}.")
     if not args.no_mark:

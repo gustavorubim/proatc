@@ -88,6 +88,37 @@ def nobody_on_the_internet_is_asked():
     assert not gone_out, f"asked on the network: {gone_out}"
 
 
+class NobodyAtTheKeyboard:
+    """A listener that hears nothing. The real one hears whoever works at this computer: a test that had asked for "the
+    next key pressed" saved the Windows key as their push-to-talk key, minutes later and in another test."""
+
+    def __init__(self, on_press=None, on_release=None, **_) -> None:
+        self.on_press, self.on_release, self.running = on_press, on_release, False
+
+    def start(self) -> None:
+        self.running = True
+
+    def stop(self) -> None:
+        self.running = False
+
+    def is_alive(self) -> bool:
+        return self.running
+
+    def join(self, timeout=None) -> None:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def nobody_is_at_the_real_keyboard(request, monkeypatch):
+    if request.node.get_closest_marker("real_keyboard"):
+        return
+    try:
+        from pynput import keyboard
+    except ImportError:  # no screen here, and so no keyboard to listen to
+        return
+    monkeypatch.setattr(keyboard, "Listener", NobodyAtTheKeyboard)
+
+
 @pytest.fixture(autouse=True)
 def the_navigation_data_read_is_kept_elsewhere(monkeypatch, tmp_path_factory):
     """Not in the program's data folder: a fresh checkout has no such file yet, and a test would be the one to make it."""
@@ -113,6 +144,7 @@ def hours_on(hours: float) -> None:
 def pytest_configure(config):
     hours_on(float(os.environ.get("PROATC_TEST_HOURS_ON") or 0))
     luck.deal()
+    config.addinivalue_line("markers", "real_keyboard: makes the system's own keyboard listener, and does not start it")
     config.addinivalue_line("markers", "breaks(*rules): rules of invariants.py this test breaks on purpose")
 
 

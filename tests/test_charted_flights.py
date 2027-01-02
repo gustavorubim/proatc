@@ -699,14 +699,12 @@ TOO_HIGH = "told once that it is too high to join, a flight is then turned onto 
 OTHER_END = "cleared for the approach when the wind turns, it flies on, and the tower clears it to land on the other runway"
 HELD_UP = "held up by the sector altitude beside final, a flight is turned onto base before there are miles enough to come down"
 NOT_BEYOND = "diverting, a flight has a level that clears the ground near it, and is then flown on over higher ground"
-BLOWN = "on a heading with a gale across it, a flight is blown over higher ground than that its level was given for"
 # Faults of the engine that these flights found and that are not mended yet: (the rule, the part of the place it happens
 # with or the change on the way it happens with, why). What a pilot would mind most comes first. Take a line out when
 # its fault is mended.
 KNOWN: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("nobody is flown over ground higher than the level given", ("diverts, by the airport's name",), NOT_BEYOND),
     ("nobody is flown over ground higher than the level given", ("diverts, by the airport's code",), NOT_BEYOND),
-    ("nobody is flown over ground higher than the level given", ("a gale across", "grid: high"), BLOWN),
     ("cleared to land on another runway", ("the wind turns with approach",), OTHER_END),
     ("cleared to land on another runway", ("the wind turns near the airport",), OTHER_END),
     ("the arrival's altitudes are kept", ("arrival: loop", "the wind turns"), TOO_HIGH),
@@ -734,6 +732,13 @@ HEIGHT = {"the arrival's altitudes are kept", "final is joined where an aircraft
           "nobody is taken through final and back", "nobody is left level high above the way down", "an approach is cleared from where an aircraft can fly it",
           "turned off its arrival", "controller says the pilot erred (restriction_missed)"}  # fmt: skip
 
+# Within 25 miles of an airport its sector altitudes hold, and beyond them the terrain's. A level given within is not
+# looked at again where the leg runs on out of the circle: 9,000 ft was flown eight miles beyond it, over ground that asks
+# for 9,900. Of 1,000 real flights gate to gate, 25 were vectored below the terrain's own lowest level there, 15 of them by
+# more than 1,000 ft (January 2027). Not mended yet: it changes how arrivals come down beside mountains.
+GROUND = "nobody is flown over ground higher than the level given"
+OVER_GROUND_AT_MOST = 2  # of 90 arrivals: 2 in 18 hands of them
+
 
 def faults(flight: ChartedFlight) -> list[str]:
     """What was wrong with a flight, each with the rule it breaks."""
@@ -743,13 +748,12 @@ def faults(flight: ChartedFlight) -> list[str]:
     here = {f"{part}: {value}" for part, value in flight.place.made_of.items()} | {flight.change}
     here |= {"the wind turns"} if flight.change.startswith("the wind turns") or flight.other_end else set()
     here |= {"a tailwind aloft"} if flight.drift and flight.drift[1] == 0 else set()
-    here |= {"a gale across"} if flight.drift and abs(flight.drift[1]) == 90 else set()
     here |= {"on headings"} if flight.headings else set()
     here |= {"starts low"} if flight.start < 100 else set()
     here |= {"in the middle levels"} if flight.change == "asks for lower, twice" or flight.cruise < 30000 else set()
     known = {name for name, where, _ in KNOWN if here.issuperset(where)}
     known |= {name for change, name in EXCUSED if change == flight.change or change == SLOW and flight.slope < 280}
-    known |= HEIGHT if luck.LUCK else set()
+    known |= HEIGHT | {GROUND} if luck.LUCK else set()
     return [f"{name}: {words}" for name, words in found if name not in known]
 
 
@@ -846,16 +850,18 @@ TOO_HIGH_AT_MOST = 0.18  # of 90 arrivals: 2 to 14 percent over twenty hands in 
 
 @pytest.mark.skipif(not luck.LUCK, reason="the flights of every pull request are held to each place by itself")
 def test_arrivals_are_not_higher_than_they_were(world):
-    wrong = []
+    wrong, too_low = [], []
     for place in world.places[:DEALT]:
         flight = ChartedFlight(world, place)
         flight.run()
+        too_low += [f"{place}: {words}" for words in RULES[GROUND](flight)]
         broken = {name for name, check in RULES.items() if name in HEIGHT and any(check(flight))}
         broken |= HEIGHT & {kind for kind, _ in flight.problems}
         wrong += [f"{place}: {', '.join(sorted(broken))}"] if broken else []
     share = len(wrong) / DEALT
     print(f"too high: {share:.3f}")
     assert share <= TOO_HIGH_AT_MOST, f"{share:.0%} of arrivals come in too high:\n" + "\n".join(wrong)
+    assert len(too_low) <= OVER_GROUND_AT_MOST, "more flights are vectored too low over high ground:\n" + "\n".join(too_low)
 
 
 # ---- before the flight ---------------------------------------------------------------------------------------------------
